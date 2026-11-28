@@ -31,6 +31,8 @@ export function createHub(opts = {}) {
   const idleMs = opts.idleMs ?? 15 * 60 * 1000;
   const maxRooms = opts.maxRooms ?? 500;
   const log = opts.log || ((...a) => console.log(...a));
+  const track = opts.track || (() => {});            // analytics: (kind, props, vid, room)
+  const onPresence = opts.onPresence || (() => {});  // called when the number of seated players may have changed
 
   const rooms = new Map();
   const conns = new Map(); // connId → { code, pid, seen, bucket, lastChat }
@@ -46,6 +48,7 @@ export function createHub(opts = {}) {
   }
 
   const cleanName = (n) => String(n || '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 14) || 'Crew';
+  const validVid = (v) => (typeof v === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(v) ? v : null);
   const validPid = (p) => typeof p === 'string' && /^[\w-]{8,40}$/.test(p);
 
   function freeColor(room) {
@@ -147,6 +150,11 @@ export function createHub(opts = {}) {
     if (state.status !== 'playing') {
       T.clearTimeout(room.timer);
       log(`game over in ${room.code}: ${state.players[state.winner]?.name} won in round ${state.round}`);
+      if (!room.finishTracked) {
+        room.finishTracked = true;
+        const winner = room.players.find((p) => p.id === state.players[state.winner]?.id);
+        track('game_finish', { rules: room.rules, rounds: state.round, humans: room.players.filter((p) => !p.isBot).length, winnerIsBot: !!(winner && winner.isBot), secs: room.startedAt ? Math.round((now() - room.startedAt) / 1000) : undefined, vids: room.players.filter((p) => !p.isBot && p.vid).map((p) => p.vid).slice(0, 12) }, null, room.code);
+      }
     }
   }
 
@@ -168,7 +176,7 @@ export function createHub(opts = {}) {
     room.hostId = next ? next.id : null;
   }
 
-  function joinRoom(connId, room, name, pid, rid, avatar) {
+  function joinRoom(connId, room, name, pid, rid, avatar, vid, how) {
     const c = conns.get(connId);
     if (!c) return;
     const id = validPid(pid) ? pid : crypto.randomUUID();
@@ -177,13 +185,15 @@ export function createHub(opts = {}) {
       if (room.state && room.state.status === 'playing') return reply(connId, rid, { ok: false, error: 'That game already started' });
       const max = rulesFor(room).players.max;
       if (room.players.length >= max) return reply(connId, rid, { ok: false, error: `That room is full (${max} max)` });
-      seat = { id, name: cleanName(name), color: freeColor(room), isBot: false, avatar: cleanAvatar(avatar), connected: true, connId };
+      seat = { id, name: cleanName(name), color: freeColor(room), isBot: false, avatar: cleanAvatar(avatar), connected: true, connId, vid: validVid(vid) };
       room.players.push(seat);
+      if (how === 'join') track('room_join', { seats: room.players.length }, seat.vid, room.code);
     } else if (!room.state && name) {
       seat.name = cleanName(name);
       if (avatar !== undefined) seat.avatar = cleanAvatar(avatar);
     }
     if (c.code && c.code !== room.code) leaveRoom(connId);
+    if (!seat.vid) seat.vid = validVid(vid);
     seat.connected = true;
     seat.connId = connId;
     c.code = room.code;
@@ -193,6 +203,7 @@ export function createHub(opts = {}) {
     if (!room.hostId) room.hostId = id;
     reply(connId, rid, { ok: true, code: room.code, pid: id });
     broadcastRoom(room);
+    onPresence();
     if (room.state) {
       schedule(room);
       broadcastGame(room);
@@ -229,14 +240,15 @@ export function createHub(opts = {}) {
       const room = { code, rules: pickable(m.rules) ? m.rules : 'base', hostId: null, players: [], state: null, timer: null, deadlines: null, createdAt: now() };
       rooms.set(code, room);
       log(`room ${code} opened`);
-      joinRoom(connId, room, m.name, m.pid, m.rid, m.avatar);
+      track('room_create', { rules: room.rules }, validVid(m.vid), code);
+      joinRoom(connId, room, m.name, m.pid, m.rid, m.avatar, m.vid, 'create');
     },
 
     join(connId, m) {
       const code = String(m.code || '').toUpperCase().trim();
       const room = rooms.get(code);
       if (!room) return reply(connId, m.rid, { ok: false, error: `No room with the code ${code.slice(0, 4) || '?'}` });
-      joinRoom(connId, room, m.name, m.pid, m.rid, m.avatar);
+      joinRoom(connId, room, m.name, m.pid, m.rid, m.avatar, m.vid, 'join');
     },
 
     leave(connId) { leaveRoom(connId); },
@@ -294,6 +306,8 @@ export function createHub(opts = {}) {
       room.state = createGame(order.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar })), { rules: room.rules, seed: crypto.randomInt(2 ** 31) });
       room.startedAt = now();
       log(`game started in ${room.code}: ${R.id}, ${room.players.length} crews (${room.players.filter((p) => p.isBot).length} CPU)`);
+      room.finishTracked = false;
+      track('game_start', { rules: R.id, humans: room.players.filter((p) => !p.isBot).length, bots: room.players.filter((p) => p.isBot).length, vids: room.players.filter((p) => !p.isBot && p.vid).map((p) => p.vid).slice(0, 12) }, null, room.code);
       reply(connId, m.rid, { ok: true });
       broadcastRoom(room);
       schedule(room);
@@ -388,6 +402,7 @@ export function createHub(opts = {}) {
     const { room, seat } = found;
     const op = m && m.op;
     if (op === 'state') {
+      if (m.on && !seat.voice) track('voice_join', {}, seat.vid, room.code);
       seat.voice = !!m.on;
       seat.voiceMuted = seat.voice && !!m.muted;
       broadcastRoom(room);
@@ -475,6 +490,7 @@ export function createHub(opts = {}) {
     if (!room.players.some((p) => !p.isBot && p.connected)) closeRoomLater(room);
     broadcastRoom(room);
     if (room.state && room.state.status === 'playing') { schedule(room); broadcastGame(room); }
+    onPresence();
   }
 
   // Every open connection keeps Cloud Run awake (and billed): hang up on tabs
@@ -493,11 +509,13 @@ export function createHub(opts = {}) {
   function stats() {
     let players = 0;
     let playing = 0;
+    let voice = 0;
     for (const r of rooms.values()) {
       players += r.players.filter((p) => !p.isBot && p.connected).length;
+      voice += r.players.filter((p) => !p.isBot && p.connected && p.voice).length;
       if (r.state && r.state.status === 'playing') playing++;
     }
-    return { rooms: rooms.size, playing, players, connections: conns.size };
+    return { rooms: rooms.size, playing, players, voice, connections: conns.size };
   }
 
   return { connect, message, disconnect, idleSweep, stats, rooms, conns };

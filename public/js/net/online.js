@@ -1,6 +1,8 @@
 // Online rooms: one WebSocket to the game server (server.js), which runs the rules.
 // Reconnects on its own and takes its seat back (the player id lives in this browser).
 
+import { visitorId } from './analytics.js';
+
 const PID_KEY = 'gd.pid';
 
 export function myPid() {
@@ -77,7 +79,7 @@ export class Online {
       this.connected = true;
       this.backoff = 600;
       this.emit('status', true);
-      if (this.code) this.raw({ t: 'join', code: this.code, name: this.name, avatar: this.avatar, pid: this.pid, rid: 0 });
+      if (this.code) this.raw({ t: 'join', code: this.code, name: this.name, avatar: this.avatar, pid: this.pid, vid: visitorId() || undefined, rid: 0 });
       for (const w of this.waiters.splice(0)) w();
       clearInterval(this.pinger);
       this.pinger = setInterval(() => this.raw({ t: 'ping' }), 25000);
@@ -188,7 +190,7 @@ export class Online {
   async create(name, rules, avatar = null) {
     this.name = name;
     this.avatar = avatar;
-    const r = await this.request({ t: 'create', name, avatar, pid: this.pid, rules });
+    const r = await this.request({ t: 'create', name, avatar, pid: this.pid, vid: visitorId() || undefined, rules });
     if (r.ok) this.code = r.code;
     return r;
   }
@@ -196,7 +198,7 @@ export class Online {
   async join(code, name, avatar = null) {
     this.name = name;
     this.avatar = avatar;
-    const r = await this.request({ t: 'join', code: String(code).toUpperCase().trim(), name, avatar, pid: this.pid });
+    const r = await this.request({ t: 'join', code: String(code).toUpperCase().trim(), name, avatar, pid: this.pid, vid: visitorId() || undefined });
     if (r.ok) this.code = r.code;
     return r;
   }

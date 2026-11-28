@@ -11,6 +11,7 @@
 
 import { unlock, setMusic, sfx } from './sound.js';
 import { store } from './dom.js';
+import { track } from '../net/analytics.js';
 
 export const INTRO_KEY = 'gd.intro';
 const DIR = 'assets/intro/';
@@ -41,7 +42,7 @@ export function shouldAutoPlay() {
   return !store.get(INTRO_KEY);
 }
 
-export function playIntro() {
+export function playIntro({ replay = false } = {}) {
   if (current) return current.promise;
   const calm = reduced();
   const root = document.createElement('div');
@@ -159,8 +160,10 @@ export function playIntro() {
     else later(() => enter(i + 1), s.dur);
   }
 
-  function finish() {
+  // why: 'done' = watched to the end, 'skip' = pressed Skip or Escape
+  function finish(why = 'skip') {
     if (state === 'done') return;
+    if (!replay) track(why === 'done' ? 'intro_done' : 'intro_skip', { scene: idx + 1 });
     state = 'done';
     clearTimers();
     store.set(INTRO_KEY, '1');
@@ -178,6 +181,7 @@ export function playIntro() {
   function begin() {
     if (state !== 'gate') return;
     state = 'playing';
+    if (!replay) track('intro_start');
     startedAt = performance.now();
     unlock();          // the tap that lets sound start
     setMusic('menu');  // the menu theme fades in under the first scene
@@ -190,7 +194,7 @@ export function playIntro() {
     if (state !== 'playing') return;
     if (idx === 0) return;                      // the first scene always gets to land
     const s = SCENES[idx];
-    if (s.last) { if (!logoShown) showLogo(); else finish(); return; }
+    if (s.last) { if (!logoShown) showLogo(); else finish('done'); return; }
     enter(idx + 1);
   }
 

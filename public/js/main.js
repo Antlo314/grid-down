@@ -14,6 +14,7 @@ import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
 import { playIntro, shouldAutoPlay } from './ui/intro.js';
+import { startTracking, track } from './net/analytics.js';
 import {
   attachVoice, detachVoice, onVoice, joinVoice, leaveVoice, setVoiceMuted, setVoiceVolume,
   setPushToTalk, setVoiceDuck, setPeerVolume, togglePeerMuted, peerMix, peerHeard, voiceSnapshot,
@@ -157,6 +158,7 @@ function renderHome() {
       <a class="link" href="GridDown-How-To-Play.pdf" target="_blank" rel="noopener noreferrer" data-pdf>${icon('book')} How to Play (PDF)</a>
       <button class="link" data-act="intro-replay">${icon('rotate')} Replay intro</button>
       <button class="link" data-act="sound-panel">${icon('sound')} Sound</button>
+      <button class="link" data-act="admin">${icon('lock')} Admin</button>
     </div>
     ${supportBtn('ghost')}
     <footer>A Lumen Labs game<br><a class="built" href="${STUDIO_URL}" target="_blank" rel="noopener noreferrer">Built by Lumen Labs. Want a game like this? Let's talk</a></footer>
@@ -2297,7 +2299,8 @@ const ACTIONS = {
     else { S.panel = 'rules'; renderHomePanel(); }
   },
   'close-panel': () => { S.panel = null; renderHomePanel(); },
-  'intro-replay': () => { playIntro(); },
+  'intro-replay': () => { track('intro_replay'); playIntro({ replay: true }); },
+  admin: () => { import('./ui/admin.js').then((m) => m.openAdmin()).catch(() => toast("Couldn't open Admin", 'error')); },
   'tour-start': () => startTour(),
   'tour-later': () => closeTourOffer(),
   'tour-next': () => tourGo(TOUR.i + 1),
@@ -2860,6 +2863,7 @@ function thanksToast() {
 }
 
 function boot() {
+  startTracking({ invite: ONLINE_OK ? INVITE : '', thanks: params.get('thanks') === '1' });
   renderHome();
   // First visit (invite links too): the opening cutscene, then the walkthrough offer. ?intro=0 skips it for dev.
   if (shouldAutoPlay()) playIntro().then(() => { thanksToast(); setTimeout(tourOffer, 400); });
