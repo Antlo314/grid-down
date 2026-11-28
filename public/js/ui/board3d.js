@@ -126,10 +126,42 @@ function drawIcon(g, name, x, y, size, color, width = 2.2) {
 }
 
 const tokenCache = new Map();
+// The painted number token (a little manhole cover); numbers are drawn on its plain center.
+const TOKEN_ART = typeof Image !== 'undefined' ? new Image() : null;
+if (TOKEN_ART) {
+  TOKEN_ART.decoding = 'async';
+  TOKEN_ART.onload = () => {
+    tokenCache.clear();
+    if (instance) { instance.tilesKey = ''; if (instance.view) instance.update(instance.view, instance.ui || {}); }
+  };
+  TOKEN_ART.src = `${(typeof window !== 'undefined' && window.GD_UI) || 'assets/ui/'}token-number.webp`;
+}
+const tokenArt = () => TOKEN_ART && TOKEN_ART.complete && TOKEN_ART.naturalWidth > 0;
+
 function tokenTex(num, held) {
-  const key = `${num}|${held}`;
+  const art = tokenArt();
+  const key = `${num}|${held}|${art}`;
   if (tokenCache.has(key)) return tokenCache.get(key);
   const hot = num === 6 || num === 8;
+  if (art) {
+    const t2 = canvasTex(128, 128, (g) => {
+      g.drawImage(TOKEN_ART, 2, 2, 124, 124);
+      if (held) { g.beginPath(); g.arc(64, 64, 60, 0, Math.PI * 2); g.lineWidth = 7; g.strokeStyle = '#ff3b3b'; g.stroke(); g.fillStyle = 'rgba(20,6,8,.35)'; g.fill(); }
+      g.fillStyle = held ? '#6d6f76' : hot ? '#b8231b' : '#1c1e24';
+      g.font = `900 ${num >= 10 ? 46 : 52}px ${FONT}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(String(num), 64, 58);
+      const pips = PIPS[num] || 0;
+      for (let k = 0; k < pips; k++) {
+        g.beginPath();
+        g.arc(64 + (k - (pips - 1) / 2) * 9.5, 89, 3.6, 0, Math.PI * 2);
+        g.fill();
+      }
+    });
+    tokenCache.set(key, t2);
+    return t2;
+  }
   const t = canvasTex(128, 128, (g) => {
     g.beginPath();
     g.arc(64, 64, 57, 0, Math.PI * 2);

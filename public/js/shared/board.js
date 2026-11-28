@@ -15,7 +15,11 @@ export const PLAYER_COLORS = [
 ];
 export const colorHex = (id) => (PLAYER_COLORS.find((c) => c.id === id) || PLAYER_COLORS[0]).hex;
 
-export const BOT_NAMES = ['Volt', 'Wrench', 'Static', 'Juice', 'Ghost', 'Sparks', 'Tank', 'Rook', 'Fuse', 'Nova'];
+export const BOT_NAMES = ['Volt', 'Wrench', 'Static', 'Juice', 'Ghost', 'Sparks', 'Tank', 'Rook', 'Fuse', 'Nova', 'Haze', 'Mesa', 'Kilo', 'Patch'];
+// Crew portraits (public/assets/crews/<id>.webp): every CPU has one, players pick one.
+export const CREWS = BOT_NAMES.map((n) => n.toLowerCase());
+export const cleanAvatar = (a) => (CREWS.includes(String(a || '')) ? String(a) : null);
+export const avatarOf = (p) => (p && (cleanAvatar(p.avatar) || (p.isBot ? cleanAvatar(String(p.name || '').toLowerCase()) : null))) || null;
 
 // ------------------------------------------------------------------ geometry
 // Flat-top hexes in columns (axial coordinates). A board is every hex within

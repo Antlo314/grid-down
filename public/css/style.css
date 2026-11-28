@@ -918,6 +918,83 @@ footer { text-align: center; color: #5d6574; font-size: 12px; letter-spacing: .0
 .sup-big.out img { filter: grayscale(1) brightness(.4); }
 .sup-big.deck { border-color: rgba(255, 176, 32, .55); }
 
+/* ---------------------------------------------------------------- painted UI (assets/ui) */
+
+/* painted icons sit where the line icons did */
+.ic.img { display: inline-block; object-fit: contain; vertical-align: middle; flex: none; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .6)); }
+.btn .ic.img { width: 24px; height: 24px; }
+.rchip .ic.img { width: 17px; height: 17px; }
+.pstats .ic.img { width: 15px; height: 15px; }
+
+/* buttons: worn steel plates, stretched in the middle so any label fits */
+.btn.primary, .actions .btn:not(.primary):not(.danger), .btn.big:not(.primary):not(.danger), .row2 .btn:not(.primary):not(.danger), .btn.danger {
+  background: none;
+  border: 0 solid transparent;
+  border-image-repeat: stretch;
+  border-image-width: 0 26px;
+  border-radius: 0;
+  box-shadow: none;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .45));
+  padding: 0 26px;
+}
+.btn.primary { border-image-source: url(../assets/ui/btn-primary.webp); border-image-slice: 0 130 fill; color: #1a0f00; text-shadow: 0 1px 0 rgba(255, 220, 150, .4); }
+.actions .btn:not(.primary):not(.danger), .btn.big:not(.primary):not(.danger), .row2 .btn:not(.primary):not(.danger) { border-image-source: url(../assets/ui/btn-secondary.webp); border-image-slice: 0 136 fill; color: #eef1f6; }
+.btn.danger { border-image-source: url(../assets/ui/btn-danger.webp); border-image-slice: 0 145 fill; color: #ffe1dc; }
+.btn.primary:disabled, .btn.danger:disabled { filter: grayscale(.8); }
+.btn.primary.pulse { animation: platepulse 1.6s ease-in-out infinite; }
+@keyframes platepulse { 50% { filter: drop-shadow(0 0 14px rgba(255, 176, 32, .75)) drop-shadow(0 6px 10px rgba(0, 0, 0, .45)); } }
+
+.actions .btn.act { padding: 0 12px; border-image-width: 0 20px; }
+.actions .btn.act span { white-space: nowrap; }
+
+/* round tool buttons on the board */
+.board-tools .iconbtn { background: url(../assets/ui/btn-round.webp) center / contain no-repeat; border: 0; border-radius: 50%; width: 44px; height: 44px; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .5)); }
+.board-tools .iconbtn .ic { color: #e9edf3; }
+
+/* turn banner: a plywood board with hazard tape at the ends */
+.turn-banner-in { background: none; border: 0 solid transparent; border-image: url(../assets/ui/banner-board.webp) 0 190 fill / 0 54px / 0 stretch; border-radius: 0; box-shadow: none; filter: drop-shadow(0 16px 26px rgba(0, 0, 0, .6)); padding: 18px 58px; }
+.turn-banner.mine .turn-banner-in { border-color: transparent; }
+
+/* first-game tips: a note taped to the board */
+.coach-in { background: url(../assets/ui/note-tip.webp) center / 100% 100% no-repeat; border: 0; border-radius: 0; box-shadow: none; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .55)); padding: 26px 22px 16px; }
+.coach-tag { color: #8a5200; }
+.coach-tag .ic { color: #8a5200; }
+.coach-in p { color: #2a251c; }
+.coach-in p b { color: #000; }
+.coach-row .link { color: #6b5d45; }
+.coach-row .btn { background: #2a2d33; color: #fff; border-color: transparent; }
+
+/* panels and the flat map's table */
+.sheet { background-color: #0d0f14; background-image: linear-gradient(rgba(10, 11, 15, .62), rgba(10, 11, 15, .78)), url(../assets/ui/tex-panel.webp); background-size: auto, 384px; }
+.board-wrap:not(.three) { background: linear-gradient(rgba(7, 8, 11, .35), rgba(7, 8, 11, .35)), url(../assets/ui/tex-table.webp) center / 420px; }
+
+/* dice: worn ivory and amber resin */
+.face { background: url(../assets/ui/die-ivory.webp) center / cover; box-shadow: none; border-radius: 12px; }
+.t1 .face { background: url(../assets/ui/die-amber.webp) center / cover; }
+
+/* RAID! over the spray-painted emblem */
+.fxstamp.raid { flex-direction: column; gap: 0; padding: 0; background: none; border: 0; box-shadow: none; }
+.fxstamp.raid img { width: 170px; height: auto; filter: drop-shadow(0 10px 24px rgba(0, 0, 0, .7)); }
+.fxstamp.raid b { margin-top: -26px; padding: 4px 16px; background: rgba(14, 6, 8, .9); border: 2px solid var(--red); border-radius: 10px; box-shadow: 0 0 40px rgba(255, 59, 59, .45); }
+
+/* crew faces */
+.face-av { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #1b1e26 center / cover no-repeat; box-shadow: 0 0 0 2px var(--pc, #666); font: 900 12px/1 var(--display); color: #fff; font-style: normal; }
+.face-av.init { background: color-mix(in srgb, var(--pc, #666) 45%, #12141a); }
+.face-av.big { width: 44px; height: 44px; font-size: 20px; margin-right: 10px; vertical-align: middle; }
+.pname .face-av { margin-right: 2px; }
+.players.many .face-av { width: 20px; height: 20px; }
+.faces { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 8px; scrollbar-width: none; }
+.faces::-webkit-scrollbar { display: none; }
+.face-pick { flex: none; width: 48px; height: 48px; border-radius: 50%; border: 0; background: #1b1e26 center / cover no-repeat; box-shadow: 0 0 0 2px rgba(255, 255, 255, .12); cursor: pointer; opacity: .75; transition: transform .15s, opacity .15s, box-shadow .15s; }
+.face-pick.on { opacity: 1; transform: scale(1.08); box-shadow: 0 0 0 3px var(--amber), 0 0 16px rgba(255, 176, 32, .5); }
+
+/* build sheet pieces and the winner's trophy */
+.bpiece { display: grid; place-items: center; width: 100%; height: 100%; }
+.bpiece img { width: 46px; height: 46px; object-fit: contain; filter: drop-shadow(0 0 0 var(--pc)) drop-shadow(0 3px 4px rgba(0, 0, 0, .6)); }
+.over-head .trophy { display: block; width: 92px; height: auto; margin: -6px auto 4px; filter: drop-shadow(0 0 24px rgba(255, 176, 32, .55)); }
+.over-head { background-image: linear-gradient(rgba(7, 8, 11, .35), rgba(7, 8, 11, .85)), url(../assets/ui/bg-win.webp); background-size: cover; background-position: center 30%; border-radius: 14px; padding: 16px 12px; margin-bottom: 8px; }
+.over-head h2 { display: flex; align-items: center; justify-content: center; }
+
 /* ---------------------------------------------------------------- bigger screens */
 
 @media (min-width: 640px) {

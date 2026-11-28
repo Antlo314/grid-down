@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import { createGame, act, actors, viewFor } from '../public/js/shared/engine.js';
 import { botAction, timeoutMove } from '../public/js/shared/bot.js';
 import { animMs } from '../public/js/shared/pace.js';
-import { PLAYER_COLORS, BOT_NAMES } from '../public/js/shared/board.js';
+import { PLAYER_COLORS, BOT_NAMES, cleanAvatar } from '../public/js/shared/board.js';
 import { getRules, hasRules } from '../public/js/shared/rules/index.js';
 
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -62,7 +62,7 @@ export function createHub(opts = {}) {
       rules: room.rules,
       hostId: room.hostId,
       status: room.state ? room.state.status : 'lobby',
-      players: room.players.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot, connected: p.isBot || p.connected })),
+      players: room.players.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar || null, connected: p.isBot || p.connected })),
     };
   }
 
@@ -165,7 +165,7 @@ export function createHub(opts = {}) {
     room.hostId = next ? next.id : null;
   }
 
-  function joinRoom(connId, room, name, pid, rid) {
+  function joinRoom(connId, room, name, pid, rid, avatar) {
     const c = conns.get(connId);
     if (!c) return;
     const id = validPid(pid) ? pid : crypto.randomUUID();
@@ -174,10 +174,11 @@ export function createHub(opts = {}) {
       if (room.state && room.state.status === 'playing') return reply(connId, rid, { ok: false, error: 'That game already started' });
       const max = rulesFor(room).players.max;
       if (room.players.length >= max) return reply(connId, rid, { ok: false, error: `That room is full (${max} max)` });
-      seat = { id, name: cleanName(name), color: freeColor(room), isBot: false, connected: true, connId };
+      seat = { id, name: cleanName(name), color: freeColor(room), isBot: false, avatar: cleanAvatar(avatar), connected: true, connId };
       room.players.push(seat);
     } else if (!room.state && name) {
       seat.name = cleanName(name);
+      if (avatar !== undefined) seat.avatar = cleanAvatar(avatar);
     }
     if (c.code && c.code !== room.code) leaveRoom(connId);
     seat.connected = true;
@@ -223,14 +224,14 @@ export function createHub(opts = {}) {
       const room = { code, rules: pickable(m.rules) ? m.rules : 'base', hostId: null, players: [], state: null, timer: null, deadlines: null, createdAt: now() };
       rooms.set(code, room);
       log(`room ${code} opened`);
-      joinRoom(connId, room, m.name, m.pid, m.rid);
+      joinRoom(connId, room, m.name, m.pid, m.rid, m.avatar);
     },
 
     join(connId, m) {
       const code = String(m.code || '').toUpperCase().trim();
       const room = rooms.get(code);
       if (!room) return reply(connId, m.rid, { ok: false, error: `No room with the code ${code.slice(0, 4) || '?'}` });
-      joinRoom(connId, room, m.name, m.pid, m.rid);
+      joinRoom(connId, room, m.name, m.pid, m.rid, m.avatar);
     },
 
     leave(connId) { leaveRoom(connId); },
@@ -241,7 +242,7 @@ export function createHub(opts = {}) {
       if (room.players.length >= rulesFor(room).players.max) return reply(connId, m.rid, { ok: false, error: 'The room is full' });
       const taken = new Set(room.players.map((p) => p.name));
       const name = BOT_NAMES.find((n) => !taken.has(n)) || `CPU ${room.players.length + 1}`;
-      room.players.push({ id: `bot-${crypto.randomUUID().slice(0, 8)}`, name, color: freeColor(room), isBot: true, connected: true, connId: null });
+      room.players.push({ id: `bot-${crypto.randomUUID().slice(0, 8)}`, name, color: freeColor(room), isBot: true, avatar: cleanAvatar(name.toLowerCase()), connected: true, connId: null });
       reply(connId, m.rid, { ok: true });
       broadcastRoom(room);
     },
@@ -285,7 +286,7 @@ export function createHub(opts = {}) {
         const j = crypto.randomInt(i + 1);
         [order[i], order[j]] = [order[j], order[i]];
       }
-      room.state = createGame(order.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot })), { rules: room.rules, seed: crypto.randomInt(2 ** 31) });
+      room.state = createGame(order.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar })), { rules: room.rules, seed: crypto.randomInt(2 ** 31) });
       room.startedAt = now();
       log(`game started in ${room.code}: ${R.id}, ${room.players.length} crews (${room.players.filter((p) => p.isBot).length} CPU)`);
       reply(connId, m.rid, { ok: true });

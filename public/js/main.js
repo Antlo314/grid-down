@@ -1,6 +1,6 @@
 // Grid Down: screens (home, lobby, game) and everything you tap.
 
-import { PLAYER_COLORS, colorHex, BOT_NAMES } from './shared/board.js';
+import { PLAYER_COLORS, colorHex, BOT_NAMES, CREWS, avatarOf, cleanAvatar } from './shared/board.js';
 import { rulesOf, topoOf, campSpotsFor, routeSpotsFor, strongholdSpotsFor, canPay, total, rateFor, emptyHand } from './shared/engine.js';
 import { PACE, boardPlan } from './shared/pace.js';
 import { getRules, listRules } from './shared/rules/index.js';
@@ -88,6 +88,13 @@ function freshG() {
 const rname = (r) => R.resources[r].name;
 const ric = (r) => icon(R.resources[r].icon);
 const rcol = (r) => R.resources[r].color;
+// A crew's face (their portrait, or their initial in their color).
+const crewUrl = (id) => `${(window.GD_CREWS || 'assets/crews/')}${id}.webp`;
+const faceHTML = (p, cls = '') => {
+  const a = avatarOf(p);
+  return a ? `<i class="face-av ${cls}" style="background-image:url(${crewUrl(a)})"></i>` : `<i class="face-av init ${cls}">${esc(String(p.name || '?').trim().charAt(0).toUpperCase())}</i>`;
+};
+const myAvatar = () => cleanAvatar(store.get('gd.avatar', ''));
 const sess = () => S.session;
 const view = () => (S.session ? S.session.view() : null);
 const meIdx = (v) => v.me;
@@ -124,6 +131,7 @@ function renderHome() {
     ${invite ? `<div class="invite-card">${icon('wifi')}<div><b>You're invited.</b> Room <span class="mono">${esc(INVITE)}</span> is waiting on you.</div></div>` : ''}
     <div class="card">
       <label class="field"><span>Your crew name</span><input id="name" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Eastside" value="${esc(name)}"></label>
+      <div class="field"><span>Your face</span><div class="faces" role="radiogroup" aria-label="Your face">${CREWS.map((c) => `<button class="face-pick${myAvatar() === c ? ' on' : ''}" data-act="pick-face" data-c="${c}" role="radio" aria-checked="${myAvatar() === c}" aria-label="${c}" style="background-image:url(${crewUrl(c)})"></button>`).join('')}</div></div>
       ${invite ? `<button class="btn primary big" data-act="join-invite">${icon('wifi')} Join room ${esc(INVITE)}</button>` : ''}
       ${ONLINE_OK ? `
       <button class="btn ${invite ? '' : 'primary big'}" data-act="create">${icon('wifi')} Create online room</button>
@@ -304,7 +312,7 @@ async function goOnline(kind, code) {
   const label = app.querySelector(kind === 'create' ? '[data-act=create]' : code === INVITE ? '[data-act=join-invite]' : '[data-act=join]');
   if (label) label.innerHTML = `<span class="pulse"></span> Connecting…`;
   const o = new Online();
-  const r = kind === 'create' ? await o.create(name, S.map) : await o.join(code, name);
+  const r = kind === 'create' ? await o.create(name, S.map, myAvatar()) : await o.join(code, name, myAvatar());
   S.joining = false;
   if (!r.ok) {
     o.leave();
@@ -373,7 +381,7 @@ function renderLobby() {
     const p = room.players[k];
     if (!p) { seats.push(`<div class="seat empty"><i class="dot"></i><span>Open seat</span></div>`); continue; }
     const tags = [p.id === o.pid ? '<em>you</em>' : '', p.id === room.hostId ? `<em class="host">${icon('crown')}host</em>` : '', p.isBot ? `<em>${icon('cpu')}cpu</em>` : '', !p.connected ? '<em class="away">away</em>' : ''].join('');
-    seats.push(`<div class="seat" style="--pc:${colorHex(p.color)}"><i class="dot"></i><span class="nm">${esc(p.name)}</span>${tags}${isHost && p.id !== o.pid ? `<button class="iconbtn" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove">${icon('x')}</button>` : ''}</div>`);
+    seats.push(`<div class="seat" style="--pc:${colorHex(p.color)}">${faceHTML(p)}<span class="nm">${esc(p.name)}</span>${tags}${isHost && p.id !== o.pid ? `<button class="iconbtn" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove">${icon('x')}</button>` : ''}</div>`);
   }
   const n = room.players.length;
   app.innerHTML = `
@@ -970,7 +978,7 @@ function present(prev, v, ev) {
       case 'raid':
         plan.post += pace(PACE.seven);
         lands.push(() => {
-          stamp(wrap, `${icon('dead')}<b>RAID!</b>`, 'raid', pace(PACE.seven) + 300);
+          stamp(wrap, `<img src="${window.GD_UI || 'assets/ui/'}splash-raid.webp" alt=""><b>RAID!</b>`, 'raid', pace(PACE.seven) + 300);
           sfx.raid();
           vibrate([70, 50, 70]);
         });
@@ -1389,7 +1397,7 @@ function renderPlayers(v) {
       stats = `<div class="pstats"><b class="pts">${p.points}</b><span class="st" title="Resource cards">${icon('cards')}${hand}</span><span class="st" title="${esc(R.cardName)}s">${icon('radio')}${cards}</span>${v.longest === j ? `<span class="bonus" title="${esc(R.bonuses.longest.name)}">${icon('route')}</span>` : ''}${v.army === j ? `<span class="bonus" title="${esc(R.bonuses.army.name)}">${icon('shield')}</span>` : ''}</div>`;
     }
     return `<div class="pchip${active ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}${extra}" data-j="${j}" style="--pc:${colorHex(p.color)}">
-      <div class="pname"><i class="dot"></i><span>${esc(p.name)}</span>${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>
+      <div class="pname">${faceHTML(p)}<span>${esc(p.name)}</span>${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>
       ${stats}
     </div>`;
   }).join('');
@@ -1694,6 +1702,7 @@ function sheetBuild(v) {
 
 function pieceIcon(k, c) {
   if (k === 'route') return `<svg viewBox="0 0 40 40"><line x1="8" y1="31" x2="32" y2="9" stroke="#000" stroke-width="10" stroke-linecap="round"/><line x1="8" y1="31" x2="32" y2="9" stroke="${c}" stroke-width="6" stroke-linecap="round"/></svg>`;
+  if (k === 'camp' || k === 'stronghold') return `<span class="bpiece" style="--pc:${c}"><img src="${window.GD_UI || 'assets/ui/'}piece-${k}.webp" alt=""></span>`;
   if (k === 'camp') return `<svg viewBox="-20 -20 40 40"><path d="M-12 11V-.5L0-11l12 10.5V11z" fill="${c}" stroke="#05060a" stroke-width="2" stroke-linejoin="round"/><rect x="-3.6" y="3" width="7.2" height="8" rx="1" fill="#fff3b0"/></svg>`;
   if (k === 'stronghold') return `<svg viewBox="-20 -20 40 40"><path fill="${c}" stroke="#05060a" stroke-width="2" d="M-15 13V-2h5v-5h5v-7h10v7h5v5h5v15z"/><g fill="#fff3b0"><rect x="-2.5" y="-10" width="5" height="4"/><rect x="-10.5" y="2" width="5" height="4"/><rect x="-2.5" y="2" width="5" height="4"/><rect x="5.5" y="2" width="5" height="4"/></g></svg>`;
   return miniCard(backArt('radio'), 'bpic-card') || `<span class="radio-ic">${icon('radio')}</span>`;
@@ -1956,12 +1965,13 @@ function sheetOver(v) {
   const w = v.players[v.winner];
   const isHost = s.kind === 'online' && s.room && s.room.hostId === s.pid;
   return `<div class="over-head" style="--pc:${colorHex(w.color)}">
+      <img class="trophy" src="${window.GD_UI || 'assets/ui/'}trophy.webp" alt="">
       <div class="tape"><span>LIGHTS ON</span></div>
-      <h2>${esc(w.name)}</h2><p>got the grid back on and runs the city.</p>
+      <h2>${faceHTML(w, 'big')}${esc(w.name)}</h2><p>got the grid back on and runs the city.</p>
     </div>
     <div class="standings">${rows.map((r, k) => `
       <div class="stand${r.j === v.winner ? ' win' : ''}" style="--pc:${colorHex(r.p.color)}">
-        <span class="rank">${k + 1}</span><i class="dot"></i><b class="nm">${esc(r.p.name)}</b>
+        <span class="rank">${k + 1}</span>${faceHTML(r.p)}<b class="nm">${esc(r.p.name)}</b>
         <small>${plural(r.camps, R.pieces.camp.name)} · ${plural(r.strong, R.pieces.stronghold.name)}${v.longest === r.j ? ` · ${esc(R.bonuses.longest.name.toLowerCase())}` : ''}${v.army === r.j ? ` · ${esc(R.bonuses.army.name.toLowerCase())}` : ''}${r.blocks ? ` · ${r.blocks} secret point card${r.blocks > 1 ? 's' : ''}` : ''}</small>
         <b class="pts">${r.pts}</b>
       </div>`).join('')}</div>
@@ -2038,10 +2048,16 @@ const ACTIONS = {
   },
   'pass-add': () => { if (S.pass.length < getRules(S.map).players.max) S.pass.push(''); renderHomePanel(); },
   'pass-remove': (el) => { S.pass.splice(Number(el.dataset.i), 1); renderHomePanel(); },
+  'pick-face': (el) => {
+    const c = el.dataset.c;
+    store.set('gd.avatar', myAvatar() === c ? '' : c);
+    app.querySelectorAll('.face-pick').forEach((b) => { const on = b.dataset.c === myAvatar(); b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+    sfx.tap();
+  },
   'start-practice': () => {
     const name = readName() || 'You';
     const colors = shuffled(PLAYER_COLORS.map((c) => c.id));
-    const seats = [{ id: 'you', name, color: colors[0] }];
+    const seats = [{ id: 'you', name, color: colors[0], avatar: myAvatar() }];
     fitCounts();
     pickBotNames(S.cpus, [name]).forEach((b, k) => seats.push({ id: `cpu${k}`, name: b, color: colors[k + 1], isBot: true }));
     clearSaved();

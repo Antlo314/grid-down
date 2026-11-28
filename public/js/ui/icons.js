@@ -46,7 +46,12 @@ const P = {
   center: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
 };
 
+// Painted icons (public/assets/ui/ic-*.webp) replace the line icon where one exists.
+const PAINTED = new Set(['fuel', 'parts', 'water', 'food', 'power', 'dead', 'dice', 'build', 'trade', 'radio', 'end', 'cards', 'crown', 'shield', 'route']);
+const uiBase = () => (typeof window !== 'undefined' && window.GD_UI) || 'assets/ui/';
+
 export function icon(name, cls = '') {
+  if (PAINTED.has(name) && !cls.includes('line')) return `<img class="ic img ${cls}" src="${uiBase()}ic-${name}.webp" alt="" aria-hidden="true" decoding="async">`;
   return `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || P.box}</svg>`;
 }
 

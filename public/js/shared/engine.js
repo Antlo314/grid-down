@@ -11,7 +11,7 @@
 //   actors(s)            → player indexes the game is waiting on
 //   viewFor(s, playerId) → what that player may see (other hands hidden)
 
-import { PLAYER_COLORS, buildTopology } from './board.js';
+import { PLAYER_COLORS, buildTopology, cleanAvatar } from './board.js';
 import { getRules } from './rules/index.js';
 
 export const STATE_VERSION = 3;
@@ -73,6 +73,7 @@ export function createGame(seats, opts = {}) {
       name: String(p.name || `Crew ${i + 1}`),
       color: p.color || PLAYER_COLORS[i % PLAYER_COLORS.length].id,
       isBot: !!p.isBot,
+      avatar: cleanAvatar(p.avatar) || (p.isBot ? cleanAvatar(String(p.name || '').toLowerCase()) : null),
       hand: emptyHand(R),
       cards: [],      // radio cards ready to play
       fresh: [],      // bought this turn (playable next turn)

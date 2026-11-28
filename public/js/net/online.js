@@ -77,7 +77,7 @@ export class Online {
       this.connected = true;
       this.backoff = 600;
       this.emit('status', true);
-      if (this.code) this.raw({ t: 'join', code: this.code, name: this.name, pid: this.pid, rid: 0 });
+      if (this.code) this.raw({ t: 'join', code: this.code, name: this.name, avatar: this.avatar, pid: this.pid, rid: 0 });
       for (const w of this.waiters.splice(0)) w();
       clearInterval(this.pinger);
       this.pinger = setInterval(() => this.raw({ t: 'ping' }), 25000);
@@ -182,16 +182,18 @@ export class Online {
     }
   }
 
-  async create(name, rules) {
+  async create(name, rules, avatar = null) {
     this.name = name;
-    const r = await this.request({ t: 'create', name, pid: this.pid, rules });
+    this.avatar = avatar;
+    const r = await this.request({ t: 'create', name, avatar, pid: this.pid, rules });
     if (r.ok) this.code = r.code;
     return r;
   }
 
-  async join(code, name) {
+  async join(code, name, avatar = null) {
     this.name = name;
-    const r = await this.request({ t: 'join', code: String(code).toUpperCase().trim(), name, pid: this.pid });
+    this.avatar = avatar;
+    const r = await this.request({ t: 'join', code: String(code).toUpperCase().trim(), name, avatar, pid: this.pid });
     if (r.ok) this.code = r.code;
     return r;
   }
