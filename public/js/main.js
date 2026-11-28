@@ -10,6 +10,7 @@ import { sfx, unlock, isMuted, setMuted } from './ui/sound.js';
 import { $, esc, store, toast, vibrate, copyText } from './ui/dom.js';
 import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
+import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
 
 const app = $('app');
 const ONLINE_OK = serverConfigured();
@@ -76,6 +77,7 @@ function freshG() {
     trade: { give: emptyHand(R), want: emptyHand(R) }, tradeTab: 'supply', bankGive: null, bankGet: null,
     discard: emptyHand(R), drop: [], market: null, logTab: 'log', boardKey: '', sheetKey: '', busy: false,
     skipFree: false, overShown: false,
+    bannerIdent: null, bannerAnnounce: false, bannerOut: false, bannerTimer: null,
   };
 }
 
@@ -128,7 +130,10 @@ function renderHome() {
       </div>
       ${saved ? `<button class="btn ghost" data-act="resume">${icon('back')} Resume your ${saved.hotseat ? 'pass &amp; play' : 'practice'} game${saved.state.rules && saved.state.rules !== 'base' ? ` (${esc(getRules(saved.state.rules).short)})` : ''} · round ${saved.state.round || 1}</button>` : ''}
     </div>
-    <button class="link" data-act="rules">${icon('info')} How to play</button>
+    <div class="home-links">
+      <button class="link" data-act="rules">${icon('info')} How to play</button>
+      <button class="link tour-link" data-act="tour-start">${icon('dice')} Walkthrough</button>
+    </div>
     <footer>A Lumen Labs game</footer>
   </div>
   <div id="home-sheet"></div>
@@ -163,7 +168,7 @@ function renderHomePanel() {
       ${S.pass.length < R.players.max ? `<button class="btn ghost" data-act="pass-add">${icon('plus')} Add player</button>` : ''}
       <button class="btn primary big" data-act="start-pass">Start</button>`;
   } else if (S.panel === 'rules') {
-    body = `<h2>How to play</h2>${rulesHTML()}`;
+    body = `<h2>How to play</h2>${tourButton()}${rulesHTML()}`;
   }
   host.innerHTML = `<div class="sheet-bg" data-act="close-panel"></div><div class="sheet"><button class="iconbtn sheet-x" data-act="close-panel" aria-label="Close">${icon('x')}</button>${body}</div>`;
 }
@@ -431,6 +436,7 @@ function enterGame(s) {
     <div class="board3d-holder" id="g-board3d"></div>
     <div class="dice" id="g-dice"></div>
     <div class="board-tools" id="g-tools"></div>
+    <div class="turn-banner" id="g-banner" hidden></div>
   </section>
   <button class="ticker" id="g-ticker" data-act="log"></button>
   <section class="hand" id="g-hand"></section>
@@ -463,6 +469,7 @@ function updateGame() {
   }
   autoMode(v);
   autoSheet(v);
+  maybeAnnounce(v);
   paint(v);
 }
 
@@ -470,6 +477,7 @@ function paint(v = view()) {
   if (!v || S.screen !== 'game') return;
   renderPlayers(v);
   renderStatus(v);
+  renderBanner(v);
   renderBoard(v);
   renderDice(v);
   renderTicker(v);
@@ -535,7 +543,7 @@ function autoSheet(v) {
     return;
   }
   if (type === 'offer') G.sheet = null;
-  const mainOnly = ['build', 'trade', 'drop', 'market'];
+  const mainOnly = ['build', 'trade', 'drop', 'market', 'end'];
   if (G.sheet && mainOnly.includes(G.sheet.type) && !(myTurn(v) && v.phase === 'main')) G.sheet = null;
 }
 
@@ -620,6 +628,62 @@ function onEvents(v, ev) {
   }
 }
 
+function bannerIdent(v) {
+  if (!v || v.status !== 'playing') return 'over';
+  if (v.phase === 'setup') return `setup:${v.turn}:${setupRound(v)}`;
+  return `turn:${v.round}:${v.turn}`;
+}
+
+function startAnnounce() {
+  clearTimeout(G.bannerTimer);
+  G.bannerAnnounce = true;
+  G.bannerOut = false;
+  G.bannerTimer = setTimeout(() => {
+    G.bannerOut = true;
+    const cur = view();
+    if (cur) renderBanner(cur);
+    G.bannerTimer = setTimeout(() => {
+      G.bannerAnnounce = false;
+      G.bannerOut = false;
+      const later = view();
+      if (later) renderBanner(later);
+    }, 400);
+  }, 2200);
+}
+
+function maybeAnnounce(v, fromCover = false) {
+  if (TOUR.on) { G.bannerAnnounce = false; return; }
+  if (!v || v.status !== 'playing') {
+    clearTimeout(G.bannerTimer);
+    G.bannerIdent = null;
+    G.bannerAnnounce = false;
+    G.bannerOut = false;
+    return;
+  }
+  const ident = bannerIdent(v);
+  if (!fromCover && ident === G.bannerIdent) return;
+  if (!fromCover) G.bannerIdent = ident;
+  if (G.coverFor) return;
+  startAnnounce();
+}
+
+function renderBanner(v) {
+  const el = $('g-banner');
+  if (!el) return;
+  const show = G.bannerAnnounce && v.status === 'playing' && !G.coverFor && (v.phase === 'setup' || v.phase === 'roll');
+  if (!show) {
+    el.hidden = true;
+    el.className = 'turn-banner';
+    el.innerHTML = '';
+    return;
+  }
+  const { head, sub } = statusParts(v);
+  const mine = myTurn(v);
+  el.hidden = false;
+  el.className = `turn-banner on${mine ? ' mine' : ''}${G.bannerOut ? ' out' : ''}`;
+  el.innerHTML = `<div class="turn-banner-in"><b>${head}</b>${sub ? `<span>${sub}</span>` : ''}</div>`;
+}
+
 function rollDice() {
   G.rolling = true;
   setTimeout(() => { G.rolling = false; renderDice(view()); }, 750);
@@ -639,42 +703,72 @@ function timerFor(v) {
   return left <= 60 ? left : null;
 }
 
-function statusText(v) {
+function setupRound(v) {
+  return v.setup.step < v.players.length ? 1 : 2;
+}
+
+function raidDropLine(v, { waiting = true } = {}) {
+  const need = v.discard || {};
+  const parts = Object.keys(need).map((key) => {
+    const j = +key;
+    const n = need[j];
+    const who = j === v.me ? 'You' : nameOf(v, j);
+    const verb = j === v.me ? 'drop' : 'drops';
+    return `${who} ${verb} ${n}`;
+  });
+  if (!parts.length) return waiting ? 'Waiting on the raid…' : '';
+  return parts.join(' · ');
+}
+
+function statusParts(v) {
   const me = v.me;
-  const cur = v.players[v.turn];
-  const curName = esc(cur.name);
+  const curName = nameOf(v, v.turn);
   const mine = myTurn(v);
-  if (v.status !== 'playing') return `<b>${nameOf(v, v.winner)}</b> got the grid back on!`;
+  const you = mine ? 'YOUR TURN' : `${curName}'s turn`;
+  if (v.status !== 'playing') {
+    return { head: nameOf(v, v.winner), sub: 'got the grid back on!' };
+  }
   switch (v.phase) {
     case 'setup': {
-      const first = v.setup.step < v.players.length;
-      if (!mine) return `${curName} is picking a spot…`;
-      if (v.setup.need === 'camp') return first ? '<b>Your move.</b> Tap a glowing spot for your first camp' : '<b>Second camp.</b> It pays out right away';
-      return '<b>Now a supply route</b> touching that camp';
+      const round = setupRound(v);
+      const label = `Setup round ${round} of 2`;
+      if (!mine) {
+        const doing = v.setup.need === 'camp' ? 'placing a camp' : 'placing a route';
+        return { head: you, sub: `${label} — ${doing}` };
+      }
+      if (v.setup.need === 'camp') {
+        const sub = round === 1
+          ? `${label} — place a camp then a route`
+          : `${label} — second camp pays out right away`;
+        return { head: you, sub };
+      }
+      return { head: you, sub: `${label} — place a route touching that camp` };
     }
     case 'roll':
-      return mine ? '<b>Your turn.</b> Roll the dice' : `${curName} is about to roll…`;
-    case 'discard': {
-      if (v.discard && v.discard[me] !== undefined) return `<b>Raid!</b> Drop ${v.discard[me]} cards`;
-      const who = Object.keys(v.discard || {}).map((j) => nameOf(v, +j)).join(', ');
-      return `Raid! Waiting on ${who}…`;
-    }
+      return { head: you, sub: mine ? 'Roll the dice' : 'About to roll…' };
+    case 'discard':
+      return { head: 'RAID!', sub: raidDropLine(v) };
     case 'raiders':
-      return mine ? '<b>Move the Raiders.</b> Tap a zone' : `${curName} is moving the Raiders…`;
+      return { head: you, sub: mine ? 'Move the Raiders — tap a zone' : 'Moving the Raiders…' };
     case 'steal':
-      return mine ? '<b>Pick who to rob</b>' : `${curName} is picking who to rob…`;
+      return { head: you, sub: mine ? 'Pick who to rob' : 'Picking who to rob…' };
     case 'main':
       if (mine) {
-        if (G.mode === 'camp') return '<b>Tap a spot</b> for your camp';
-        if (G.mode === 'route') return v.freeRoutes > 0 ? `<b>Convoy:</b> place ${v.freeRoutes} free route${v.freeRoutes > 1 ? 's' : ''}` : '<b>Tap a street</b> for your route';
-        if (G.mode === 'stronghold') return '<b>Tap a camp</b> to make it a stronghold';
-        if (v.trade && v.trade.from === me) return 'Your offer is out…';
-        return 'Build, trade, or end your turn';
+        if (G.mode === 'camp') return { head: you, sub: 'Tap a spot for your camp' };
+        if (G.mode === 'route') {
+          const sub = v.freeRoutes > 0
+            ? `Convoy: place ${v.freeRoutes} free route${v.freeRoutes > 1 ? 's' : ''}`
+            : 'Tap a street for your route';
+          return { head: you, sub };
+        }
+        if (G.mode === 'stronghold') return { head: you, sub: 'Tap a camp to make it a stronghold' };
+        if (v.trade && v.trade.from === me) return { head: you, sub: 'Your offer is out…' };
+        return { head: you, sub: 'Build, trade, or end your turn' };
       }
-      if (v.trade && v.trade.from === v.turn) return `${curName} wants to trade…`;
-      return `${curName}'s turn`;
+      if (v.trade && v.trade.from === v.turn) return { head: you, sub: 'Wants to trade…' };
+      return { head: you, sub: '' };
     default:
-      return '';
+      return { head: you, sub: '' };
   }
 }
 
@@ -683,9 +777,12 @@ function renderStatus(v) {
   if (!el) return;
   const t = timerFor(v);
   const mine = v.status === 'playing' && (myTurn(v) || (v.phase === 'discard' && v.discard && v.discard[v.me] !== undefined));
-  el.className = `status${mine ? ' mine' : ''}${v.phase === 'discard' || v.phase === 'raiders' || v.phase === 'steal' ? ' danger' : ''}`;
+  const danger = v.phase === 'discard' || v.phase === 'raiders' || v.phase === 'steal';
+  const { head, sub } = statusParts(v);
+  el.className = `status${mine ? ' mine' : ''}${danger ? ' danger' : ''}`;
   el.style.setProperty('--pc', colorHex(v.players[v.turn].color));
-  el.innerHTML = `<i class="dot"></i><span class="st-text">${statusText(v)}</span>${t !== null ? `<span class="timer${t <= 15 ? ' low' : ''}">${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>` : ''}`;
+  const timer = t !== null ? `<span class="timer${t <= 15 ? ' low' : ''}">${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>` : '';
+  el.innerHTML = `<i class="dot"></i><span class="st-text"><b class="st-head">${head}</b>${sub ? `<span class="st-sub">${sub}</span>` : ''}</span>${timer}`;
 }
 
 function renderPlayers(v) {
@@ -784,26 +881,74 @@ function renderHand(v) {
   }
 }
 
+function hasPlayableCard(v) {
+  if (!myTurn(v) || v.cardPlayed) return false;
+  const p = v.players[v.me];
+  if (!p) return false;
+  return (p.cards || []).some((k) => {
+    const c = cardInfo(k);
+    if (!c || c.effect === 'point') return false;
+    if (c.effect === 'knight') return v.phase === 'roll' || v.phase === 'main';
+    return v.phase === 'main';
+  });
+}
+
+function leftoverMoves(v) {
+  const items = [];
+  if (!v || !myTurn(v) || v.phase !== 'main') return items;
+  const me = v.me;
+  const p = v.players[me];
+  const h = p.hand;
+  const routes = routeSpotsFor(v, me).length;
+  if (v.freeRoutes > 0 && p.left.route > 0 && routes) {
+    items.push(`You have ${v.freeRoutes} free Convoy route${v.freeRoutes > 1 ? 's' : ''} left`);
+  }
+  const can = (k, spots) => p.left[k] > 0 && spots > 0 && canPay(h, pieceCost(k));
+  if (can('route', routes) && v.freeRoutes === 0) items.push(`You can still build a ${pieceName('route')}`);
+  if (can('camp', campSpotsFor(v, me).length)) items.push(`You can still build a ${pieceName('camp')}`);
+  if (can('stronghold', strongholdSpotsFor(v, me).length)) items.push(`You can still upgrade a camp to a ${pieceName('stronghold')}`);
+  if (v.deckCount > 0 && canPay(h, pieceCost('radio'))) items.push(`You can still buy a ${pieceName('radio')}`);
+  return items;
+}
+
 function renderActions(v) {
   const el = $('g-actions');
   const p = v.players[v.me];
   const mine = myTurn(v);
   const nCards = p ? p.cards.length + p.fresh.length : 0;
-  const cardsBtn = `<button class="btn act" data-act="cards">${icon('radio')}<span>Cards</span>${nCards ? `<i class="badge-n on">${nCards}</i>` : ''}</button>`;
+  const pulseCards = hasPlayableCard(v) ? ' pulse' : '';
+  const cardsBtn = `<button class="btn act${pulseCards}" data-act="cards">${icon('radio')}<span>Cards</span>${nCards ? `<i class="badge-n on">${nCards}</i>` : ''}</button>`;
+  const endBtn = `<button class="btn act end" data-act="end">${icon('end')}<span>End turn</span></button>`;
+  const prompt = (text, cls = '') => `<div class="act-prompt${cls ? ` ${cls}` : ''}">${text}</div>`;
   let html;
   if (v.status !== 'playing') {
     html = `<button class="btn primary wide" data-act="results">${icon('crown')} Results</button>`;
-  } else if (G.mode && mine && v.phase === 'main') {
-    html = `<button class="btn wide" data-act="cancel-mode">${icon('x')} ${v.freeRoutes > 0 && G.mode === 'route' ? 'Place them later' : 'Cancel'}</button>`;
+  } else if (v.phase === 'discard') {
+    const need = v.discard && v.discard[v.me];
+    html = need !== undefined
+      ? prompt(`${icon('dead')}<span>Drop <b>${need}</b> card${need === 1 ? '' : 's'}</span>`, 'danger')
+      : prompt(`${icon('dead')}<span>${esc(raidDropLine(v))}</span>`, 'danger');
+  } else if (v.phase === 'raiders') {
+    html = prompt(`${icon('dead')}<span>${mine ? 'Tap a zone to move the Raiders' : `${nameOf(v, v.turn)} is moving the Raiders…`}</span>`, 'danger');
+  } else if (v.phase === 'steal') {
+    html = prompt(`<span>${mine ? 'Pick who to rob' : `${nameOf(v, v.turn)} is picking who to rob…`}</span>`, 'danger');
+  } else if (v.phase === 'setup') {
+    const hint = myTurn(v)
+      ? (v.setup.need === 'camp' ? 'Tap a glowing spot for your camp' : 'Tap a street touching that camp')
+      : `${nameOf(v, v.turn)} is picking a spot…`;
+    html = prompt(`<span>${hint}</span>`);
   } else if (mine && v.phase === 'roll') {
-    html = `${cardsBtn}<button class="btn primary roll" data-act="roll">${icon('dice')} Roll dice</button>`;
-  } else {
-    const main = mine && v.phase === 'main';
-    const offerOut = main && v.trade && v.trade.from === v.me;
-    html = `<button class="btn act" data-act="build" ${main ? '' : 'disabled'}>${icon('build')}<span>Build</span></button>
-      <button class="btn act${offerOut ? ' lit' : ''}" data-act="trade" ${main ? '' : 'disabled'}>${icon('trade')}<span>Trade</span></button>
+    html = `${cardsBtn}<button class="btn primary roll pulse" data-act="roll">${icon('dice')} Roll dice</button>`;
+  } else if (G.mode && mine && v.phase === 'main') {
+    html = `<button class="btn wide" data-act="cancel-mode">${icon('x')} ${v.freeRoutes > 0 && G.mode === 'route' ? 'Place them later' : 'Cancel'}</button>${endBtn}`;
+  } else if (mine && v.phase === 'main') {
+    const offerOut = v.trade && v.trade.from === v.me;
+    html = `<button class="btn act" data-act="build">${icon('build')}<span>Build</span></button>
+      <button class="btn act${offerOut ? ' lit' : ''}" data-act="trade">${icon('trade')}<span>Trade</span></button>
       ${cardsBtn}
-      <button class="btn act end" data-act="end" ${main ? '' : 'disabled'}>${icon('end')}<span>End turn</span></button>`;
+      ${endBtn}`;
+  } else {
+    html = `${cardsBtn}${prompt(`<span>${nameOf(v, v.turn)}'s turn</span>`)}`;
   }
   el.innerHTML = html;
 }
@@ -842,7 +987,8 @@ function renderSheet(v, force = false) {
     case 'market': body = sheetMarket(v); break;
     case 'log': body = sheetLog(v); break;
     case 'menu': body = sheetMenu(v); break;
-    case 'rules': body = `<h2>How to play</h2>${rulesHTML()}`; break;
+    case 'rules': body = `<h2>How to play</h2>${sess() && sess().kind === 'local' ? tourButton() : ''}${rulesHTML()}`; break;
+    case 'end': body = sheetEnd(v); break;
     case 'over': body = sheetOver(v); break;
     default: body = '';
   }
@@ -1072,6 +1218,7 @@ function sheetMenu(v) {
   return `<h2>Menu</h2>
     <div class="menu-list">
       <button class="btn" data-act="rules">${icon('info')} How to play</button>
+      ${s.kind === 'local' ? `<button class="btn" data-act="tour-start">${icon('dice')} Walkthrough</button>` : ''}
       <button class="btn" data-act="sound">${icon(isMuted() ? 'mute' : 'sound')} Sound: ${isMuted() ? 'off' : 'on'}</button>
       ${hasWebGL() && !B3.failed ? `<button class="btn" data-act="view">${icon(want3D() ? 'cube' : 'map')} Board: ${want3D() ? '3D city' : 'flat map'}</button>` : ''}
       ${s.kind === 'local' && !s.hotseat ? `<button class="btn" data-act="speed">${icon('bolt')} CPU speed: ${s.speed > 1 ? 'fast' : 'normal'}</button>` : ''}
@@ -1081,6 +1228,17 @@ function sheetMenu(v) {
 }
 
 const plural = (n, word) => `${n} ${esc(word.toLowerCase())}${n === 1 ? '' : 's'}`;
+
+function sheetEnd(v) {
+  const items = leftoverMoves(v);
+  return `<h2>End your turn?</h2>
+    <p>You can still make a move:</p>
+    <ul class="end-left">${items.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
+    <div class="row2">
+      <button class="btn big" data-act="end-keep">Keep playing</button>
+      <button class="btn primary big" data-act="end-confirm">End turn</button>
+    </div>`;
+}
 
 function sheetOver(v) {
   const s = sess();
@@ -1153,6 +1311,13 @@ const ACTIONS = {
     else { S.panel = 'rules'; renderHomePanel(); }
   },
   'close-panel': () => { S.panel = null; renderHomePanel(); },
+  'tour-start': () => startTour(),
+  'tour-later': () => closeTourOffer(),
+  'tour-next': () => tourGo(TOUR.i + 1),
+  'tour-back': () => tourGo(TOUR.i - 1),
+  'tour-skip': () => endTour(),
+  'tour-done': () => endTour(),
+  'tour-play': () => endTour('practice'),
   cpus: (el) => { S.cpus = Number(el.dataset.n); renderHomePanel(); },
   map: (el) => { S.map = el.dataset.id; store.set('gd.map', S.map); renderHomePanel(); },
   'room-map': async (el) => {
@@ -1230,7 +1395,20 @@ const ACTIONS = {
   build: () => openSheet('build'),
   trade: () => { resetDrafts(); openSheet('trade'); },
   cards: () => openSheet('cards'),
-  end: async () => { G.mode = null; G.skipFree = false; await send({ type: 'END_TURN' }); },
+  end: () => {
+    const v = view();
+    if (v && leftoverMoves(v).length) { openSheet('end'); return; }
+    G.mode = null;
+    G.skipFree = false;
+    return send({ type: 'END_TURN' });
+  },
+  'end-keep': () => closeSheet(),
+  'end-confirm': async () => {
+    G.mode = null;
+    G.skipFree = false;
+    closeSheet();
+    await send({ type: 'END_TURN' });
+  },
   'cancel-mode': () => { if (view().freeRoutes > 0 && G.mode === 'route') G.skipFree = true; G.mode = null; paint(); },
   'pick-build': async (el) => {
     const k = el.dataset.k;
@@ -1312,7 +1490,7 @@ const ACTIONS = {
     const r = await send({ type: 'STEAL', target: Number(el.dataset.j) });
     if (r.ok) { G.sheet = null; paint(); }
   },
-  'cover-ok': () => { G.coverFor = null; paint(); },
+  'cover-ok': () => { G.coverFor = null; maybeAnnounce(view(), true); paint(); },
   results: () => openSheet('over'),
   rematch: async () => {
     const s = sess();
@@ -1400,6 +1578,13 @@ document.addEventListener('input', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (TOUR.on) {
+    if (e.key === 'Escape') endTour();
+    else if (e.key === 'ArrowRight' || e.key === 'Enter') { if (TOUR.i < TOUR_STEPS.length - 1) tourGo(TOUR.i + 1); }
+    else if (e.key === 'ArrowLeft') tourGo(TOUR.i - 1);
+    e.preventDefault();
+    return;
+  }
   if (e.key === 'Enter' && e.target.id === 'code') ACTIONS.join();
   if (e.key === 'Escape' && S.screen === 'game' && G.sheet && !['discard', 'steal', 'offer', 'over'].includes(G.sheet.type)) closeSheet();
 });
@@ -1415,10 +1600,153 @@ setInterval(() => {
   if (S.screen === 'game' && s && s.kind === 'online' && s.deadlines) renderStatus(s.view());
 }, 1000);
 
+// ================================================================== WALKTHROUGH
+
+// A guided tour on a scripted Practice board: coach marks point at the real screens (see
+// ui/tutorial.js for the steps). It never saves, never touches a saved game, and never
+// changes how a real game plays.
+
+const TOUR = { on: false, i: 0, data: null, timers: [] };
+const TOUR_KEY = 'gd.tour';
+
+const tourButton = () => `<button class="btn primary big tour-cta" data-act="tour-start">${icon('dice')} Take the walkthrough</button>`;
+
+function tourOffer() {
+  if (store.get(TOUR_KEY) || INVITE || TOUR.on || document.getElementById('tour-offer')) return;
+  store.set(TOUR_KEY, 'offered');
+  const host = document.createElement('div');
+  host.id = 'tour-offer';
+  host.innerHTML = `<div class="sheet-bg" data-act="tour-later"></div>
+    <div class="sheet s-tour">
+      <h2>${icon('dice')} New to Grid Down?</h2>
+      <p>Take a 1-minute walkthrough on a practice board: how turns, rolls, raids, trades and building work. You can skip it any time.</p>
+      <div class="row2"><button class="btn big" data-act="tour-later">Maybe later</button><button class="btn primary big" data-act="tour-start">Show me</button></div>
+    </div>`;
+  document.body.appendChild(host);
+}
+
+function closeTourOffer() {
+  const host = document.getElementById('tour-offer');
+  if (host) host.remove();
+}
+
+function startTour() {
+  closeTourOffer();
+  store.set(TOUR_KEY, 'done');
+  TOUR.data = buildTutorial();
+  const game = new LocalGame({ saved: { hotseat: false, viewer: TOUR_VIEWER, state: JSON.parse(JSON.stringify(TOUR.data.states.setup)) } });
+  // The walkthrough board is scripted: no CPU turns, and nothing saved over a real game.
+  game.tutorial = true;
+  game.schedule = () => {};
+  game.save = () => {};
+  startLocal(game);
+  TOUR.on = true;
+  TOUR.i = 0;
+  document.body.classList.add('tour-on');
+  let host = document.getElementById('tour');
+  if (host) host.remove();
+  host = document.createElement('div');
+  host.id = 'tour';
+  host.className = 'tour';
+  host.innerHTML = '<div class="tour-block"></div><div class="tour-spot none" id="tour-spot"></div><div class="tour-card center" id="tour-card" role="dialog" aria-live="polite"></div>';
+  document.body.appendChild(host);
+  tourGo(0);
+}
+
+function tourGo(i) {
+  if (!TOUR.on) return;
+  const last = TOUR_STEPS.length - 1;
+  i = Math.max(0, Math.min(last, i));
+  TOUR.i = i;
+  const step = TOUR_STEPS[i];
+  const s = sess();
+  if (!s || !s.tutorial) { endTour(); return; }
+  s.state = JSON.parse(JSON.stringify(TOUR.data.states[step.state]));
+  s.viewer = TOUR_VIEWER;
+  R = rulesOf(s.state);
+  G.sheet = null;
+  G.mode = null;
+  G.lastSeq = null;
+  G.skipFree = false;
+  G.tradeTab = 'supply';
+  resetDrafts();
+  G.flash = new Set(step.flash ? TOUR.data.flash : []);
+  G.boardKey = '';
+  if (step.sheet) G.sheet = { type: step.sheet };
+  s.emit();
+  renderTourCard(step, i);
+  TOUR.timers.forEach(clearTimeout);
+  TOUR.timers = [setTimeout(tourLayout, 30), setTimeout(tourLayout, 450), setTimeout(tourLayout, 1100)];
+  tourLayout();
+}
+
+function renderTourCard(step, i) {
+  const card = $('tour-card');
+  if (!card) return;
+  const total = TOUR_STEPS.length;
+  const text = typeof step.text === 'function' ? step.text(TOUR.data) : step.text;
+  const first = i === 0;
+  const finish = !!step.last;
+  card.innerHTML = `<div class="tour-top"><span class="tour-count">${i + 1} / ${total}</span><div class="tour-bar"><i style="width:${Math.round(((i + 1) / total) * 100)}%"></i></div><button class="link tour-skip" data-act="${finish ? 'tour-done' : 'tour-skip'}">${finish ? 'Close' : 'Skip'}</button></div>
+    <h3>${step.title}</h3>
+    <p>${text}</p>
+    <div class="tour-nav">${finish
+    ? `<button class="btn" data-act="tour-back">Back</button><button class="btn primary" data-act="tour-play">${icon('cpu')} Play practice</button>`
+    : `${first ? '<span></span>' : '<button class="btn" data-act="tour-back">Back</button>'}<button class="btn primary" data-act="tour-next">Next</button>`}</div>`;
+}
+
+function tourLayout() {
+  if (!TOUR.on) return;
+  const step = TOUR_STEPS[TOUR.i];
+  const spot = $('tour-spot');
+  const card = $('tour-card');
+  if (!step || !spot || !card) return;
+  const el = step.target ? document.querySelector(step.target) : null;
+  const r = el ? el.getBoundingClientRect() : null;
+  let place = step.place || 'bottom';
+  if (r && r.width > 0 && r.height > 0) {
+    const pad = 6;
+    const left = Math.max(2, r.left - pad);
+    const top = Math.max(2, r.top - pad);
+    spot.classList.remove('none');
+    spot.style.left = `${left}px`;
+    spot.style.top = `${top}px`;
+    spot.style.width = `${Math.min(window.innerWidth - left - 2, r.width + pad * 2)}px`;
+    spot.style.height = `${Math.min(window.innerHeight - top - 2, r.height + pad * 2)}px`;
+    // If the card would land on top of what it points at, move it to the roomier side.
+    const room = { top: r.top, bottom: window.innerHeight - r.bottom };
+    const need = card.offsetHeight + 24;
+    if (place !== 'center' && room[place] < need) place = room.top > room.bottom ? 'top' : 'bottom';
+  } else {
+    spot.classList.add('none');
+    place = 'center';
+  }
+  // 'top' / 'bottom' name the side of the screen the card sits on.
+  card.className = `tour-card ${place === 'center' ? 'center' : place === 'top' ? 'at-top' : 'at-bottom'}`;
+}
+
+function endTour(then = null) {
+  if (!TOUR.on) return;
+  TOUR.on = false;
+  document.body.classList.remove('tour-on');
+  TOUR.timers.forEach(clearTimeout);
+  TOUR.timers = [];
+  const host = document.getElementById('tour');
+  if (host) host.remove();
+  exitToHome();
+  if (then === 'practice') {
+    S.panel = 'practice';
+    renderHomePanel();
+  }
+}
+
+window.addEventListener('resize', () => { if (TOUR.on) tourLayout(); });
+
 // ================================================================== start
 
 function boot() {
   renderHome();
+  setTimeout(tourOffer, 600);
   if (ONLINE_OK && INVITE && store.get('gd.room') === INVITE && store.get('gd.name')) {
     // Refreshed the page mid-game: take the seat back.
     goOnline('join', INVITE);
