@@ -76,7 +76,8 @@ const server = http.createServer((req, res) => {
   });
 });
 
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+// 48 KB so a voice-chat SDP (audio offer/answer) fits. Game messages stay small.
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 48 * 1024 });
 wss.on('connection', (ws) => {
   const id = crypto.randomUUID();
   sockets.set(id, ws);

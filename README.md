@@ -23,6 +23,8 @@ npm start          # http://localhost:3000
 * **Create online room**: you get a 4-letter code and a link (`?room=CODE`). Send the link;
   friends tap it, type a name and they're in. The host can add CPU crews and starts the game.
   Refreshing or losing signal is fine: the page rejoins its seat on its own.
+* **Voice** (online rooms): tap the mic to talk. Mute, voice volume, per-player volume,
+  and push-to-talk (hold V) are in the room and the menu. The mic stays off until you tap it.
 * **Practice vs CPU**: pick a map and how many CPU crews, runs entirely in the browser.
 * **Pass & play**: everyone on one device, with a "pass the phone" screen between players.
 * Online, the host picks the map in the lobby.
@@ -94,6 +96,7 @@ followed; "CPU speed: fast" in the menu speeds it all up.
 | The flat map (SVG, the lite mode) | `public/js/ui/boardView.js` |
 | Art direction and the Tripo / Dreamina prompts | `art/ART-KIT.md` |
 | Icons, sounds, small helpers | `public/js/ui/icons.js`, `sound.js`, `dom.js` |
+| Voice chat (WebRTC mesh, opt-in mic) | `public/js/ui/voice.js` |
 | Online client (WebSocket, reconnect) | `public/js/net/online.js` |
 | Practice / pass & play runner | `public/js/net/local.js` |
 | Look and layout | `public/css/style.css` |
@@ -219,6 +222,22 @@ move (`shared/pace.js`) before they act.
 If someone sits on their turn for 2 minutes (`TURN_SECONDS`), the server rolls/ends for them;
 someone who disconnects is played by the CPU until they come back. Rooms close 10 minutes
 after the last person leaves.
+
+**Voice chat** is the same free setup as Out Da Hood. The mic stays off until
+someone taps it, then each pair connects directly (WebRTC). STUN is
+`stun.l.google.com:19302` and `stun.cloudflare.com:3478`. There is no TURN.
+The room list says who is in voice. The player with the lower id places the
+call, and the server only relays that SDP and ICE to the other seat in the
+same room. A phone that steals the mic (a call, Siri) keeps you in the room
+so you can still hear everyone; the mic is opened again when the phone gives
+it back. Mute, a voice volume, per-player volume, and push-to-talk (hold V)
+are saved on the device. Music stays almost full in voice and dips while
+someone is talking. Sound effects stay separate.
+
+The voice signaling lives in the Cloud Run service. Shipping it means redeploying
+`griddown` (`server/hub.js` and `server.js`). The page on Vercel picks up the
+client on its own deploy. Until the server is redeployed, the mic button has
+nowhere to send the signaling.
 
 ## Deploying (same setup as Out Da Hood)
 

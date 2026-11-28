@@ -122,14 +122,38 @@ function fadeOut(tr, secs) {
 }
 
 // Lower the music for a moment (used under the win/lose sting).
+// Voice chat uses the same levels as Out Da Hood: almost full while the room
+// is in voice, and a deeper dip only while somebody is actually talking.
+let voiceBed = 'off'; // 'off' | 'room' | 'talk'
+const musicScale = () => (voiceBed === 'talk' ? 0.25 : voiceBed === 'room' ? 0.8 : 1);
+const musicLevel = () => MUSIC_LEVEL * musicScale();
 export function duck(secs = 4) {
-  if (!ctx) return;
+  if (!ctx || !musicBus) return;
   const t = ctx.currentTime;
   musicBus.gain.cancelScheduledValues(t); musicBus.gain.setValueAtTime(musicBus.gain.value, t);
   musicBus.gain.linearRampToValueAtTime(MUSIC_LEVEL * 0.2, t + 0.3);
   musicBus.gain.setValueAtTime(MUSIC_LEVEL * 0.2, t + secs);
-  musicBus.gain.linearRampToValueAtTime(MUSIC_LEVEL, t + secs + 2);
+  musicBus.gain.linearRampToValueAtTime(musicLevel(), t + secs + 2);
 }
+
+function applyMusicBed() {
+  if (!ctx || !musicBus) return;
+  const t = ctx.currentTime;
+  musicBus.gain.cancelScheduledValues(t);
+  musicBus.gain.setValueAtTime(musicBus.gain.value, t);
+  musicBus.gain.linearRampToValueAtTime(musicLevel(), t + 0.28);
+}
+
+// 'off' leaves the music alone, 'room' is the quiet bed under an open mic,
+// 'talk' dips further for the current speaker. Sound effects are not on this bus.
+export function setVoiceBed(mode) {
+  const next = mode === 'talk' || mode === 'room' ? mode : 'off';
+  if (next === voiceBed) return;
+  voiceBed = next;
+  applyMusicBed();
+}
+
+export function holdDuck(on) { setVoiceBed(on ? 'talk' : 'off'); }
 
 // ---- first-gesture + tab visibility hooks ------------------------------------------------
 if (typeof document !== 'undefined') {
