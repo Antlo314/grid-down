@@ -155,6 +155,13 @@ export const sfx = {
   // the opening die: rattling in your hand, then clacking off the table (synthesized, no file needed)
   rattle: () => { if (!sfxOn || !ctx) return; noise(0.035, { gain: 0.06, freq: 2400 + Math.random() * 1600 }); noise(0.03, { gain: 0.045, freq: 3200, at: 0.03 + Math.random() * 0.03 }); },
   clack: (s = 0.5) => { if (!sfxOn || !ctx) return; noise(0.03 + s * 0.03, { gain: 0.025 + s * 0.09, freq: 1800 + Math.random() * 1800 }); tone(900 + Math.random() * 500, 0.025, { type: 'square', gain: 0.008 + s * 0.02 }); },
+  // the intro's blackout: a low thump and a crackle of static under the defeat sting (no file needed)
+  blackout: () => {
+    if (!sfxOn || !build()) return;
+    tone(64, 1.1, { type: 'sawtooth', gain: 0.2, slide: -24 }); tone(42, 1.5, { type: 'sine', gain: 0.32 });
+    noise(0.8, { gain: 0.16, freq: 260 }); noise(0.14, { gain: 0.22, freq: 5200 });
+    playSfx('lose', 0.85);
+  },
   // older names still used around the code
   build: call('camp'), light: call('stronghold'), tap: call('click'), error: call('declined'),
 };

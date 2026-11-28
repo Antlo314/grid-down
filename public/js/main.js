@@ -13,6 +13,7 @@ import { $, esc, store, toast, vibrate, copyText } from './ui/dom.js';
 import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
+import { playIntro, shouldAutoPlay } from './ui/intro.js';
 import { rollDice as throwDice, flyCard, revealCard, spotlight, bump, stamp, clearFx } from './ui/fx.js';
 
 const app = $('app');
@@ -149,9 +150,12 @@ function renderHome() {
     <div class="home-links">
       <button class="link" data-act="rules">${icon('info')} How to play</button>
       <button class="link tour-link" data-act="tour-start">${icon('dice')} Walkthrough</button>
+      <a class="link" href="GridDown-How-To-Play.pdf" target="_blank" rel="noopener noreferrer" data-pdf>${icon('book')} How to Play (PDF)</a>
+      <button class="link" data-act="intro-replay">${icon('rotate')} Replay intro</button>
       <button class="link" data-act="sound-panel">${icon('sound')} Sound</button>
     </div>
-    <footer>A Lumen Labs game</footer>
+    ${supportBtn('ghost')}
+    <footer>A Lumen Labs game<br><a class="built" href="${STUDIO_URL}" target="_blank" rel="noopener noreferrer">Built by Lumen Labs. Want a game like this? Let's talk</a></footer>
   </div>
   <div id="home-sheet"></div>
 </main>`;
@@ -2082,7 +2086,9 @@ function sheetOver(v) {
     : `<button class="btn primary big" data-act="rematch">Play again</button>`}
       <button class="btn big" data-act="home">${icon('home')} Home</button>
     </div>
-    <button class="link" data-act="close-sheet">See the final map</button>`;
+    ${supportBtn('ghost')}
+    <button class="link" data-act="close-sheet">See the final map</button>
+    <a class="built" href="${STUDIO_URL}" target="_blank" rel="noopener noreferrer">Built by Lumen Labs. Want a game like this? Let's talk</a>`;
 }
 
 // ================================================================== taps
@@ -2134,6 +2140,7 @@ const ACTIONS = {
     else { S.panel = 'rules'; renderHomePanel(); }
   },
   'close-panel': () => { S.panel = null; renderHomePanel(); },
+  'intro-replay': () => { playIntro(); },
   'tour-start': () => startTour(),
   'tour-later': () => closeTourOffer(),
   'tour-next': () => tourGo(TOUR.i + 1),
@@ -2667,9 +2674,26 @@ if (params.has('shots')) window.__gd = { B3, S, TOUR, SHOW, sess, paint, tourGo,
 
 // ================================================================== start
 
+// Support the game (Stripe donation page) and the studio link.
+const DONATE_URL = 'https://donate.stripe.com/bJefZi9Po4MW6cr9Nb8EM0g';
+const STUDIO_URL = 'https://lumenlabsatl.com';
+const supportBtn = (cls = '') => `<a class="btn support ${cls}" href="${DONATE_URL}" target="_blank" rel="noopener noreferrer" data-donate>${icon('heart')} Support the game</a>`;
+
+// Back from the Stripe page with ?thanks=1: say thanks once, then tidy the address bar.
+function thanksToast() {
+  if (new URLSearchParams(location.search).get('thanks') !== '1') return;
+  try {
+    const u = new URL(location.href); u.searchParams.delete('thanks');
+    history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
+  } catch { /* ignore */ }
+  setTimeout(() => toast('Thank you for supporting Grid Down!', 'big'), 500);
+}
+
 function boot() {
   renderHome();
-  setTimeout(tourOffer, 600);
+  // First visit (invite links too): the opening cutscene, then the walkthrough offer. ?intro=0 skips it for dev.
+  if (shouldAutoPlay()) playIntro().then(() => { thanksToast(); setTimeout(tourOffer, 400); });
+  else { thanksToast(); setTimeout(tourOffer, 600); }
   // Start fetching the 3D city now, so it's there by the time a game starts.
   if (want3D()) setTimeout(() => ensure3D(), 250);
   if (ONLINE_OK && INVITE && store.get('gd.room') === INVITE && store.get('gd.name')) {

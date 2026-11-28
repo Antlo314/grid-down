@@ -24,6 +24,7 @@ const TYPES = {
   '.webp': 'image/webp',
   '.glb': 'model/gltf-binary',
   '.mp3': 'audio/mpeg', // AUDIO-WIRED
+  '.pdf': 'application/pdf',
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json',
   '.ico': 'image/x-icon',
