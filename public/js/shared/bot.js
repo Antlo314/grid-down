@@ -25,6 +25,9 @@ export function botAction(s, pid) {
   switch (s.phase) {
     case 'order':
       return { type: 'ROLL_ORDER' };
+    case 'layout':
+      // The CPU won the opening roll: it lays the rest of the city out at random.
+      return { type: 'PLACE_TILE', all: true };
     case 'setup':
       return s.setup.need === 'camp'
         ? { type: 'PLACE_CAMP', v: bestSetupCamp(s, i) }

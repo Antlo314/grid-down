@@ -8,9 +8,10 @@ export const PACE = {
   dice: 1250,       // the dice tumble until they land
   produce: 950,     // resource cards fly from the zones to the crews
   seven: 1000,      // the RAID splash before anyone drops cards
-  orderRoll: 450,   // an opening roll sits on its crew's chip
+  orderRoll: 650,   // an opening roll's die shows its number, then sits on its crew's chip
   ordertie: 1100,   // "tie, roll again"
   first: 1800,      // "Maya places first"
+  layout: 1900,     // "Maya lays out the city"
   setupPay: 800,    // the second camp's starting cards
   raiders: 700,     // the Raiders walk to their new zone
   steal: 1300,      // the stolen card flips and changes hands
@@ -24,24 +25,27 @@ export const PACE = {
   turn: 700,        // the "Maya's turn" banner gets a beat before the dice
 };
 
-// Laying out a new city in front of everyone, like setting up the board at a table: the
-// shuffled zones go down one by one in a spiral from the edge in, then the number tokens
-// in the same spiral, then the trading posts, then the Raiders on the Dead Zone.
+// Laying out the city: the player who rolled highest drops face-down zones from the pile
+// onto empty spots (one at a time, or "the rest" at random). Each one falls onto its spot
+// and flips face up. Once the last one is down, the number tokens go on in a spiral from
+// the edge in, then the Raiders drop onto the Dead Zone.
+//   n    zones dropped in this move
+//   all  every zone on the map, when this move finished the city (0 otherwise)
 // Times in ms from the start; `total` includes a short beat at the end.
-export function boardPlan(tiles = 19, ports = 9) {
-  const n = Math.max(1, tiles);
-  const tileGap = Math.min(85, 1700 / n);
-  const tileMs = 480;
-  const tokenGap = Math.min(58, 1050 / n);
+export function layPlan(n = 1, all = 0) {
+  n = Math.max(1, n);
+  const dropMs = 300;
+  const flipMs = 280;
+  const tileGap = n > 1 ? Math.min(95, 1500 / n) : 0;
+  const tilesEnd = Math.round(tileGap * (n - 1) + dropMs + flipMs);
+  if (!all) return { tileGap, dropMs, flipMs, tilesEnd, total: tilesEnd + 60 };
+  const tokenGap = Math.min(58, 1050 / all);
   const tokenMs = 340;
-  const portGap = Math.min(55, 480 / Math.max(1, ports));
-  const portMs = 340;
   const raidersMs = 520;
-  const tokensAt = Math.round(tileGap * (n - 1) + tileMs - 120);
-  const portsAt = Math.round(tokensAt + tokenGap * (n - 1) + tokenMs - 100);
-  const raidersAt = Math.round(portsAt + portGap * Math.max(0, ports - 1) + portMs - 60);
+  const tokensAt = tilesEnd + 120;
+  const raidersAt = Math.round(tokensAt + tokenGap * (all - 1) + tokenMs - 60);
   const total = raidersAt + raidersMs + 380;
-  return { tileGap, tileMs, tokenGap, tokenMs, portGap, portMs, raidersMs, tokensAt, portsAt, raidersAt, total };
+  return { tileGap, dropMs, flipMs, tilesEnd, tokenGap, tokenMs, tokensAt, raidersMs, raidersAt, total };
 }
 
 // Milliseconds the screen needs to show one move's events.
@@ -49,12 +53,12 @@ export function animMs(ev = []) {
   let ms = 0;
   for (const e of ev || []) {
     switch (e && e.t) {
-      case 'board': ms += boardPlan(e.tiles, e.ports).total; break;
+      case 'board': ms += layPlan(Array.isArray(e.tiles) ? e.tiles.length : 1, e.all || 0).total; break;
       case 'dice': ms += PACE.dice + (e.order ? PACE.orderRoll : 0); break;
       case 'produce': ms += e.gains && e.gains.some((g) => Object.values(g || {}).some((n) => n > 0)) ? PACE.produce : 0; break;
       case 'raid': ms += PACE.seven; break;
       case 'ordertie': ms += PACE.ordertie; break;
-      case 'first': ms += PACE.first; break;
+      case 'first': ms += e.layout ? PACE.layout : PACE.first; break;
       case 'raiders': ms += PACE.raiders; break;
       case 'steal': ms += PACE.steal; break;
       case 'buy': ms += PACE.buy; break;

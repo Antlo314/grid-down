@@ -644,6 +644,7 @@ const HANDLERS = {
     if (!done) return;
     numberTiles(s, R, T);
     s.layout = null;
+    e.all = s.tiles.length;
     e.ports = T.ports.length;
     log(s, `${nm(s, i)} laid out the city. The numbers are down and the Raiders sit on the ${R.zones[s.tiles[s.raiders].zone].name}.`);
     startSetup(s, s.first, ev);

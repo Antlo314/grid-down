@@ -51,6 +51,9 @@ function randomMove(s, k) {
     { type: 'PLACE_ROUTE', e: Math.floor(Math.random() * 112) - 3 },
     { type: 'ROLL' },
     { type: 'ROLL_ORDER' },
+    { type: 'PLACE_TILE', at: Math.floor(Math.random() * 34) - 2 },
+    { type: 'PLACE_TILE', at: ['3', 1.5, null, -0][k % 4] },
+    { type: 'PLACE_TILE', all: true },
     { type: 'DISCARD', give: b() },
     { type: 'MOVE_RAIDERS', hex: Math.floor(Math.random() * 32) - 1 },
     { type: 'STEAL', target: Math.floor(Math.random() * 5) - 1 },
@@ -126,6 +129,7 @@ for (let g = 0; g < N; g++) {
       for (const p of s.players) {
         const v = viewFor(s, p.id);
         if (v.deck || v.rng !== undefined) throw new Error('view leaks the deck');
+        if (v.layout && v.layout.pile) throw new Error('view leaks the face-down zones');
         v.players.forEach((q, k) => { if (k !== v.me && s.status === 'playing' && q.hand) throw new Error('view leaks a hand'); });
       }
       moved = true;

@@ -50,7 +50,7 @@ registerRules({
 assert.ok(!listRules().some((r) => r.id === 'test-scrap'), 'hidden packs stay off the menus');
 
 const seats = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }];
-let s = createGame(seats, { rules: 'test-scrap', seed: 5 });
+let s = createGame(seats, { rules: 'test-scrap', seed: 5, order: false });
 const R = rulesOf(s);
 assert.deepEqual(R.res, ['fuel', 'parts', 'water', 'food', 'power', 'scrap']);
 assert.equal(s.tiles.filter((t) => t.res === 'scrap').length, 2);

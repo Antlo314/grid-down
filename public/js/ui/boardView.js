@@ -117,8 +117,15 @@ function portBadge(R, T, port, slot) {
 </g>`;
 }
 
+// A zone lying face down (in the pile, or falling onto its spot before it flips over).
+export function tileBackSVG() {
+  const poly = hexPoints(0, 0, HEX_SIZE * 0.9);
+  return `<polygon class="back-base" points="${poly}"/><polygon class="back-in" points="${hexPoints(0, 0, HEX_SIZE * 0.62)}"/><path class="back-bolt" d="M4-19-9 3h8.5L-3 19 10-4H1.5z"/>`;
+}
+
 // One zone tile, centered on 0,0. i picks the city-block layout.
-// build: { tile, token } delays (ms) while the city is being laid out at the start.
+// build: { lay, token } delays (ms) while the city is being laid out: lay = this zone was
+// just dropped (it falls face down, then flips), token = its number goes on.
 export function tileSVG(R, t, i, { held = false, flash = false, build = null } = {}) {
   const z = R.zones[t.zone] || { color: '#888', icon: 'box', name: '' };
   const dead = !t.res;
@@ -131,9 +138,14 @@ ${held ? `<polygon class="tile-held" points="${poly}"/>` : ''}
 ${flash ? `<polygon class="tile-flash" points="${poly}" fill="${held ? '#ff3b3b' : z.color}"/>` : ''}
 <polygon class="tile-rim" points="${poly}" stroke="${z.color}"/>
 ${zoneIcon(z.icon, z.color)}`;
-  const mark = dead ? `<text class="dz" y="18">${z.name.toUpperCase()}</text>` : chip(t.num, held);
+  const numbered = t.num !== null && t.num !== undefined;
+  const mark = dead ? `<text class="dz" y="18">${z.name.toUpperCase()}</text>` : numbered ? chip(t.num, held) : '';
   if (!build) return `${body}\n${mark}`;
-  return `<g class="b-tile" style="--bd:${Math.round(build.tile)}ms">${body}</g><g class="b-mark" style="--bd:${Math.round(build.token)}ms">${mark}</g>`;
+  const face = build.lay === null || build.lay === undefined
+    ? body
+    : `<g class="lay" style="--bd:${Math.round(build.lay)}ms"><g class="lay-face">${body}</g><g class="lay-back">${tileBackSVG()}</g></g>`;
+  const m = build.token === null || build.token === undefined || !mark ? mark : `<g class="b-mark" style="--bd:${Math.round(build.token)}ms">${mark}</g>`;
+  return `${face}\n${m}`;
 }
 
 // Crew pieces, centered on their spot.
@@ -149,8 +161,10 @@ export function boardSVG(v, ui = {}) {
   const T = topoOf(v);
   const M = mapParts(T);
   const flash = ui.flash || new Set();
-  // Laying out the city at the start: each piece's animation is delayed to its moment, less
-  // the time already gone (so a redraw mid-way picks up where it was).
+  // Laying out the city: each piece's animation is delayed to its moment, less the time
+  // already gone (so a redraw mid-way picks up where it was).
+  //   build: { el, plan (shared/pace.js layPlan), laid: { hex: k } the zones just dropped,
+  //            numbers: the city is full and the numbers and Raiders go on, order: spiral }
   const b = ui.build;
   const at = (ms) => ms - b.el;
   const out = [`<svg class="board${b ? ' building' : ''}" viewBox="${M.viewBox}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="City map">`, defsFor(R), M.ring, M.streets];
@@ -158,16 +172,22 @@ export function boardSVG(v, ui = {}) {
   // zones
   v.tiles.forEach((t, i) => {
     const h = T.hexes[i];
+    if (!t) {
+      // an empty spot, waiting for a zone from the face-down pile
+      out.push(`<g class="slot" transform="translate(${f(h.x)},${f(h.y)})"><polygon points="${hexPoints(0, 0, HEX_SIZE * 0.86)}"/></g>`);
+      return;
+    }
     const held = v.raiders === i;
-    const build = b ? { tile: at(b.order[i] * b.plan.tileGap), token: at(b.plan.tokensAt + b.order[i] * b.plan.tokenGap) } : null;
+    const k = b && b.laid ? b.laid[i] : undefined;
+    const build = b ? {
+      lay: k === undefined ? null : at(k * b.plan.tileGap),
+      token: b.numbers ? at(b.plan.tokensAt + b.order[i] * b.plan.tokenGap) : null,
+    } : null;
     out.push(`<g class="tile t-${t.zone}${flash.has(i) ? ' hit' : ''}${held ? ' held' : ''}" transform="translate(${f(h.x)},${f(h.y)})">${tileSVG(R, t, i, { held, flash: flash.has(i), build })}</g>`);
   });
 
-  // trading posts
-  v.ports.forEach((port, k) => {
-    const badge = portBadge(R, T, port, T.ports[k]);
-    out.push(b ? badge.replace('<g class="port">', `<g class="port b-port" style="--bd:${Math.round(at(b.plan.portsAt + b.portOrder[k] * b.plan.portGap))}ms">`) : badge);
-  });
+  // trading posts (round the edge from the start, before the city is laid out)
+  v.ports.forEach((port, k) => out.push(portBadge(R, T, port, T.ports[k])));
 
   // light from camps and strongholds
   const lights = [];
@@ -207,10 +227,12 @@ export function boardSVG(v, ui = {}) {
   });
   out.push(`<g class="pieces">${builds.join('')}</g>`);
 
-  // the Raiders
-  const rh = T.hexes[v.raiders];
-  const raiders = b ? `<g class="b-raiders" style="--bd:${Math.round(at(b.plan.raidersAt))}ms">${raidersSVG()}</g>` : raidersSVG();
-  out.push(`<g class="raiders" transform="translate(${f(rh.x)},${f(rh.y - 13)})">${raiders}</g>`);
+  // the Raiders (not until the city is laid out)
+  const rh = v.raiders === null || v.raiders === undefined ? null : T.hexes[v.raiders];
+  if (rh) {
+    const raiders = b && b.numbers ? `<g class="b-raiders" style="--bd:${Math.round(at(b.plan.raidersAt))}ms">${raidersSVG()}</g>` : raidersSVG();
+    out.push(`<g class="raiders" transform="translate(${f(rh.x)},${f(rh.y - 13)})">${raiders}</g>`);
+  }
 
   // things you can tap
   const hl = [];
@@ -228,10 +250,10 @@ export function boardSVG(v, ui = {}) {
       const pts = `x1="${f(A.x + (B.x - A.x) * k)}" y1="${f(A.y + (B.y - A.y) * k)}" x2="${f(B.x - (B.x - A.x) * k)}" y2="${f(B.y - (B.y - A.y) * k)}"`;
       hl.push(`<g class="espot" data-e="${id}"><line class="hitbox" ${pts}/><line class="ring" ${pts}/></g>`);
     }
-  } else if (ui.mode === 'raiders') {
+  } else if (ui.mode === 'raiders' || ui.mode === 'layout') {
     for (const id of ui.spots || []) {
       const h = T.hexes[id];
-      hl.push(`<polygon class="hspot" data-h="${id}" points="${hexPoints(h.x, h.y, HEX_SIZE * 0.86)}"/>`);
+      hl.push(`<polygon class="hspot${ui.mode === 'layout' ? ' lay-spot' : ''}" data-h="${id}" points="${hexPoints(h.x, h.y, HEX_SIZE * 0.86)}"/>`);
     }
   }
   if (hl.length) out.push(`<g class="hl">${hl.join('')}</g>`);

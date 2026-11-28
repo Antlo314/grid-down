@@ -18,9 +18,19 @@ export function buildTutorial() {
     { id: TOUR_VIEWER, name: 'You', color: 'blue' },
     { id: 'tour-cpu', name: 'Maya', color: 'red', isBot: true },
   ];
-  // The opening roll: you've rolled, Maya is about to (same board as the rest).
-  const opening = act(createGame(seats, { rules: 'base', seed: 20260 }), TOUR_VIEWER, { type: 'ROLL_ORDER' }).state;
+  // The opening roll: you've rolled your die and Maya is about to. Then you rolled highest,
+  // so you're laying out the city (a few zones down, the rest still face down).
+  let opening = null;
+  let layout = null;
+  for (let seed = 20260; seed < 20500 && !layout; seed++) {
+    const o = act(createGame(seats, { rules: 'base', seed }), TOUR_VIEWER, { type: 'ROLL_ORDER' }).state;
+    let st = o;
+    for (let k = 0; k < 20 && st.phase === 'order'; k++) st = act(st, st.players[st.turn].id, { type: 'ROLL_ORDER' }).state;
+    if (st.phase === 'layout' && st.first === 0) { opening = o; layout = st; }
+  }
   opening.ev = [];
+  for (const h of [7, 3, 12, 8, 16, 0, 11]) layout = act(layout, TOUR_VIEWER, { type: 'PLACE_TILE', at: h }).state;
+  layout.ev = [];
   const setup = createGame(seats, { rules: 'base', seed: 20260, order: false });
   setup.ev = []; // the walkthrough skips laying out the city
 
@@ -73,7 +83,7 @@ export function buildTutorial() {
   discard.discard = { 0: 6, 1: 5 };
   discard.log.push({ n: discard.seq, text: 'RAID! You drop 6, Maya drops 5.' });
 
-  return { states: { order: opening, setup: clone(setup), roll, main, raiders, discard }, flash, n, res };
+  return { states: { order: opening, layout, setup: clone(setup), roll, main, raiders, discard }, flash, n, res };
 }
 
 // One entry per step.
@@ -82,75 +92,81 @@ export function buildTutorial() {
 //   place   where the card sits so it never covers what it points at: top | bottom | center
 //   sheet   a real sheet to open behind the card
 //   flash   light up the zones carrying the number that was "rolled"
+//   shot    an in-game picture of it, public/assets/tour/<shot>.webp (scripts/tour-shots.js takes them)
 //   text    may be a function of { n, res } (the number rolled in the example)
 export const TOUR_STEPS = [
   {
-    id: 'goal', state: 'roll', target: '#g-players', place: 'bottom',
+    id: 'goal', shot: 'goal', state: 'roll', target: '#g-players', place: 'bottom',
     title: 'The goal: 10 points',
     text: () => 'The grid is down and every crew wants it back. Be the <b>first to 10 points</b> and you win. Camps are worth 1 point, strongholds 2, and a couple of bonuses give 2 more. Everyone\'s score sits up here.',
   },
   {
-    id: 'board', state: 'roll', target: '#g-board', place: 'top',
+    id: 'board', shot: 'board', state: 'roll', target: '#g-board', place: 'top',
     title: 'The city: zones and numbers',
-    text: () => 'The city is shuffled and laid out fresh every game. Each hex is a <b>zone</b>. Gas Stations make Fuel, Junkyards Parts, Reservoirs Water, Gardens Food and Substations Power. The number on it is the dice roll that makes it pay out. 6 and 8 come up most; the red <b>Dead Zone</b> makes nothing and is where the Raiders start. The small signs around the edge are <b>trading posts</b>.',
+    text: () => 'The city is laid out fresh every game. Each hex is a <b>zone</b>. Gas Stations make Fuel, Junkyards Parts, Reservoirs Water, Gardens Food and Substations Power. The number on it is the dice roll that makes it pay out. 6 and 8 come up most; the red <b>Dead Zone</b> makes nothing and is where the Raiders start. The small signs around the edge are <b>trading posts</b>.',
   },
   {
-    id: 'hand', state: 'main', target: '#g-hand', place: 'top',
+    id: 'hand', shot: 'hand', state: 'main', target: '#g-hand', place: 'top',
     title: 'Your resource cards',
     text: () => 'These five cards are everything you build and trade with. Zones hand them out when their number is rolled. Keep an eye on what each build costs.',
   },
   {
-    id: 'order', state: 'order', target: '#g-players', place: 'bottom',
-    title: 'Who goes first? Roll for it',
-    text: () => 'Before anyone builds, <b>every crew rolls the dice</b>. Each roll shows on that crew\'s chip up here. The <b>highest roll places first</b> and takes the first turn of the game; a tie at the top rolls again.',
+    id: 'order', shot: 'order', state: 'order', target: '#g-players', place: 'bottom',
+    title: 'Who goes first? Roll one die',
+    text: () => 'Every game starts with <b>each crew rolling one die</b>. On your roll the die waits in the middle of the board: <b>press and hold</b>, shake it, and <b>let go</b> to throw it. Each roll shows on that crew\'s chip up here, and a tie at the top rolls again.',
   },
   {
-    id: 'setup-1', state: 'setup', target: '#g-board', place: 'top',
+    id: 'layout', shot: 'layout', state: 'layout', target: '#g-boardwrap', place: 'bottom',
+    title: 'Highest roll lays out the city',
+    text: () => 'The zones start <b>face down</b> in a pile. Whoever rolled highest <b>taps an empty spot</b> to drop the next one there, and it flips face up as it lands. <b>Place the rest</b> drops the others at random. When the city is full the numbers go on, and the same crew places the <b>first camp</b>.',
+  },
+  {
+    id: 'setup-1', shot: 'setup-1', state: 'setup', target: '#g-board', place: 'top',
     title: 'Setup: a camp, then a route',
     text: () => 'Every game starts the same way. Take your turn to tap a glowing corner for a <b>camp</b>, then a street touching it for a <b>supply route</b>. Camps must sit at least two streets away from any other camp.',
   },
   {
-    id: 'setup-2', state: 'setup', target: '#g-players', place: 'bottom',
+    id: 'setup-2', shot: 'setup-2', state: 'setup', target: '#g-players', place: 'bottom',
     title: 'Setup: twice, in snake order',
     text: () => 'You place <b>two</b> camps. The order snakes from whoever rolled highest: 1-2-2-1 with two crews, or 1-2-3-4-4-3-2-1 with four. Your <b>second camp pays out right away</b> with one card from each zone around it, so pick spots that touch different resources and good numbers. A banner and a label here tell you which setup round you\'re in.',
   },
   {
-    id: 'roll', state: 'roll', target: '[data-act="roll"]', place: 'top',
+    id: 'roll', shot: 'roll', state: 'roll', target: '[data-act="roll"]', place: 'top',
     title: 'Every turn starts with a roll',
     text: () => 'When it\'s your turn the <b>Roll dice</b> button pulses. You can\'t build or trade until you roll, but you <b>can play a Radio card first</b> (Guards to chase the Raiders off your zone, say).',
   },
   {
-    id: 'production', state: 'main', target: '#g-boardwrap', place: 'bottom', flash: true,
+    id: 'production', shot: 'production', state: 'main', target: '#g-boardwrap', place: 'bottom', flash: true,
     title: 'Production: the number pays',
     text: ({ n }) => `The dice came up <b>${n}</b>. Every zone showing ${n} lights up and pays <b>everyone</b> with a camp on its corner: 1 card per camp, 2 per stronghold. It pays on <i>every</i> player's roll, not only yours.`,
   },
   {
-    id: 'raid', state: 'raiders', target: '#g-actions', place: 'top',
+    id: 'raid', shot: 'raid', state: 'raiders', target: '#g-actions', place: 'top',
     title: 'Roll a 7: the Raiders',
     text: () => 'A 7 pays nobody. Instead the roller <b>moves the Raiders</b> onto any other zone, which stops paying while they sit there. Then the roller <b>picks one face-down card</b> from a crew with a camp on that zone.',
   },
   {
-    id: 'discard', state: 'discard', target: '.sheet', place: 'top',
+    id: 'discard', shot: 'discard', state: 'discard', target: '.sheet', place: 'top',
     title: 'Too many cards? Drop half',
     text: () => 'Before the Raiders move, anyone holding <b>8 or more cards</b> has to drop half (rounded down). The status bar shows who has to drop how many, so spend your hand before you risk a 7.',
   },
   {
-    id: 'trade', state: 'main', sheet: 'trade', target: '.sheet .tabs', place: 'top',
+    id: 'trade', shot: 'trade', state: 'main', sheet: 'trade', target: '.sheet .tabs', place: 'top',
     title: 'Trade',
     text: () => 'Tap <b>Trade</b> after your roll. <b>With the supply</b> you swap 4 of one card for 1 of anything. A camp on a <b>trading post</b> improves that to 3:1, or 2:1 for the post\'s own resource. <b>With crews</b> you make an offer to everyone and whoever wants it taps Deal.',
   },
   {
-    id: 'build', state: 'main', sheet: 'build', target: '.build-list', place: 'top',
+    id: 'build', shot: 'build', state: 'main', sheet: 'build', target: '.build-list', place: 'top',
     title: 'Build',
     text: () => '<b>Route</b>: Parts + Fuel. <b>Camp</b>: Parts + Fuel + Water + Food, on a spot connected to your routes. <b>Stronghold</b>: 2 Food + 3 Power, upgrades a camp. <b>Radio card</b>: Water + Food + Power. Buttons grey out with the reason if you can\'t build yet.',
   },
   {
-    id: 'cards', state: 'main', sheet: 'cards', target: '.deck', place: 'top',
+    id: 'cards', shot: 'cards', state: 'main', sheet: 'cards', target: '.deck', place: 'top',
     title: 'Radio cards',
     text: () => 'Radio cards give you <b>Guards</b> (move the Raiders and take a card), <b>Convoy</b> (2 free routes), <b>Supply Drop</b> (any 2 resources), <b>Black Market</b> (everyone hands you one resource) and secret <b>Restored Blocks</b> (+1 point). The deck is shuffled: buying one means <b>picking a card face down</b>. Play one per turn, even before you roll, never on the turn you buy it.',
   },
   {
-    id: 'bonus', state: 'main', target: '#g-players', place: 'bottom',
+    id: 'bonus', shot: 'bonus', state: 'main', target: '#g-players', place: 'bottom',
     title: 'Two bonuses worth 2 points each',
     text: () => '<b>Longest Supply Line</b>: 5 or more routes in a row. <b>Toughest Crew</b>: 3 or more Guards played. Whoever has the most holds the bonus, and a rival can take it by beating them. The icons next to a crew\'s score show who holds each one.',
   },

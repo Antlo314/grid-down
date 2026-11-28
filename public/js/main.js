@@ -2,9 +2,10 @@
 
 import { PLAYER_COLORS, colorHex, BOT_NAMES, CREWS, avatarOf, cleanAvatar } from './shared/board.js';
 import { rulesOf, topoOf, campSpotsFor, routeSpotsFor, strongholdSpotsFor, canPay, total, rateFor, emptyHand } from './shared/engine.js';
-import { PACE, boardPlan } from './shared/pace.js';
+import { PACE, layPlan } from './shared/pace.js';
 import { getRules, listRules } from './shared/rules/index.js';
-import { boardSVG } from './ui/boardView.js';
+import { boardSVG, tileBackSVG } from './ui/boardView.js';
+import { createRoller } from './ui/rollDie.js';
 import { icon } from './ui/icons.js';
 import { resArt, cardArt, bonusArt, backArt, keyArt, miniCard } from './ui/art.js';
 import { sfx, unlock, isMuted, setMuted } from './ui/sound.js';
@@ -451,6 +452,7 @@ function enterGame(s) {
     <div class="board-holder" id="g-board"></div>
     <div class="board3d-holder" id="g-board3d"></div>
     <div class="dice" id="g-dice"></div>
+    <div class="pile" id="g-pile" hidden></div>
     <button class="supply" id="g-supply" data-act="supply" aria-label="The supply and the ${esc(R.cardName.toLowerCase())} deck"></button>
     <div class="board-tools" id="g-tools"></div>
     <div class="turn-banner" id="g-banner" hidden></div>
@@ -462,9 +464,58 @@ function enterGame(s) {
   <div id="g-sheet"></div>
   <div class="cover" id="g-cover"></div>
 </main>`;
+  G.roll = makeRoller();
   if (s.kind === 'local') s.on(() => { if (S.session === s) updateGame(); });
   updateGame();
   start3D();
+}
+
+// The opening roll's die (ui/rollDie.js): you hold it, shake it and let go to roll.
+function makeRoller() {
+  const r = createRoller($('g-boardwrap'), {
+    sound: {
+      dice: () => sfx.dice(),
+      clack: (k) => sfx.clack(k),
+      shakeStart: () => { unlock(); sfx.rattle(); vibrate(15); },
+      shakeMove: (speed) => { if (speed > 3) sfx.rattle(); },
+      shakeStop: () => {},
+    },
+  });
+  r.onThrow = async () => {
+    G.rollThrown = true;
+    renderActions(SHOW.shown || view());
+    const res = await send({ type: 'ROLL_ORDER' });
+    if (!res.ok) {
+      // didn't go through (connection, not your roll after all): put the die back
+      G.rollThrown = false;
+      r.hide();
+      paint();
+    }
+  };
+  return r;
+}
+
+// The die waits in the middle of the board while it's your opening roll.
+function renderRollZone(v) {
+  const r = G.roll;
+  if (!r) return;
+  const s = sess();
+  const mine = v.status === 'playing' && v.phase === 'order' && myTurn(v) && !SHOW.busy && !G.coverFor && !G.rollThrown && !TOUR.on && !(s && s.tutorial);
+  if (mine) {
+    const hot = s && s.kind === 'local' && s.hotseat;
+    r.present(hot ? `${(v.players[v.me].name || '').toUpperCase()}'S ROLL` : 'YOUR ROLL');
+  } else if (r.mode === 'present' || r.mode === 'hand') r.hide();
+}
+
+// The zones still face down, stacked in the corner while the city is laid out.
+function renderPile(v) {
+  const el = $('g-pile');
+  if (!el) return;
+  const left = v.layout ? v.layout.left : 0;
+  if (!left || v.status !== 'playing') { el.hidden = true; el.innerHTML = ''; return; }
+  const back = `<svg viewBox="-50 -46 100 92">${tileBackSVG()}</svg>`;
+  el.hidden = false;
+  el.innerHTML = `<div class="pile-stack">${back}${left > 1 ? back : ''}${left > 2 ? back : ''}</div><div class="pile-n"><b>${left}</b><span>face down</span></div>`;
 }
 
 function updateGame() {
@@ -476,14 +527,8 @@ function updateGame() {
   if (G.lastSeq === null) {
     G.lastSeq = v.seq;
     SHOW.queue = [];
-    // A brand-new game: lay the shuffled city out in front of everyone first.
-    if (v.seq === 0 && !s.tutorial && (v.ev || []).some((e) => e.t === 'board')) {
-      SHOW.queue.push({ v, viewer: s.me });
-      if (want3D() && !B3.board && !B3.failed) wait3D(s, v);
-      else pump();
-      return;
-    }
-    // Otherwise (a game already going, a walkthrough step): just show it.
+    // A new game (it starts with everyone rolling), a game already going, a walkthrough
+    // step: just show it.
     showView(v, s.me);
     return;
   }
@@ -498,38 +543,6 @@ function updateGame() {
   else showView(v, s.me);
 }
 
-// A new game whose 3D city is still downloading: show the empty table and a loading bar,
-// and lay the city out once the models are in (or after 20 s, or when the player says go).
-function wait3D(s, v) {
-  const b = boardPlan(v.tiles.length, v.ports.length);
-  SHOW.busy = true;
-  SHOW.shown = v;
-  G.loading3D = true;
-  // the city laid out "later": every piece waiting, so only the empty table shows
-  G.build = { t0: performance.now() + 1e9, plan: b, waiting: true, ...buildLayout(v) };
-  const gen = SHOW.gen;
-  let over = false;
-  const go = () => {
-    if (over) return;
-    over = true;
-    clearInterval(tick);
-    clearTimeout(cap);
-    if (gen !== SHOW.gen || S.session !== s) return;
-    G.loading3D = false;
-    G.load3DGo = null;
-    G.build = null;
-    SHOW.busy = false;
-    SHOW.shown = null;
-    G.boardKey = '';
-    pump();
-  };
-  G.load3DGo = go;
-  const tick = setInterval(() => { if (gen === SHOW.gen && G.loading3D) renderActions(v); }, 300);
-  const cap = setTimeout(go, 20000);
-  ensure3D().then(go);
-  paint(v);
-}
-
 // Put a settled view on screen: whose screen it is (pass & play), the board mode and
 // sheets it calls for, the turn banner, then draw.
 function showView(v, viewer) {
@@ -537,8 +550,8 @@ function showView(v, viewer) {
   SHOW.shown = v;
   if (s && s.kind === 'local' && s.hotseat && G.viewerShown !== viewer) {
     // Pass & play: hide the screen until the next person has the phone (not needed for
-    // the opening rolls, where nobody's cards are showing yet).
-    if (G.viewerShown !== null && v.status === 'playing' && v.phase !== 'order') G.coverFor = viewer;
+    // the opening rolls and laying out the city, where nobody's cards are showing yet).
+    if (G.viewerShown !== null && v.status === 'playing' && v.phase !== 'order' && v.phase !== 'layout') G.coverFor = viewer;
     G.viewerShown = viewer;
     G.mode = null;
     if (G.sheet && G.sheet.type !== 'over') G.sheet = null;
@@ -557,6 +570,8 @@ function paint(v = SHOW.shown || view()) {
   renderBanner(v);
   renderBoard(v);
   renderDice(v);
+  renderPile(v);
+  renderRollZone(v);
   renderSupply(v);
   renderTicker(v);
   renderHand(v);
@@ -590,7 +605,8 @@ function tipFor(v) {
   if (!p || v.status !== 'playing') return null;
   const mine = myTurn(v);
   const list = [];
-  if (v.phase === 'order' && mine) list.push(['order', 'Everyone rolls once to see who goes first. The highest roll places first and plays first. Tap <b>Roll for first</b>.']);
+  if (v.phase === 'order' && mine) list.push(['order', 'Everyone rolls one die. <b>Press and hold</b> anywhere on the board, shake, and <b>let go</b> to roll. The highest roll lays out the city and places first.']);
+  if (v.phase === 'layout' && mine) list.push(['layout', 'You rolled highest, so <b>you lay out the city</b>. Tap an empty spot to drop the next face-down zone there, or tap <b>Place the rest</b> to drop them all at random. Then you place the first camp.']);
   if (v.phase === 'setup' && mine && v.setup.need === 'camp' && setupRound(v) === 1) list.push(['camp1', 'Tap a glowing corner for your first camp. Corners touching <b>6s and 8s</b> pay most often, and touching different resources lets you build more.']);
   if (v.phase === 'setup' && mine && v.setup.need === 'route') list.push(['route', 'Now tap a street touching that camp for a <b>supply route</b>. Routes are how you reach new corners later.']);
   if (v.phase === 'setup' && mine && v.setup.need === 'camp' && setupRound(v) === 2) list.push(['camp2', 'Your <b>second camp pays out right away</b>: one card from every zone around it. Pick resources your first camp is missing.']);
@@ -614,6 +630,8 @@ function renderCoach(v) {
   if (G.tipShown && (!tip || tip.id !== G.tipShown) && !off) markTip(G.tipShown);
   G.tipShown = tip ? tip.id : (off ? G.tipShown : null);
   if (!tip) { el.hidden = true; el.innerHTML = ''; return; }
+  // while the die waits in the middle of the board, the tip sits up top, clear of it
+  el.classList.toggle('top', v.phase === 'order');
   if (el.dataset.id === tip.id && !el.hidden) return;
   el.dataset.id = tip.id;
   el.hidden = false;
@@ -635,12 +653,14 @@ function spotsFor(v, mode) {
   if (mode === 'route') return v.phase === 'setup' ? routeSpotsFor(v, me, v.setup.last) : routeSpotsFor(v, me);
   if (mode === 'stronghold') return strongholdSpotsFor(v, me);
   if (mode === 'raiders') return v.tiles.map((_, i) => i).filter((i) => i !== v.raiders);
+  if (mode === 'layout') return v.tiles.map((t, i) => (t ? -1 : i)).filter((i) => i >= 0);
   return [];
 }
 
 function autoMode(v) {
   if (!myTurn(v)) { G.mode = null; return; }
   if (v.phase === 'setup') G.mode = v.setup.need === 'camp' ? 'camp' : 'route';
+  else if (v.phase === 'layout') G.mode = 'layout';
   else if (v.phase === 'raiders') G.mode = 'raiders';
   else if (v.phase === 'main' || v.phase === 'roll') {
     if (G.mode === 'raiders') G.mode = null;
@@ -705,7 +725,11 @@ function stopPresent() {
   SHOW.shown = null;
   SHOW.skip = null;
   clearFx();
-  if (G) G.build = null;
+  if (G) {
+    G.build = null;
+    G.rollThrown = false;
+    if (G.roll) G.roll.hide();
+  }
 }
 
 // A timer that dies with the game (or walkthrough step) it was set for.
@@ -733,7 +757,7 @@ function pump() {
   const s = sess();
   // Pass & play changing hands: the person who moved still sees their dice land, then the
   // next person gets the cover before anything of theirs shows.
-  const handOff = s && s.kind === 'local' && s.hotseat && G.viewerShown !== null && viewer !== G.viewerShown;
+  const handOff = s && s.kind === 'local' && s.hotseat && G.viewerShown !== null && viewer !== G.viewerShown && v.phase !== 'order' && v.phase !== 'layout';
   let plan = present(prev, v, v.ev || []);
   if (handOff) plan = { pre: plan.pre, before: plan.before, post: 0, land: () => { G.diceUp = false; } };
   const gen = SHOW.gen;
@@ -908,15 +932,17 @@ function buildLayout(v) {
   return { order, portOrder };
 }
 
-// Little clicks as the pieces go down.
-function buildSounds(b) {
+// Little clicks as the zones land and flip, the numbers go on and the Raiders drop in.
+function buildSounds(b, n) {
   const P = b.plan;
-  const n = b.order.length;
   const on = (fn) => () => { if (G.build === b) fn(); }; // quiet once skipped
-  sfx.shuffle();
-  for (let k = 0; k < n; k += 2) later(pace(k * P.tileGap + P.tileMs * 0.6), on(() => sfx.place()));
+  if (n > 2) sfx.shuffle();
+  for (let k = 0; k < n; k += n > 6 ? 2 : 1) {
+    later(pace(k * P.tileGap + P.dropMs * 0.8), on(() => sfx.place()));
+    if (n <= 6) later(pace(k * P.tileGap + P.dropMs + P.flipMs * 0.4), on(() => sfx.flip()));
+  }
+  if (!b.numbers) return;
   later(pace(P.tokensAt + 100), on(() => sfx.deal()));
-  later(pace(P.portsAt + 60), on(() => sfx.tap()));
   later(pace(P.raidersAt + P.raidersMs * 0.6), on(() => sfx.build()));
 }
 
@@ -933,20 +959,45 @@ function present(prev, v, ev) {
   for (const e of ev) {
     switch (e.t) {
       case 'board': {
-        // The shuffled zones go down in a spiral, then the numbers, the trading posts and
-        // the Raiders: everyone watches the city get set up before the first roll.
-        const plan2 = boardPlan(e.tiles, e.ports);
+        // Zones dropped from the face-down pile fall onto their spots and flip over; when the
+        // last one is down, the numbers go on and the Raiders drop onto the Dead Zone.
+        const n = (e.tiles || []).length;
+        const plan2 = layPlan(n, e.all || 0);
+        const big = n > 3 || !!e.numbers;
         plan.post += pace(plan2.total);
-        plan.skippable = true;
+        plan.skippable = big;
+        const laid = {};
+        (e.tiles || []).forEach((h, k) => { laid[h] = k; });
         lands.push(() => {
-          G.build = { t0: performance.now(), plan: plan2, ...buildLayout(v) };
-          buildSounds(G.build);
+          G.build = { t0: performance.now(), plan: plan2, laid, numbers: !!e.numbers, big, ...buildLayout(v) };
+          buildSounds(G.build, n);
+          if (e.numbers) vibrate(25);
         });
         plan.skip = () => { G.build = null; const s = sess(); if (s && s.nudge) s.nudge(); };
         finish.push(() => { G.build = null; });
         break;
       }
       case 'dice': {
+        if (e.order) {
+          // The opening roll: one die. Yours is already in the air (you threw it); anyone
+          // else's gets tossed in from their chip.
+          const r = G.roll;
+          const label = `${who(e.p)} rolled`;
+          plan.pre = pace(PACE.dice);
+          plan.before = () => {
+            bannerOff();
+            G.diceUp = true;
+            if (!r) return;
+            if (r.thrown) r.land(e.d[0]); else r.toss(e.d[0], chipEl(e.p));
+            r.label(label);
+          };
+          lands.push(() => { G.diceUp = false; G.rollThrown = false; vibrate(20); });
+          plan.post += pace(PACE.orderRoll);
+          // a beat to read it, then it goes onto their chip
+          after.push(() => later(pace(PACE.orderRoll), () => { if (r) r.stow(chipEl(e.p)); }));
+          finish.push(() => { if (r && r.mode === 'rest') r.stow(chipEl(e.p)); });
+          break;
+        }
         const sum = e.d[0] + e.d[1];
         plan.pre = pace(PACE.dice);
         plan.before = () => {
@@ -954,10 +1005,9 @@ function present(prev, v, ev) {
           G.diceUp = true;
           renderDice(prev || v);
           sfx.dice();
-          throwDice(wrap, e.d, { ms: plan.pre, seven: !e.order && sum === 7, label: e.order ? `${who(e.p)} rolled` : '' });
+          throwDice(wrap, e.d, { ms: plan.pre, seven: sum === 7 });
         };
         lands.push(() => { G.diceUp = false; });
-        if (e.order) plan.post += pace(PACE.orderRoll);
         break;
       }
       case 'produce': {
@@ -987,18 +1037,35 @@ function present(prev, v, ev) {
         plan.post += pace(PACE.ordertie);
         lands.push(() => announce('Tie!', `${e.who.map(who).join(' and ')} rolled ${e.sum}. Roll again.`, pace(PACE.ordertie) + 500));
         break;
-      case 'first':
-        plan.post += pace(PACE.first);
-        lands.push(() => {
+      case 'first': {
+        // after whatever plays before it (the die's beat, the city being laid out)
+        const wait = plan.post;
+        plan.post += pace(e.layout ? PACE.layout : PACE.first);
+        let said = false;
+        const say = () => {
+          if (said) return;
+          said = true;
           G.orderShow = true;
           const d = v.order && v.order.rolls[e.p];
+          const n = d ? d.reduce((a, x) => a + x, 0) : 0;
           const tiebreak = v.order && v.order.round > 1;
-          const sub = !d ? 'Highest roll goes first' : tiebreak ? `${e.p === me ? 'You' : 'They'} won the tie-break with ${d[0] + d[1]}` : `${e.p === me ? 'You' : 'They'} rolled ${d[0] + d[1]}, the highest`;
-          announce(e.p === me ? 'YOU GO FIRST' : `${nameOf(v, e.p)} goes first`, sub, pace(PACE.first) - 150, e.p === me);
+          const they = e.p === me ? 'You' : 'They';
+          if (e.layout) {
+            const sub = !d ? 'Highest roll lays out the city' : tiebreak ? `${they} won the tie-break with a ${n}` : `${they} rolled a ${n}, the highest`;
+            announce(e.p === me ? 'YOU LAY OUT THE CITY' : `${nameOf(v, e.p)} lays out the city`, sub, pace(PACE.layout) - 150, e.p === me);
+          } else if (prev && prev.phase === 'layout') {
+            announce(e.p === me ? 'YOU GO FIRST' : `${nameOf(v, e.p)} goes first`, e.p === me ? 'The city is set. Place your first camp' : 'The city is set. They place the first camp', pace(PACE.first) - 150, e.p === me);
+          } else {
+            const sub = !d ? 'Highest roll goes first' : tiebreak ? `${they} won the tie-break with ${n}` : `${they} rolled ${n}, the highest`;
+            announce(e.p === me ? 'YOU GO FIRST' : `${nameOf(v, e.p)} goes first`, sub, pace(PACE.first) - 150, e.p === me);
+          }
           sfx.turn();
-        });
-        finish.push(() => { G.orderShow = false; });
+        };
+        lands.push(() => later(wait, say));
+        // skipped the layout: say it now
+        finish.push(() => { say(); G.orderShow = false; });
         break;
+      }
       case 'raiders':
         plan.post += pace(PACE.raiders);
         lands.push(() => {
@@ -1191,6 +1258,7 @@ function present(prev, v, ev) {
 function bannerIdent(v) {
   if (!v || v.status !== 'playing') return 'over';
   if (v.phase === 'order') return 'order';
+  if (v.phase === 'layout') return 'layout';
   if (v.phase === 'setup') return `setup:${v.turn}:${setupRound(v)}`;
   return `turn:${v.round}:${v.turn}`;
 }
@@ -1251,7 +1319,9 @@ function renderBanner(v) {
   const el = $('g-banner');
   if (!el) return;
   const custom = G.bannerText;
-  const show = G.bannerAnnounce && v.status === 'playing' && !G.coverFor && (custom || ['order', 'setup', 'roll'].includes(v.phase));
+  // (your own opening roll: the die in the middle of the board says it, so no banner over it)
+  const myRoll = v.phase === 'order' && myTurn(v) && !custom;
+  const show = G.bannerAnnounce && v.status === 'playing' && !G.coverFor && !myRoll && (custom || ['order', 'layout', 'setup', 'roll'].includes(v.phase));
   if (!show) {
     el.hidden = true;
     el.className = 'turn-banner';
@@ -1259,7 +1329,7 @@ function renderBanner(v) {
     return;
   }
   let parts = custom;
-  if (!parts && v.phase === 'order') parts = { head: 'Who goes first?', sub: 'Every crew rolls the dice. The highest roll places first.', mine: myTurn(v) };
+  if (!parts && v.phase === 'order') parts = { head: 'Who goes first?', sub: 'Every crew rolls one die. The highest lays out the city and places first.', mine: myTurn(v) };
   if (!parts) parts = { ...statusParts(v), mine: myTurn(v) };
   el.hidden = false;
   el.className = `turn-banner on${parts.mine ? ' mine' : ''}${G.bannerOut ? ' out' : ''}`;
@@ -1305,12 +1375,17 @@ function statusParts(v) {
   if (v.status !== 'playing') {
     return { head: nameOf(v, v.winner), sub: 'got the grid back on!' };
   }
-  if (G.build) return { head: 'Setting up the city', sub: 'Zones, numbers and trading posts go down' };
+  if (G.build && G.build.numbers) return { head: 'The city is set', sub: 'The numbers go on and the Raiders move in' };
   switch (v.phase) {
     case 'order': {
       const again = v.order && v.order.round > 1;
-      if (mine) return { head: 'YOUR ROLL', sub: again ? 'Tie! Roll again: highest places first' : 'Roll to see who places first' };
-      return { head: `${curName} is rolling`, sub: again ? 'Tie-break: highest places first' : 'Highest roll places first' };
+      if (mine) return { head: 'YOUR ROLL', sub: again ? 'Tie! Roll again: hold the die, shake, let go' : 'Hold the die, shake it, let go. Highest lays out the city' };
+      return { head: `${curName} is rolling`, sub: again ? 'Tie-break: highest lays out the city' : 'Highest roll lays out the city and places first' };
+    }
+    case 'layout': {
+      const left = v.layout ? v.layout.left : 0;
+      if (mine) return { head: 'LAY OUT THE CITY', sub: `Tap an empty spot to drop the next zone · ${left} face down` };
+      return { head: `${curName} is laying out the city`, sub: `${left} zone${left === 1 ? '' : 's'} still face down` };
     }
     case 'setup': {
       const round = setupRound(v);
@@ -1360,7 +1435,7 @@ function renderStatus(v) {
   const el = $('g-status');
   if (!el) return;
   const t = timerFor(v);
-  const mine = !G.build && v.status === 'playing' && (myTurn(v) || (v.phase === 'discard' && v.discard && v.discard[v.me] !== undefined));
+  const mine = !(G.build && G.build.big) && v.status === 'playing' && (myTurn(v) || (v.phase === 'discard' && v.discard && v.discard[v.me] !== undefined));
   const danger = v.phase === 'discard' || v.phase === 'raiders' || v.phase === 'steal';
   const { head, sub } = statusParts(v);
   el.className = `status${mine ? ' mine' : ''}${danger ? ' danger' : ''}`;
@@ -1374,12 +1449,12 @@ function renderPlayers(v) {
   const room = s && s.kind === 'online' ? s.room : null;
   const online = (id) => !room || (room.players.find((p) => p.id === id) || {}).connected !== false;
   const o = v.order;
-  const opening = !!o && v.status === 'playing' && (v.phase === 'order' || G.orderShow);
+  const opening = !!o && v.status === 'playing' && (v.phase === 'order' || v.phase === 'layout' || G.orderShow);
   const host = $('g-players');
   host.classList.toggle('many', v.players.length > 4);
   host.classList.toggle('opening', opening);
   host.innerHTML = v.players.map((p, j) => {
-    const active = v.status === 'playing' && j === v.turn && !G.build;
+    const active = v.status === 'playing' && j === v.turn && !(G.build && G.build.big);
     const won = v.status !== 'playing' && j === v.winner;
     let stats;
     let extra = '';
@@ -1390,7 +1465,7 @@ function renderPlayers(v) {
       // out of the running: lost the first round of a tie-break, or not the one going first
       const out = v.phase === 'order' ? o.round > 1 && !o.queue.includes(j) : !first;
       extra = `${out ? ' out' : ''}${first ? ' first' : ''}`;
-      stats = `<div class="pstats oroll">${d ? `${die(d[0], 'mdie')}${die(d[1], 'mdie')}<b class="pts">${d[0] + d[1]}</b>` : `<span class="owait">${active && v.phase === 'order' ? 'rolling…' : 'to roll'}</span>`}${first ? '<span class="ofirst">1st</span>' : ''}</div>`;
+      stats = `<div class="pstats oroll">${d ? `${d.map((x) => die(x, 'mdie')).join('')}<b class="pts">${d.reduce((a, x) => a + x, 0)}</b>` : `<span class="owait">${active && v.phase === 'order' ? 'rolling…' : 'to roll'}</span>`}${first ? '<span class="ofirst">1st</span>' : ''}</div>`;
     } else {
       const hand = Math.max(0, p.handCount - (G.lag.chips[j] || 0));
       const cards = Math.max(0, p.cardCount - (G.lag.cards[j] || 0));
@@ -1412,7 +1487,7 @@ function renderBoard(v) {
   wrap.classList.toggle('zoom', G.zoom && !three);
   wrap.classList.toggle('picking', !!G.mode);
   wrap.classList.toggle('three', three);
-  wrap.classList.toggle('building', !!G.build);
+  wrap.classList.toggle('building', !!(G.build && G.build.big));
   if (key === G.boardKey) return;
   G.boardKey = key;
   renderTools(three, loading);
@@ -1542,12 +1617,8 @@ function renderActions(v) {
   let html;
   if (v.status !== 'playing') {
     html = `<button class="btn primary wide" data-act="results">${icon('crown')} Results</button>`;
-  } else if (G.loading3D) {
-    const pr = B3.mod ? B3.mod.loadProgress() : { done: 0, total: 1 };
-    const pct = Math.round((pr.done / Math.max(1, pr.total)) * 100);
-    html = `<div class="act-prompt load3d"><span>Loading the 3D city… ${pct}%</span><i class="bar"><i style="width:${pct}%"></i></i></div><button class="btn skip" data-act="start-now">Start now</button>`;
-  } else if (G.build) {
-    html = `${prompt(`<span>Laying out the city…</span>`)}<button class="btn skip" data-act="skip-build">Skip</button>`;
+  } else if (G.build && G.build.big) {
+    html = `${prompt(`<span>${G.build.numbers ? 'The numbers are going on…' : 'Laying out the city…'}</span>`)}<button class="btn skip" data-act="skip-build">Skip</button>`;
   } else if (v.phase === 'discard') {
     const need = v.discard && v.discard[v.me];
     html = need !== undefined
@@ -1559,8 +1630,13 @@ function renderActions(v) {
     html = prompt(`<span>${mine ? 'Pick who to rob' : `${nameOf(v, v.turn)} is picking who to rob…`}</span>`, 'danger');
   } else if (v.phase === 'order') {
     html = mine
-      ? `<button class="btn primary roll pulse wide" data-act="roll-order">${icon('dice')} Roll for first</button>`
+      ? prompt(`${icon('dice')}<span>${G.rollThrown ? 'Rolling…' : '<b>Hold</b> the die, <b>shake</b>, <b>let go</b>'}</span>`, 'roll-hint')
       : prompt(`<span>${nameOf(v, v.turn)} is rolling for first…</span>`);
+  } else if (v.phase === 'layout') {
+    const left = v.layout ? v.layout.left : 0;
+    html = mine
+      ? `${prompt(`<span>Tap an empty spot · <b>${left}</b> left</span>`)}<button class="btn primary" data-act="lay-rest">${icon('build')} Place the rest</button>`
+      : prompt(`<span>${nameOf(v, v.turn)} is laying out the city…</span>`);
   } else if (v.phase === 'setup') {
     const hint = myTurn(v)
       ? (v.setup.need === 'camp' ? 'Tap a glowing spot for your camp' : 'Tap a street touching that camp')
@@ -1583,7 +1659,7 @@ function renderActions(v) {
   }
   el.innerHTML = html;
   // While a move plays out, the buttons wait (except Skip).
-  el.classList.toggle('held', SHOW.busy && !G.build && !G.loading3D);
+  el.classList.toggle('held', SHOW.busy && !(G.build && G.build.big) && !(v.phase === 'layout' && myTurn(v)));
 }
 
 function renderCover(v) {
@@ -2121,8 +2197,8 @@ const ACTIONS = {
   },
   roll: () => send({ type: 'ROLL' }),
   'roll-order': () => send({ type: 'ROLL_ORDER' }),
+  'lay-rest': () => send({ type: 'PLACE_TILE', all: true }),
   'skip-build': () => { if (SHOW.skip) SHOW.skip(); },
-  'start-now': () => { if (G.load3DGo) G.load3DGo(); },
   'tip-ok': () => { const el = $('g-coach'); if (el && el.dataset.id) markTip(el.dataset.id); G.tipShown = null; if (el) el.dataset.id = ''; renderCoach(SHOW.shown || view()); },
   'tips-off': () => { store.set('gd.tipsOff', '1'); renderCoach(SHOW.shown || view()); toast('Tips are off. Turn them back on in the menu.'); },
   tips: () => { store.set('gd.tipsOff', tipsOn() ? '1' : '0'); if (tipsOn()) store.set(TIPS_KEY, '[]'); renderSheet(view(), true); renderCoach(SHOW.shown || view()); },
@@ -2270,7 +2346,16 @@ const ACTIONS = {
 // A tap on a glowing spot, from either board. kind: 'v' intersection, 'e' street, 'h' zone.
 function boardAction(kind, id) {
   const v = view();
-  if (!v || !myTurn(v) || S.screen !== 'game' || SHOW.busy) return;
+  if (!v || !myTurn(v) || S.screen !== 'game') return;
+  if (kind === 'h' && v.phase === 'layout') {
+    // laying out the city: taps can come quickly, one zone after another
+    if (v.tiles[id] !== null || (SHOW.busy && G.build && G.build.big)) return;
+    unlock();
+    sfx.tap();
+    send({ type: 'PLACE_TILE', at: id });
+    return;
+  }
+  if (SHOW.busy) return;
   unlock();
   if (kind === 'v') {
     if (v.phase === 'setup') send({ type: 'PLACE_CAMP', v: id });
@@ -2300,7 +2385,7 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sound', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'start-now', 'tip-ok', 'tips-off']);
+const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sound', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off']);
 
 document.addEventListener('click', (e) => {
   unlock();
@@ -2451,48 +2536,85 @@ function renderTourCard(step, i) {
   const text = typeof step.text === 'function' ? step.text(TOUR.data) : step.text;
   const first = i === 0;
   const finish = !!step.last;
+  // an in-game picture of the thing the step is about, with the title over it
+  const shot = step.shot ? `<figure class="tour-shot"><img src="${window.GD_UI ? window.GD_UI.replace(/ui\/?$/, 'tour/') : 'assets/tour/'}${step.shot}.webp" alt="" onload="this.parentNode.classList.add('in')" onerror="this.parentNode.replaceWith(this.parentNode.querySelector('h3'))"><h3>${step.title}</h3></figure>` : '';
   card.innerHTML = `<div class="tour-top"><span class="tour-count">${i + 1} / ${total}</span><div class="tour-bar"><i style="width:${Math.round(((i + 1) / total) * 100)}%"></i></div><button class="link tour-skip" data-act="${finish ? 'tour-done' : 'tour-skip'}">${finish ? 'Close' : 'Skip'}</button></div>
-    <h3>${step.title}</h3>
+    ${shot || `<h3>${step.title}</h3>`}
     <p>${text}</p>
     <div class="tour-nav">${finish
     ? `<button class="btn" data-act="tour-back">Back</button><button class="btn primary" data-act="tour-play">${icon('cpu')} Play practice</button>`
     : `${first ? '<span></span>' : '<button class="btn" data-act="tour-back">Back</button>'}<button class="btn primary" data-act="tour-next">Next</button>`}</div>`;
 }
 
+// Where the card goes: on whichever side of the highlighted part has room for it, so the
+// glow is never under the card. When neither side has room (the board fills most of a phone),
+// the game makes room: it squeezes into the rest of the screen and the highlight follows.
 function tourLayout() {
   if (!TOUR.on) return;
   const step = TOUR_STEPS[TOUR.i];
   const spot = $('tour-spot');
   const card = $('tour-card');
   if (!step || !spot || !card) return;
-  const el = step.target ? document.querySelector(step.target) : null;
-  const r = el ? el.getBoundingClientRect() : null;
-  let place = step.place || 'bottom';
-  if (r && r.width > 0 && r.height > 0) {
-    const pad = 6;
-    const left = Math.max(2, r.left - pad);
-    const top = Math.max(2, r.top - pad);
-    spot.classList.remove('none');
-    spot.style.left = `${left}px`;
-    spot.style.top = `${top}px`;
-    spot.style.width = `${Math.min(window.innerWidth - left - 2, r.width + pad * 2)}px`;
-    spot.style.height = `${Math.min(window.innerHeight - top - 2, r.height + pad * 2)}px`;
-    // If the card would land on top of what it points at, move it to the roomier side.
-    const room = { top: r.top, bottom: window.innerHeight - r.bottom };
-    const need = card.offsetHeight + 24;
-    if (place !== 'center' && room[place] < need) place = room.top > room.bottom ? 'top' : 'bottom';
-  } else {
+  const body = document.body.style;
+  const reserve = (top, bottom) => {
+    body.setProperty('--tour-top', `${top}px`);
+    body.setProperty('--tour-bot', `${bottom}px`);
+  };
+  const H = window.innerHeight;
+  const gap = 12;
+  const target = step.target ? document.querySelector(step.target) : null;
+  const find = () => {
+    const r = target ? target.getBoundingClientRect() : null;
+    return r && r.width > 0 && r.height > 0 ? r : null;
+  };
+  // parts of the game screen the step isn't about, tucked away when it needs the room
+  const extras = ['g-status', 'g-ticker', 'g-hand', 'g-actions'].map((id) => $(id)).filter((el) => el && !(target && (el.contains(target) || target.contains(el))));
+  const tuck = () => extras.forEach((el) => el.classList.add('tour-tuck'));
+  reserve(0, 0);
+  document.querySelectorAll('.tour-tuck').forEach((el) => el.classList.remove('tour-tuck'));
+  let r = find();
+  if (!r) {
     spot.classList.add('none');
-    place = 'center';
+    card.className = 'tour-card center';
+    return;
   }
-  // 'top' / 'bottom' name the side of the screen the card sits on.
-  card.className = `tour-card ${place === 'center' ? 'center' : place === 'top' ? 'at-top' : 'at-bottom'}`;
+  card.className = `tour-card ${step.place === 'top' ? 'at-top' : 'at-bottom'}`;
+  const need = card.offsetHeight + gap * 2;
+  const room = { top: r.top, bottom: H - r.bottom };
+  let place = step.place === 'top' ? 'top' : 'bottom';
+  if (room[place] < need) {
+    const other = place === 'top' ? 'bottom' : 'top';
+    if (room[other] >= need) place = other;
+    else {
+      // no room either side: the game moves over for the card
+      if (place === 'top') reserve(need, 0); else reserve(0, need);
+      tuck();
+      r = find() || r;
+    }
+  }
+  card.className = `tour-card ${place === 'top' ? 'at-top' : 'at-bottom'}`;
+  // the highlight, kept clear of the card
+  const cardR = card.getBoundingClientRect();
+  const pad = 6;
+  let top = Math.max(2, r.top - pad);
+  let bottom = Math.min(H - 2, r.bottom + pad);
+  if (place === 'top') top = Math.max(top, cardR.bottom + 4);
+  else bottom = Math.min(bottom, cardR.top - 4);
+  const left = Math.max(2, r.left - pad);
+  spot.classList.remove('none');
+  spot.style.left = `${left}px`;
+  spot.style.top = `${top}px`;
+  spot.style.width = `${Math.min(window.innerWidth - left - 2, r.width + pad * 2)}px`;
+  spot.style.height = `${Math.max(24, bottom - top)}px`;
 }
 
 function endTour(then = null) {
   if (!TOUR.on) return;
   TOUR.on = false;
   document.body.classList.remove('tour-on');
+  document.body.style.removeProperty('--tour-top');
+  document.body.style.removeProperty('--tour-bot');
+  document.querySelectorAll('.tour-tuck').forEach((el) => el.classList.remove('tour-tuck'));
   TOUR.timers.forEach(clearTimeout);
   TOUR.timers = [];
   const host = document.getElementById('tour');
@@ -2505,6 +2627,10 @@ function endTour(then = null) {
 }
 
 window.addEventListener('resize', () => { if (TOUR.on) tourLayout(); });
+
+// The walkthrough's pictures are taken by scripts/tour-shots.js, which drives the game from
+// outside. Nothing else uses this, and it's only there with ?shots in the address.
+if (params.has('shots')) window.__gd = { B3, S, TOUR, SHOW, sess, paint, tourGo, openSheet, get G() { return G; } };
 
 // ================================================================== start
 

@@ -43,8 +43,13 @@ npm start          # http://localhost:3000
 | Substation | Power | | | | |
 | Dead Zone | nothing (Raiders start here) | | | | |
 
-* **Who goes first**: every crew rolls the dice; the highest roll places first (a tie at the
-  top rolls again). Setup snakes from them (1-2-3-3-2-1) and they take the first turn.
+* **Who goes first**: every crew rolls one die (press and hold on the board, shake, let go);
+  the highest roll wins (a tie at the top rolls again).
+* **Laying out the city**: the zones start face down in a pile. The highest roller taps an
+  empty spot to drop the next zone there (it flips face up as it lands), or taps **Place the
+  rest** to drop the others at random. CPUs place the rest. When the city is full the numbers
+  go on and the Raiders start on the Dead Zone. Then that crew places the first camp: setup
+  snakes from them (1-2-3-3-2-1) and they take the first turn.
 * Roll 2 dice each turn; every zone with that number pays the crews around it (1 per camp,
   2 per stronghold). A 7 is a **raid**: anyone holding 8+ cards drops half, then the roller
   moves the Raiders onto a zone (it stops paying) and picks one face-down card from a crew there.
@@ -192,6 +197,11 @@ npm test             # rule checks, expansion hooks, online rooms, 200 all-CPU g
 npm run simulate     # 500 all-CPU games on every map, checks every rule after every move
 npm run fuzz         # throws ~180,000 random moves at the engine: it must never crash
 ```
+
+The walkthrough's pictures (`public/assets/tour/`) are real screenshots of the game. With
+`npm start` running, `node scripts/tour-shots.js` retakes them all in a headless Edge or Chrome
+at phone size (390×844). Run it again when the look of the game changes.
+
 
 `scripts/test-hub.js` plays a whole online game with fake connections and a fake clock:
 joining, host-only controls, a player dropping and rejoining, a turn timer running out,

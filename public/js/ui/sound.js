@@ -69,5 +69,8 @@ export const sfx = {
   shuffle() { for (let k = 0; k < 10; k++) noise(0.03, { at: k * 0.034, gain: 0.03, freq: 2300 + (k % 3) * 500 }); },
   error() { tone(160, 0.16, { type: 'square', gain: 0.04 }); },
   trade() { tone(740, 0.08, { gain: 0.05 }); tone(587, 0.12, { gain: 0.05, at: 0.08 }); },
+  // the opening die: rattling in your hand, then clacking off the table
+  rattle() { noise(0.035, { gain: 0.06, freq: 2400 + Math.random() * 1600 }); noise(0.03, { gain: 0.045, freq: 3200, at: 0.03 + Math.random() * 0.03 }); },
+  clack(s = 0.5) { noise(0.03 + s * 0.03, { gain: 0.025 + s * 0.09, freq: 1800 + Math.random() * 1800 }); tone(900 + Math.random() * 500, 0.025, { type: 'square', gain: 0.008 + s * 0.02 }); },
   win() { [523, 659, 784, 1046, 1318].forEach((n, k) => tone(n, 0.35, { type: 'triangle', gain: 0.06, at: k * 0.12 })); },
 };

@@ -11,8 +11,9 @@ export function loadSaved() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
     if (d && d.state && d.state.status === 'playing') {
-      // A save from before the opening roll (v2) plays on unchanged.
-      if (d.state.v === 2) Object.assign(d.state, { v: STATE_VERSION, order: d.state.order ?? null, first: d.state.first ?? 0 });
+      // A save from before the opening roll (v2) or before the city was laid out by hand (v3)
+      // plays on unchanged.
+      if (d.state.v === 2 || d.state.v === 3) Object.assign(d.state, { v: STATE_VERSION, order: d.state.order ?? null, first: d.state.first ?? 0, layout: d.state.layout ?? null });
       if (d.state.v === STATE_VERSION) return d;
     }
   } catch { /* ignore */ }
@@ -124,6 +125,7 @@ function botDelay(s, move, shown = false) {
   let think = 850;
   if (s.phase === 'setup') think = 750;
   if (s.phase === 'order') think = 600;
+  if (s.phase === 'layout') think = 900;
   if (move.type === 'ROLL' || move.type === 'ROLL_ORDER') think += 150;
   if (move.type === 'ACCEPT' || move.type === 'DECLINE') think = 1100;
   return think + (shown ? 0 : animMs(s.ev));

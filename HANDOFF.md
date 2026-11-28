@@ -1,40 +1,30 @@
-# Handoff: work in progress
+# Handoff
 
 Live: https://grid-down-iota.vercel.app (Vercel deploys `main`).
-`main` has everything shipped so far, including the painted art and crew faces.
-This branch (`wip/winner-lays-out`) holds unfinished engine work for the next feature.
 
-## 1. One-die roll, winner lays out the city (started on this branch)
+## Done (merged to main)
 
-What the owner wants:
-- Every player rolls ONE die, the same way rolling works in his Out Tha Hood game on lumenlabsatl.com. Players tap to roll themselves. Look at how Out Tha Hood does it before building this.
-- The highest roller lays the face-down tiles onto the board: tap an empty spot to drop the next tile, or "place the rest" to drop the remaining tiles at random.
-- That player also places the first camp.
-
-Already done in `public/js/shared/engine.js` (this branch):
-- `STATE_VERSION` 4.
-- `makeBoard(s, R, T, ready)` keeps a face-down pile in `s.layout = { pile }`, and `numberTiles()` puts the numbers on once the board is full.
-- ROLL_ORDER rolls one die: `d = [1 + randInt(s, 6)]`.
-- New phase `'layout'`, with the `PLACE_TILE { at } | { all: true }` move. `viewFor` exposes `v.layout = { left }`.
-- The creation-time `'board'` event was removed.
-
-Still to do:
-- UI in `public/js/main.js`: a slot mode for picking an empty hex, a "Place the rest" button, and a face-down tile look.
-- The 2D and 3D renderers (`board3d.js`) need to handle null tiles and a null raider position during layout.
-- Bots: play `PLACE_TILE { all: true }` (server/hub.js and local CPU).
-- Animate tiles flipping and landing (reuse the `'board'` event and `boardPlan` in `shared/pace.js`).
-- Tests: `npm test` runs the engine checks, the hub checks, and 200 bot games. Extend them for the layout phase.
-
-## 2. Walkthrough fixes
-
-- The tour popup covers the highlighted area. Move it to the side or edge that leaves the glow visible.
-- Add in-game screenshots to the tour steps.
+- **One-die opening roll, like Out Da Hood.** On your roll the die floats in a ring in the
+  middle of the board: press and hold anywhere on the board, shake, let go. It flies the way
+  you swiped, bounces off the table edges and lands on the number the engine rolled
+  (`public/js/ui/rollDie.js`). Other crews' dice are tossed in from their chip. Ties roll again.
+  Enter/Space rolls from the keyboard.
+- **The winner lays out the city.** Zones start face down (`s.layout.pile`, hidden from every
+  view). The winner taps an empty spot (`PLACE_TILE { at }`) or "Place the rest"
+  (`PLACE_TILE { all: true }`). Each zone falls face down and flips up, in 2D and 3D. When the
+  city is full the numbers and the Raiders go on, and the same crew places the first camp.
+  CPUs and timed-out players place the rest. Pacing is `layPlan()` in `shared/pace.js`.
+- **Walkthrough.** The card goes on whichever side of the highlight has room. If neither side
+  does, the game squeezes into the rest of the screen (and tucks away the status bar, ticker,
+  hand and actions unless the step is about them), so the glow is never covered. Each step has
+  an in-game picture in `public/assets/tour/`, taken by `scripts/tour-shots.js`.
+- Tests cover the face-down start, one-die rolls, layout moves (bad spots, wrong player, the
+  rest at random, numbers and Raiders after), the bots' layout move, and the simulator checks
+  that no view leaks the pile.
 
 ## Not used yet
 
 Painted art in `public/assets/ui/` that isn't wired in: `plate-player`, `sign-port`, `piece-raiders`, `bg-loading`.
 Pass & play seats have no face picker yet; they show initials.
-
-## Owner's PC copy
-
-`C:\Users\aarons\Desktop\cantan\GridDown` matched `main` at commit 5cdac57.
+Turn rolls (two dice) still use the tap-to-roll button; the hold-shake-throw die is only for
+the opening roll.

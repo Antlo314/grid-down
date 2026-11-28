@@ -138,6 +138,40 @@ if (TOKEN_ART) {
 }
 const tokenArt = () => TOKEN_ART && TOKEN_ART.complete && TOKEN_ART.naturalWidth > 0;
 
+// The back of a zone tile: dark, with the Grid Down bolt in amber.
+let backCache = null;
+function backTex() {
+  if (backCache) return backCache;
+  backCache = canvasTex(256, 256, (g) => {
+    const grd = g.createRadialGradient(128, 110, 10, 128, 128, 170);
+    grd.addColorStop(0, '#2a2e38');
+    grd.addColorStop(1, '#111318');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 256, 256);
+    g.strokeStyle = 'rgba(255,176,32,.55)';
+    g.lineWidth = 6;
+    g.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const a = (Math.PI / 3) * k + Math.PI / 6;
+      const x = 128 + 78 * Math.cos(a);
+      const y = 128 + 78 * Math.sin(a);
+      if (k) g.lineTo(x, y); else g.moveTo(x, y);
+    }
+    g.closePath();
+    g.stroke();
+    g.fillStyle = '#ffb020';
+    g.beginPath();
+    const P = [[4, -19], [-9, 3], [-0.5, 3], [-3, 19], [10, -4], [1.5, -4]];
+    P.forEach(([x, y], k) => { const X = 128 + x * 3.2; const Y = 128 + y * 3.2; if (k) g.lineTo(X, Y); else g.moveTo(X, Y); });
+    g.closePath();
+    g.fill();
+  });
+  // the plate's top maps the picture turned a quarter; turn it back so the bolt stands up
+  backCache.center.set(0.5, 0.5);
+  backCache.rotation = -Math.PI / 2;
+  return backCache;
+}
+
 function tokenTex(num, held) {
   const art = tokenArt();
   const key = `${num}|${held}|${art}`;
@@ -492,7 +526,7 @@ class Board3D {
     this.R = R;
     this.T = T;
 
-    const zoneNames = [...new Set(v.tiles.map((t) => zoneModel(R, t.zone)))].filter((n) => this.models[n] === undefined);
+    const zoneNames = [...new Set(v.tiles.filter(Boolean).map((t) => zoneModel(R, t.zone)))].filter((n) => this.models[n] === undefined);
     if (zoneNames.length) {
       // A zone model we haven't loaded yet: build with blocks now, swap in the model when it lands.
       this.loadModels(zoneNames).then(() => { this.tilesKey = ''; if (this.view) this.update(this.view, this.ui); });
@@ -506,7 +540,7 @@ class Board3D {
       this.applyDefaultView();
       this.first = true;
     }
-    const tilesKey = `${T.key}|${R.id}|${v.tiles.map((t) => `${t.zone}${t.num}`).join(',')}|${v.ports.map((p) => p.type).join(',')}`;
+    const tilesKey = `${T.key}|${R.id}|${v.tiles.map((t) => (t ? `${t.zone}${t.num}` : '_')).join(',')}|${v.ports.map((p) => p.type).join(',')}`;
     if (tilesKey !== this.tilesKey) {
       this.buildTiles(v, R, T);
       this.tilesKey = tilesKey;
@@ -609,7 +643,7 @@ class Board3D {
 
   buildTiles(v, R, T) {
     const g = this.tileGroup;
-    for (const t of this.tiles || []) { t.rimMat.dispose(); t.tok.material.dispose(); }
+    for (const t of this.tiles || []) if (t) { t.rimMat.dispose(); t.tok.material.dispose(); }
     for (const s of this.signs || []) s.material.dispose();
     g.clear();
     this.tokens = [];
@@ -622,9 +656,17 @@ class Board3D {
 
     v.tiles.forEach((t, i) => {
       const h = T.hexes[i];
-      const z = R.zones[t.zone] || { color: '#888888', name: t.zone };
       const x = h.x * U;
       const y = h.y * U;
+      if (!t) {
+        // an empty spot while the city is being laid out
+        const slot = new THREE.Mesh(this.slotGeo || (this.slotGeo = hexRing(PLATE_R * 0.9, PLATE_R * 0.95)), this.mat('slot', () => new THREE.MeshBasicMaterial({ color: 0xc8ccd6, transparent: true, opacity: 0.28, depthWrite: false })));
+        slot.position.set(x, 0.012, y);
+        g.add(slot);
+        this.tiles.push(null);
+        return;
+      }
+      const z = R.zones[t.zone] || { color: '#888888', name: t.zone };
       const top = this.mat(`plate-${R.id}-${t.zone}`, () => new THREE.MeshStandardMaterial({
         color: new THREE.Color(0x34373e).lerp(new THREE.Color(z.color), t.res ? 0.11 : 0.16),
         map: plateNoise,
@@ -651,12 +693,14 @@ class Board3D {
       model.rotation.y = [0, Math.PI / 6, -Math.PI / 6][Math.floor(r() * 3)];
       grp.add(model);
 
-      const tok = new THREE.Sprite(new THREE.SpriteMaterial({ map: t.res ? tokenTex(t.num, false) : deadTokenTex(), depthTest: false, depthWrite: false, transparent: true, fog: false }));
+      const numbered = t.num !== null && t.num !== undefined;
+      const tok = new THREE.Sprite(new THREE.SpriteMaterial({ map: t.res ? (numbered ? tokenTex(t.num, false) : null) : deadTokenTex(), depthTest: false, depthWrite: false, transparent: true, fog: false }));
       tok.renderOrder = 10;
+      tok.visible = numbered;
       tok.userData = { x, z: y, pulse: 1 };
       g.add(tok);
       this.tokens.push(tok);
-      this.tiles.push({ grp, plate, rim, rimMat, model, tok, x, z: y, color: z.color, num: t.num, res: t.res });
+      this.tiles.push({ grp, plate, rim, rimMat, model, tok, x, z: y, color: z.color, num: t.num, res: t.res, numbered });
     });
     this.portObjs = [];
 
@@ -877,8 +921,9 @@ class Board3D {
 
   syncHeld(v) {
     (this.tiles || []).forEach((t, i) => {
+      if (!t) return;
       const held = v.raiders === i;
-      if (t.res) t.tok.material.map = tokenTex(t.num, held);
+      if (t.res && t.numbered) t.tok.material.map = tokenTex(t.num, held);
       t.held = held;
       if (!this.flashing.has(i)) t.rimMat.color.set(held ? '#ff3b3b' : t.color);
     });
@@ -886,8 +931,10 @@ class Board3D {
 
   // ---------------------------------------------------------------- laying out the city
 
-  // build: { t0, order[hex], portOrder[port], plan } while a new city is being set down in
-  // front of everyone (see boardPlan in shared/pace.js); null puts every piece in place.
+  // build: { t0, plan (shared/pace.js layPlan), laid: { hex: k }, numbers, order[hex] } while
+  // the city is being laid out: the zones just dropped fall face down onto their spots and
+  // flip over; when it's full the numbers go on in a spiral and the Raiders drop in.
+  // null puts every piece in place.
   setBuild(b) {
     const key = b ? `${b.t0}` : '';
     if (key === this.buildKey) return;
@@ -897,36 +944,63 @@ class Board3D {
     this.applyBuild(b ? now() - b.t0 : Infinity);
   }
 
-  // Where every zone, number, trading post and the Raiders are `el` ms into the layout.
+  // A zone's face-down back, for the moment it falls onto its spot.
+  backFor(t) {
+    if (!t.back) {
+      const top = this.mat('tile-back', () => new THREE.MeshStandardMaterial({ map: backTex(), roughness: 0.8 }));
+      const side = this.mat('plate-side', () => new THREE.MeshStandardMaterial({ color: 0x1d2027, roughness: 0.95 }));
+      t.back = new THREE.Mesh(this.plateGeo, [side, top, side]);
+      t.back.castShadow = true;
+      t.back.position.set(t.x, 0, t.z);
+      this.tileGroup.add(t.back);
+    }
+    return t.back;
+  }
+
+  // Where every zone, number and the Raiders are `el` ms into the layout.
   applyBuild(el) {
     const b = this.build;
     const P = b && b.plan;
     const prog = (start, dur) => (P ? Math.max(0, Math.min(1, (el - start) / dur)) : 1);
     const pop = (q) => (q >= 1 ? 1 : q <= 0 ? 0 : 1 + 2.4 * (q - 1) ** 3 + 1.4 * (q - 1) ** 2);
     (this.tiles || []).forEach((t, i) => {
-      const p = prog(P ? b.order[i] * P.tileGap : 0, P ? P.tileMs : 1);
-      const e = ease(p);
-      t.grp.visible = p > 0;
-      t.grp.position.y = (1 - bounce(p)) * 1.5;
-      t.grp.rotation.set((1 - e) * 0.55, (1 - e) * 0.7, (1 - e) * -0.35);
-      t.grp.scale.setScalar(0.72 + 0.28 * e);
-      const q = prog(P ? P.tokensAt + b.order[i] * P.tokenGap : 0, P ? P.tokenMs : 1);
-      t.tok.visible = q > 0;
-      t.tok.userData.pop = pop(q);
-    });
-    (this.portObjs || []).forEach((o, k) => {
-      const q = prog(P ? P.portsAt + (b.portOrder[k] || 0) * P.portGap : 0, P ? P.portMs : 1);
-      if (o.post) {
-        if (o.post.userData.s0 === undefined) o.post.userData.s0 = o.post.scale.x;
-        o.post.visible = q > 0;
-        o.post.scale.setScalar(o.post.userData.s0 * Math.max(0.001, pop(q)));
+      if (!t) return;
+      const k = b && b.laid ? b.laid[i] : undefined;
+      if (k === undefined) {
+        t.grp.visible = true;
+        t.grp.scale.set(1, 1, 1);
+        t.grp.position.y = 0;
+        if (t.back) t.back.visible = false;
+      } else {
+        // falls face down, flips over (the back turns edge-on, then the zone turns up)
+        const start = k * P.tileGap;
+        const half = P.flipMs / 2;
+        const d = prog(start, P.dropMs);
+        const f1 = prog(start + P.dropMs, half);
+        const f2 = prog(start + P.dropMs + half, half);
+        const back = this.backFor(t);
+        back.visible = d > 0 && f1 < 1;
+        back.position.y = (1 - bounce(d)) * 1.4;
+        back.scale.set(Math.max(0.001, Math.cos(f1 * Math.PI / 2)), 1, 1);
+        back.rotation.y = (1 - ease(d)) * 0.5;
+        t.grp.visible = f2 > 0;
+        t.grp.position.y = 0;
+        t.grp.scale.set(Math.max(0.001, Math.sin(f2 * Math.PI / 2)), 1, 1);
       }
-      o.docks.visible = q > 0;
-      o.sign.visible = q > 0;
-      o.sign.userData.pop = pop(q);
+      if (!t.numbered) {
+        t.tok.visible = !t.res && t.grp.visible; // a Dead Zone's sign shows with the zone
+        t.tok.userData.pop = 1;
+      } else if (b && b.numbers) {
+        const q = prog(P.tokensAt + (b.order[i] || 0) * P.tokenGap, P.tokenMs);
+        t.tok.visible = q > 0;
+        t.tok.userData.pop = pop(q);
+      } else {
+        t.tok.visible = true;
+        t.tok.userData.pop = 1;
+      }
     });
     if (this.raiders) {
-      const q = prog(P ? P.raidersAt : 0, P ? P.raidersMs : 1);
+      const q = b && b.numbers ? prog(P.raidersAt, P.raidersMs) : 1;
       this.raiders.obj.visible = q > 0;
       this.raiders.drop = (1 - bounce(q)) * 1.6;
     }
@@ -1046,13 +1120,14 @@ class Board3D {
         this.spotGroup.add(bar);
         this.spots.push({ id, obj: bar, pts: [A.clone().lerp(B, 0.2), A.clone().lerp(B, 0.8)] });
       }
-    } else if (mode === 'raiders') {
+    } else if (mode === 'raiders' || mode === 'layout') {
       this.spotKind = 'h';
+      const lay = mode === 'layout';
       const geo = this.hRing || (this.hRing = hexRing(PLATE_R * 0.78, PLATE_R * 0.9));
       for (const id of ids) {
         const h = T.hexes[id];
-        const ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
-        ring.position.set(h.x * U, PLATE_H + 0.02, h.y * U);
+        const ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: lay ? amber : 0xff3b3b, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+        ring.position.set(h.x * U, lay ? 0.03 : PLATE_H + 0.02, h.y * U);
         ring.renderOrder = 20;
         this.spotGroup.add(ring);
         this.spots.push({ id, obj: ring, pts: [new THREE.Vector3(h.x * U, PLATE_H, h.y * U)] });

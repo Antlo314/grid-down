@@ -1,7 +1,7 @@
 // Spot checks of the trickier rules.   node scripts/test-rules.js
 import assert from 'node:assert/strict';
 import { createGame, act, routeLength, viewFor, pointsOf, rateFor, topoOf } from '../public/js/shared/engine.js';
-import { botAction } from '../public/js/shared/bot.js';
+import { botAction, timeoutMove } from '../public/js/shared/bot.js';
 
 const seats = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }];
 // order: false skips the opening roll, so crew 0 places first.
@@ -77,15 +77,88 @@ function path(start, len) {
   console.log('ok  roll');
 }
 
-// A new game starts by laying the city out in front of everyone (the screen shows it, the
-// server and CPUs wait for it).
+// A new game starts with an empty table: the zones sit in a face-down pile nobody can see.
 {
   const s = createGame(seats, { seed: 3 });
-  assert.deepEqual(s.ev, [{ t: 'board', tiles: TOPO.hexes.length, ports: TOPO.ports.length }]);
-  assert.deepEqual(viewFor(s, 'b').ev, s.ev);
+  assert.equal(s.phase, 'order');
+  assert.ok(s.tiles.every((t) => t === null), 'nothing on the table yet');
+  assert.equal(s.raiders, null);
+  assert.equal(s.layout.pile.length, TOPO.hexes.length);
+  assert.equal(s.ports.length, TOPO.ports.length, 'the trading posts ring the empty city');
+  assert.deepEqual(s.ev, []);
+  const v = viewFor(s, 'b');
+  assert.deepEqual(v.layout, { left: TOPO.hexes.length }, 'the pile shows only how many are left');
   const r = act(s, 'a', { type: 'ROLL_ORDER' });
-  assert.ok(!r.state.ev.some((e) => e.t === 'board'), 'only before the first move');
-  console.log('ok  a new city is laid out before the first roll');
+  assert.ok(r.ok, r.error);
+  const d = r.events.find((e) => e.t === 'dice').d;
+  assert.equal(d.length, 1, 'one die each');
+  assert.ok(d[0] >= 1 && d[0] <= 6);
+  console.log('ok  a new game starts with the city face down; everyone rolls one die');
+}
+
+// Highest roll lays the city out: one zone at a time on an empty spot, or the rest at random.
+// The numbers and the Raiders go on when the last zone is down, then that crew places first.
+{
+  for (const rules of ['base', 'metro']) {
+    const crew = rules === 'metro' ? [...seats, { id: 'd', name: 'D' }] : seats;
+    let s = createGame(crew, { seed: 11, rules });
+    const T = topoOf(s);
+    for (let k = 0; k < 40 && s.phase === 'order'; k++) s = act(s, s.players[s.turn].id, { type: 'ROLL_ORDER' }).state;
+    assert.equal(s.phase, 'layout');
+    const first = s.first;
+    assert.equal(s.turn, first);
+    const other = s.players[(first + 1) % crew.length].id;
+    const me = s.players[first].id;
+    assert.equal(act(s, other, { type: 'PLACE_TILE', at: 0 }).ok, false, 'only the high roller lays it out');
+    assert.equal(act(s, me, { type: 'ROLL' }).ok, false, 'no rolling yet');
+    assert.equal(act(s, me, { type: 'PLACE_CAMP', v: 0 }).ok, false, 'no camps yet');
+    for (const at of [-1, T.hexes.length, 1.5, '3', null, undefined]) assert.equal(act(s, me, { type: 'PLACE_TILE', at }).ok, false, `bad spot ${at}`);
+    const top = s.layout.pile[s.layout.pile.length - 1];
+    let r = act(s, me, { type: 'PLACE_TILE', at: 5 });
+    assert.ok(r.ok, r.error);
+    s = r.state;
+    assert.equal(s.tiles[5].zone, top, 'the next zone off the pile');
+    assert.equal(s.tiles[5].num, null, 'no number until the city is full');
+    assert.equal(s.phase, 'layout');
+    assert.deepEqual(r.events, [{ t: 'board', p: first, tiles: [5], zones: [top], numbers: false }]);
+    assert.deepEqual(viewFor(s, other).layout, { left: T.hexes.length - 1 });
+    assert.equal(act(s, me, { type: 'PLACE_TILE', at: 5 }).ok, false, 'that spot is taken');
+    r = act(s, me, { type: 'PLACE_TILE', at: 9 });
+    s = r.state;
+    r = act(s, me, { type: 'PLACE_TILE', all: true });
+    assert.ok(r.ok, r.error);
+    s = r.state;
+    const e = r.events.find((x) => x.t === 'board');
+    assert.equal(e.tiles.length, T.hexes.length - 2);
+    assert.ok(e.numbers && e.all === T.hexes.length && e.ports === T.ports.length);
+    assert.ok(!e.tiles.includes(5) && !e.tiles.includes(9));
+    assert.equal(s.layout, null);
+    assert.ok(!viewFor(s, other).layout);
+    // every zone from the rules pack, each numbered zone with one of the pack's numbers
+    const R = { base: { fuel: 4, parts: 3, water: 4, food: 4, power: 3, dead: 1 }, metro: { fuel: 6, parts: 5, water: 6, food: 5, power: 5, dead: 2 } }[rules];
+    const count = {};
+    s.tiles.forEach((t) => { count[t.zone] = (count[t.zone] || 0) + 1; });
+    assert.deepEqual(count, R);
+    s.tiles.forEach((t) => assert.ok(t.res ? t.num >= 2 && t.num <= 12 && t.num !== 7 : t.num === 0));
+    assert.equal(s.tiles[s.raiders].zone, 'dead', 'the Raiders start on a Dead Zone');
+    assert.equal(s.phase, 'setup');
+    assert.equal(s.turn, first, 'the high roller places the first camp');
+    assert.ok(r.events.some((x) => x.t === 'first' && x.p === first));
+  }
+  console.log('ok  the high roller lays out the city, then places first');
+}
+
+// CPUs and a person whose timer runs out lay out the rest of the city at random.
+{
+  let s = createGame([{ id: 'x', name: 'X', isBot: true }, { id: 'y', name: 'Y', isBot: true }], { seed: 5 });
+  for (let k = 0; k < 40 && s.phase === 'order'; k++) s = act(s, s.players[s.turn].id, botAction(s, s.players[s.turn].id)).state;
+  assert.equal(s.phase, 'layout');
+  assert.deepEqual(botAction(s, s.players[s.turn].id), { type: 'PLACE_TILE', all: true });
+  assert.deepEqual(timeoutMove(s, s.players[s.turn].id), { type: 'PLACE_TILE', all: true });
+  assert.equal(botAction(s, s.players[1 - s.turn].id), null, 'the other CPU waits');
+  s = act(s, s.players[s.turn].id, botAction(s, s.players[s.turn].id)).state;
+  assert.equal(s.phase, 'setup');
+  console.log('ok  CPUs lay out the city with "place the rest"');
 }
 
 // The opening roll: every crew rolls in seat order, the highest places first (a tie at the
@@ -108,11 +181,15 @@ function path(start, len) {
       last = r;
       s = r.state;
     }
-    assert.equal(s.phase, 'setup');
+    assert.equal(s.phase, 'layout');
     const first = s.first;
     assert.equal(last.events.find((e) => e.t === 'first').p, first);
-    const sum = (j) => s.order.rolls[j][0] + s.order.rolls[j][1];
+    assert.ok(last.events.find((e) => e.t === 'first').layout);
+    const sum = (j) => s.order.rolls[j][0];
+    queue.forEach((j) => assert.equal(s.order.rolls[j].length, 1, 'one die'));
     queue.filter((j) => j !== first).forEach((j) => assert.ok(sum(first) > sum(j), 'highest roll goes first'));
+    assert.equal(s.turn, first);
+    s = act(s, s.players[first].id, { type: 'PLACE_TILE', all: true }).state;
     assert.equal(s.turn, first);
     assert.deepEqual(s.setup.order, [0, 1, 2, 2, 1, 0].map((k) => (first + k) % 3), 'snake order from the first crew');
     if (first !== 0 && !notFirstSeat) notFirstSeat = s;

@@ -1052,3 +1052,80 @@ footer { text-align: center; color: #5d6574; font-size: 12px; letter-spacing: .0
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
+
+/* ---------------------------------------------------------------- the opening roll: hold, shake, let go */
+
+/* the whole board takes the press; the ring shows where the die waits */
+.rdz { position: absolute; inset: 0; z-index: 5; touch-action: none; -webkit-user-select: none; user-select: none; cursor: grab; outline: none; }
+.rdz[hidden] { display: none; }
+.rdz:focus-visible .rdz-ring { outline: 3px solid #fff; outline-offset: 6px; }
+.rdz-ring { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; border: 2px dashed rgba(255, 176, 32, .6); box-shadow: 0 0 40px rgba(255, 176, 32, .16) inset; animation: rdzPulse 1.6s ease-in-out infinite; pointer-events: none; }
+@keyframes rdzPulse { 50% { transform: translate(-50%, -50%) scale(1.05); border-color: rgba(255, 176, 32, .95); } }
+.rdz-hint { position: absolute; left: var(--ax, 50%); top: calc(var(--ay, 55%) - var(--ring, 200px) / 2 - 8px); transform: translate(-50%, -100%); text-align: center; white-space: nowrap; pointer-events: none; }
+.rdz-hint b { display: block; font: 900 28px/1 var(--display); letter-spacing: .08em; color: var(--amber); text-shadow: 0 2px 12px #000, 0 0 22px rgba(255, 176, 32, .35); }
+.rdz-hint small { display: block; margin-top: 4px; font: 800 12.5px var(--display); letter-spacing: .2em; color: #eef0f4; text-shadow: 0 2px 8px #000; }
+.rdz.holding { cursor: grabbing; }
+.rdz.holding .rdz-ring { animation: none; border-style: solid; border-color: var(--amber); box-shadow: 0 0 60px rgba(255, 176, 32, .4) inset, 0 0 40px rgba(255, 176, 32, .3); }
+.rdz.holding .rdz-hint { opacity: 0; transition: opacity .15s; }
+
+.rdie-layer { position: absolute; inset: 0; z-index: 7; pointer-events: none; overflow: hidden; display: none; }
+.rdie-layer.on { display: block; }
+.rdie { position: absolute; left: 0; top: 0; width: var(--ds); height: var(--ds); perspective: 460px; will-change: transform; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .45)); }
+.rdie .face { background: url(../assets/ui/die-amber.webp) center / cover; border-radius: 12px; }
+.rdie .face circle { fill: #1d1306; }
+.rdie-shadow { position: absolute; left: 0; top: 0; width: var(--ds); height: calc(var(--ds) * .32); border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, .7), transparent); will-change: transform, opacity; }
+.rdie-num { position: absolute; transform: translate(-50%, 0) scale(.6); display: flex; flex-direction: column; align-items: center; opacity: 0; transition: opacity .2s, transform .3s cubic-bezier(.3, 1.6, .5, 1); white-space: nowrap; }
+.rdie-num.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.rdie-num b { font: 900 42px/1 var(--display); color: #fff; text-shadow: 0 3px 14px #000, 0 0 26px rgba(255, 176, 32, .4); }
+.rdie-num span { font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #d6dbe4; text-shadow: 0 1px 4px #000; }
+.act-prompt.roll-hint { border-color: rgba(255, 176, 32, .45); background: linear-gradient(90deg, rgba(255, 176, 32, .16), rgba(255, 176, 32, .03)); color: #ffe2a8; }
+.act-prompt.roll-hint .ic { color: var(--amber); }
+
+/* ---------------------------------------------------------------- laying out the city */
+
+/* the face-down pile in the corner */
+.pile { position: absolute; left: 8px; top: 6px; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 14px; background: rgba(7, 8, 11, .8); border: 1px solid rgba(255, 176, 32, .3); box-shadow: 0 8px 20px rgba(0, 0, 0, .45); pointer-events: none; }
+.pile[hidden] { display: none; }
+.pile-stack { position: relative; width: 40px; height: 40px; }
+.pile-stack svg { position: absolute; left: 0; top: 0; width: 38px; height: 35px; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .6)); }
+.pile-stack svg:nth-child(2) { transform: translate(2px, 3px); }
+.pile-stack svg:nth-child(3) { transform: translate(4px, 6px); }
+.pile-stack svg:first-child { z-index: 2; }
+.pile-n { display: flex; flex-direction: column; line-height: 1; }
+.pile-n b { font: 900 24px/1 var(--display); color: #fff; }
+.pile-n span { font-size: 10.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.back-base { fill: #181b22; stroke: rgba(255, 176, 32, .6); stroke-width: 2.5; }
+.back-in { fill: none; stroke: rgba(255, 176, 32, .35); stroke-width: 2; }
+.back-bolt { fill: var(--amber); }
+.board-wrap.three .pile { z-index: 3; }
+
+/* empty spots on the table, and the ones you can drop a zone on */
+.board .slot polygon { fill: rgba(255, 255, 255, .025); stroke: rgba(255, 255, 255, .2); stroke-width: 1.5; stroke-dasharray: 5 5; }
+.board .hl .hspot.lay-spot { fill: rgba(255, 176, 32, .07); stroke: var(--amber); }
+.board .hl .hspot.lay-spot:hover { fill: rgba(255, 176, 32, .2); }
+
+/* a zone falls face down onto its spot, then flips face up */
+.board .lay, .board .lay-face, .board .lay-back { transform-box: fill-box; transform-origin: center; }
+.board .lay { animation: laydrop .3s cubic-bezier(.3, .7, .4, 1.15) both; animation-delay: var(--bd, 0ms); }
+.board .lay-back { animation: layflipout .14s ease-in both; animation-delay: calc(var(--bd, 0ms) + 300ms); }
+.board .lay-face { animation: layflipin .14s ease-out both; animation-delay: calc(var(--bd, 0ms) + 440ms); }
+@keyframes laydrop { from { opacity: 0; transform: translateY(-44px) scale(1.28) rotate(-8deg); } 55% { opacity: 1; } }
+@keyframes layflipout { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes layflipin { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) { .rdz-ring { animation: none; } .board .lay-back { display: none; } }
+.coach.top { top: 8px; bottom: auto; right: 8px; }
+
+/* ---------------------------------------------------------------- walkthrough: room for the card, and its picture */
+
+/* when the card can't fit beside what it points at, the game moves over for it */
+.tour-on .game { padding-top: calc(env(safe-area-inset-top) + var(--tour-top, 0px)); padding-bottom: calc(env(safe-area-inset-bottom) + var(--tour-bot, 0px)); }
+.tour-on .sheet { max-height: calc(100dvh - var(--tour-top, 0px) - var(--tour-bot, 0px) - 8px); }
+.tour-card { max-height: min(58vh, 460px); }
+.tour-shot { position: relative; margin: 0 -16px 10px; height: 112px; overflow: hidden; background: #0b0d12; border-top: 1px solid rgba(255, 176, 32, .25); border-bottom: 1px solid rgba(255, 176, 32, .25); }
+.tour-shot img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s; }
+.tour-shot.in img { opacity: 1; }
+.tour-shot::after { content: ''; position: absolute; inset: 40% 0 0; background: linear-gradient(transparent, rgba(14, 16, 22, .96)); pointer-events: none; }
+.tour-shot h3 { position: absolute; left: 16px; right: 16px; bottom: 6px; z-index: 1; margin: 0; text-shadow: 0 2px 10px #000; }
+@media (max-height: 700px) { .tour-shot { height: 88px; } .tour-card p { font-size: 14px; } }
+@media (min-width: 640px) { .tour-shot { height: 150px; } }
+.tour-on .tour-tuck { display: none !important; }
