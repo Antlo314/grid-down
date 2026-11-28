@@ -363,6 +363,7 @@ class Board3D {
 
   loadModel(name) {
     if (this.models[name] !== undefined) return this.models[name].promise;
+    const base = BASE_MODELS.includes(name);
     const entry = { obj: null, promise: null };
     this.models[name] = entry;
     entry.promise = this.loader().loadAsync(modelUrl(name)).then((g) => {
@@ -384,7 +385,7 @@ class Board3D {
     }).catch((err) => {
       console.warn(`3D model ${name} didn't load`, err && err.message);
       return false;
-    });
+    }).finally(() => { if (base) progress.done++; });
     return entry.promise;
   }
 
@@ -1309,6 +1310,10 @@ class Board3D {
 
 let instance = null;
 let failed = null;
+const progress = { done: 0, total: BASE_MODELS.length };
+
+// How many of the city's models have arrived (for a loading bar).
+export const loadProgress = () => ({ ...progress });
 
 // The 3D board for this page, created once. Rejects when WebGL or the models are missing.
 export async function loadBoard3D() {

@@ -885,6 +885,24 @@ footer { text-align: center; color: #5d6574; font-size: 12px; letter-spacing: .0
 .board-wrap.building .supply { opacity: 0; transform: translateY(-8px); pointer-events: none; }
 .actions .btn.skip { flex: none; min-height: 56px; padding: 0 20px; }
 
+.btn.tour-new { width: 100%; justify-content: flex-start; gap: 10px; border-color: rgba(255, 176, 32, .55); background: linear-gradient(90deg, rgba(255, 176, 32, .16), rgba(255, 176, 32, .03)); color: #ffe2a8; }
+.btn.tour-new b { color: var(--amber); margin-right: 4px; }
+/* first-game tips, low on the board */
+.coach { position: absolute; left: 8px; right: 52px; bottom: 8px; z-index: 6; pointer-events: none; }
+.coach[hidden] { display: none; }
+.coach-in { pointer-events: auto; padding: 11px 13px 9px; border-radius: 14px; background: rgba(14, 16, 22, .95); border: 1px solid rgba(255, 176, 32, .55); box-shadow: 0 12px 30px rgba(0, 0, 0, .55); animation: tin .25s ease-out; }
+.coach-tag { display: inline-flex; align-items: center; gap: 5px; color: var(--amber); font: 800 11px/1 var(--display); letter-spacing: .1em; text-transform: uppercase; }
+.coach-tag .ic { width: 13px; height: 13px; }
+.coach-in p { margin: 6px 0 8px; font-size: 14px; line-height: 1.38; color: #d6dbe4; }
+.coach-in p b { color: #fff; }
+.coach-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.coach-row .btn { min-height: 36px; padding: 0 16px; font-size: 14px; }
+.coach-row .link { font-size: 12.5px; color: var(--muted); }
+/* the 3D city still downloading when a game starts */
+.act-prompt.load3d { flex-direction: column; gap: 7px; }
+.act-prompt.load3d .bar { display: block; width: 70%; height: 5px; border-radius: 9px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.act-prompt.load3d .bar i { display: block; height: 100%; background: var(--amber); transition: width .3s; }
+
 /* while a move plays out, the buttons wait */
 .actions.held { pointer-events: none; }
 .actions.held .btn.primary { opacity: .55; animation: none; }

@@ -40,7 +40,7 @@ function ensure3D() {
   if (B3.board || B3.failed) return Promise.resolve(B3.board);
   if (!B3.loading) {
     B3.loading = import('./ui/board3d.js')
-      .then((m) => m.loadBoard3D())
+      .then((m) => { B3.mod = m; return m.loadBoard3D(); })
       .then((b) => {
         b.onPick = (hit) => boardAction(hit.kind, hit.id);
         b.onLost = () => {
@@ -129,6 +129,7 @@ function renderHome() {
       <button class="btn ${invite ? '' : 'primary big'}" data-act="create">${icon('wifi')} Create online room</button>
       <div class="joinrow"><input id="code" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Room code"><button class="btn" data-act="join">Join</button></div>`
     : `<div class="note">${icon('wifi')}<span>Online rooms with a room code work on the live site. Here you can play Practice vs CPU or Pass &amp; play.</span></div>`}
+      ${store.get('gd.tour') !== 'done' ? `<button class="btn tour-new" data-act="tour-start">${icon('dice')}<span><b>New here?</b> Take the 1-minute walkthrough</span></button>` : ''}
       <div class="row2">
         <button class="btn" data-act="practice">${icon('cpu')} Practice vs CPU</button>
         <button class="btn" data-act="pass">${icon('cards')} Pass &amp; play</button>
@@ -445,6 +446,7 @@ function enterGame(s) {
     <button class="supply" id="g-supply" data-act="supply" aria-label="The supply and the ${esc(R.cardName.toLowerCase())} deck"></button>
     <div class="board-tools" id="g-tools"></div>
     <div class="turn-banner" id="g-banner" hidden></div>
+    <div class="coach" id="g-coach" hidden></div>
   </section>
   <button class="ticker" id="g-ticker" data-act="log"></button>
   <section class="hand" id="g-hand"></section>
@@ -469,7 +471,8 @@ function updateGame() {
     // A brand-new game: lay the shuffled city out in front of everyone first.
     if (v.seq === 0 && !s.tutorial && (v.ev || []).some((e) => e.t === 'board')) {
       SHOW.queue.push({ v, viewer: s.me });
-      pump();
+      if (want3D() && !B3.board && !B3.failed) wait3D(s, v);
+      else pump();
       return;
     }
     // Otherwise (a game already going, a walkthrough step): just show it.
@@ -485,6 +488,38 @@ function updateGame() {
   // Same move, something else changed (who's connected, a timer): refresh what's on screen.
   if (SHOW.busy) paint(SHOW.shown);
   else showView(v, s.me);
+}
+
+// A new game whose 3D city is still downloading: show the empty table and a loading bar,
+// and lay the city out once the models are in (or after 20 s, or when the player says go).
+function wait3D(s, v) {
+  const b = boardPlan(v.tiles.length, v.ports.length);
+  SHOW.busy = true;
+  SHOW.shown = v;
+  G.loading3D = true;
+  // the city laid out "later": every piece waiting, so only the empty table shows
+  G.build = { t0: performance.now() + 1e9, plan: b, waiting: true, ...buildLayout(v) };
+  const gen = SHOW.gen;
+  let over = false;
+  const go = () => {
+    if (over) return;
+    over = true;
+    clearInterval(tick);
+    clearTimeout(cap);
+    if (gen !== SHOW.gen || S.session !== s) return;
+    G.loading3D = false;
+    G.load3DGo = null;
+    G.build = null;
+    SHOW.busy = false;
+    SHOW.shown = null;
+    G.boardKey = '';
+    pump();
+  };
+  G.load3DGo = go;
+  const tick = setInterval(() => { if (gen === SHOW.gen && G.loading3D) renderActions(v); }, 300);
+  const cap = setTimeout(go, 20000);
+  ensure3D().then(go);
+  paint(v);
 }
 
 // Put a settled view on screen: whose screen it is (pass & play), the board mode and
@@ -520,6 +555,61 @@ function paint(v = SHOW.shown || view()) {
   renderActions(v);
   renderSheet(v);
   renderCover(v);
+  renderCoach(v);
+}
+
+// ------------------------------------------------------------------ first-game tips
+//
+// A new player's first games come with short tips at the moment they matter (whose roll
+// it is, where to put a camp, what a 7 does...). Each shows until it's done or dismissed,
+// then never again. Menu → Tips turns them off (or back on).
+
+const TIPS_KEY = 'gd.tips';
+function tipsSeen() {
+  try { return new Set(JSON.parse(store.get(TIPS_KEY, '[]'))); } catch { return new Set(); }
+}
+const tipsOn = () => store.get('gd.tipsOff') !== '1';
+function markTip(id) {
+  const seen = tipsSeen();
+  if (seen.has(id)) return;
+  seen.add(id);
+  store.set(TIPS_KEY, JSON.stringify([...seen]));
+}
+
+function tipFor(v) {
+  const me = v.me;
+  const p = v.players[me];
+  if (!p || v.status !== 'playing') return null;
+  const mine = myTurn(v);
+  const list = [];
+  if (v.phase === 'order' && mine) list.push(['order', 'Everyone rolls once to see who goes first. The highest roll places first and plays first. Tap <b>Roll for first</b>.']);
+  if (v.phase === 'setup' && mine && v.setup.need === 'camp' && setupRound(v) === 1) list.push(['camp1', 'Tap a glowing corner for your first camp. Corners touching <b>6s and 8s</b> pay most often, and touching different resources lets you build more.']);
+  if (v.phase === 'setup' && mine && v.setup.need === 'route') list.push(['route', 'Now tap a street touching that camp for a <b>supply route</b>. Routes are how you reach new corners later.']);
+  if (v.phase === 'setup' && mine && v.setup.need === 'camp' && setupRound(v) === 2) list.push(['camp2', 'Your <b>second camp pays out right away</b>: one card from every zone around it. Pick resources your first camp is missing.']);
+  if (v.phase === 'roll' && mine && !G.mode) list.push(['roll', 'Every turn starts with a roll. Each zone showing that number pays <b>everyone</b> with a camp on it, not only you.']);
+  if (v.phase === 'main' && mine && !G.mode && !G.sheet) list.push(['main', 'Now spend your cards. <b>Build</b> shows what you can afford, <b>Trade</b> swaps 4 for 1 with the supply or makes deals with crews. Tap <b>End turn</b> when you\'re done.']);
+  if (v.phase === 'main' && mine && !G.mode && !G.sheet && (canPay(p.hand, pieceCost('camp')) && campSpotsFor(v, me).length)) list.push(['afford', 'You can afford a <b>camp</b> (1 point). Tap <b>Build</b>.']);
+  if (v.phase === 'raiders' && mine) list.push(['raiders', 'A 7! Tap any zone to send the <b>Raiders</b> there. It stops paying out, and you take a card from a crew next to it. Pick a zone that hurts the leader.']);
+  if ((v.phase === 'main' || v.phase === 'roll') && mine && hasPlayableCard(v)) list.push(['cards', 'You have a <b>radio card</b> ready. Tap <b>Cards</b> to play it, one per turn, even before you roll.']);
+  const seen = tipsSeen();
+  const hit = list.find(([id]) => !seen.has(id));
+  return hit ? { id: hit[0], text: hit[1] } : null;
+}
+
+function renderCoach(v) {
+  const el = $('g-coach');
+  if (!el) return;
+  const s = sess();
+  const off = !tipsOn() || TOUR.on || (s && s.tutorial) || G.build || G.coverFor || SHOW.busy || (G.sheet && G.sheet.type !== 'cards');
+  const tip = off ? null : tipFor(v);
+  // a tip that was showing and no longer applies did its job
+  if (G.tipShown && (!tip || tip.id !== G.tipShown) && !off) markTip(G.tipShown);
+  G.tipShown = tip ? tip.id : (off ? G.tipShown : null);
+  if (!tip) { el.hidden = true; el.innerHTML = ''; return; }
+  if (el.dataset.id === tip.id && !el.hidden) return;
+  el.dataset.id = tip.id;
+  el.hidden = false;
+  el.innerHTML = `<div class="coach-in"><span class="coach-tag">${icon('info')} Tip</span><p>${tip.text}</p><div class="coach-row"><button class="link" data-act="tips-off">No more tips</button><button class="btn" data-act="tip-ok">Got it</button></div></div>`;
 }
 
 function resetDrafts() {
@@ -1444,6 +1534,10 @@ function renderActions(v) {
   let html;
   if (v.status !== 'playing') {
     html = `<button class="btn primary wide" data-act="results">${icon('crown')} Results</button>`;
+  } else if (G.loading3D) {
+    const pr = B3.mod ? B3.mod.loadProgress() : { done: 0, total: 1 };
+    const pct = Math.round((pr.done / Math.max(1, pr.total)) * 100);
+    html = `<div class="act-prompt load3d"><span>Loading the 3D city… ${pct}%</span><i class="bar"><i style="width:${pct}%"></i></i></div><button class="btn skip" data-act="start-now">Start now</button>`;
   } else if (G.build) {
     html = `${prompt(`<span>Laying out the city…</span>`)}<button class="btn skip" data-act="skip-build">Skip</button>`;
   } else if (v.phase === 'discard') {
@@ -1481,7 +1575,7 @@ function renderActions(v) {
   }
   el.innerHTML = html;
   // While a move plays out, the buttons wait (except Skip).
-  el.classList.toggle('held', SHOW.busy && !G.build);
+  el.classList.toggle('held', SHOW.busy && !G.build && !G.loading3D);
 }
 
 function renderCover(v) {
@@ -1830,6 +1924,7 @@ function sheetMenu(v) {
       <button class="btn" data-act="rules">${icon('info')} How to play</button>
       ${s.kind === 'local' ? `<button class="btn" data-act="tour-start">${icon('dice')} Walkthrough</button>` : ''}
       <button class="btn" data-act="sound">${icon(isMuted() ? 'mute' : 'sound')} Sound: ${isMuted() ? 'off' : 'on'}</button>
+      <button class="btn" data-act="tips">${icon('info')} Tips for new players: ${tipsOn() ? 'on' : 'off'}</button>
       ${hasWebGL() && !B3.failed ? `<button class="btn" data-act="view">${icon(want3D() ? 'cube' : 'map')} Board: ${want3D() ? '3D city' : 'flat map'}</button>` : ''}
       ${s.kind === 'local' && !s.hotseat ? `<button class="btn" data-act="speed">${icon('bolt')} CPU speed: ${s.speed > 1 ? 'fast' : 'normal'}</button>` : ''}
       ${s.kind === 'online' ? `<button class="btn" data-act="copy">${icon('copy')} Copy invite link</button>` : ''}
@@ -2011,6 +2106,10 @@ const ACTIONS = {
   roll: () => send({ type: 'ROLL' }),
   'roll-order': () => send({ type: 'ROLL_ORDER' }),
   'skip-build': () => { if (SHOW.skip) SHOW.skip(); },
+  'start-now': () => { if (G.load3DGo) G.load3DGo(); },
+  'tip-ok': () => { const el = $('g-coach'); if (el && el.dataset.id) markTip(el.dataset.id); G.tipShown = null; if (el) el.dataset.id = ''; renderCoach(SHOW.shown || view()); },
+  'tips-off': () => { store.set('gd.tipsOff', '1'); renderCoach(SHOW.shown || view()); toast('Tips are off. Turn them back on in the menu.'); },
+  tips: () => { store.set('gd.tipsOff', tipsOn() ? '1' : '0'); if (tipsOn()) store.set(TIPS_KEY, '[]'); renderSheet(view(), true); renderCoach(SHOW.shown || view()); },
   supply: () => openSheet('supply'),
   'deck-open': () => openDeck(),
   'deck-again': () => openDeck(),
@@ -2185,7 +2284,7 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sound', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build']);
+const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sound', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'start-now', 'tip-ok', 'tips-off']);
 
 document.addEventListener('click', (e) => {
   unlock();
@@ -2396,6 +2495,8 @@ window.addEventListener('resize', () => { if (TOUR.on) tourLayout(); });
 function boot() {
   renderHome();
   setTimeout(tourOffer, 600);
+  // Start fetching the 3D city now, so it's there by the time a game starts.
+  if (want3D()) setTimeout(() => ensure3D(), 250);
   if (ONLINE_OK && INVITE && store.get('gd.room') === INVITE && store.get('gd.name')) {
     // Refreshed the page mid-game: take the seat back.
     goOnline('join', INVITE);
