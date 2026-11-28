@@ -190,4 +190,93 @@ advance(16 * 60_000);
 hub.idleSweep();
 assert.ok(closed.has('sleepy'));
 console.log('ok  idle connections get hung up');
+
+// ---------------------------------------------------------------- voice signaling stays inside the room
+{
+  const V1 = 'voice1';
+  const V2 = 'voice2';
+  const V3 = 'voice3';
+  const OUT = 'voiceOut';
+  const p1 = 'player-voice-0001';
+  const p2 = 'player-voice-0002';
+  const p3 = 'player-voice-0003';
+  [V1, V2, V3, OUT].forEach((c) => hub.connect(c));
+  const room1 = ask(V1, { t: 'create', name: 'Volt', pid: p1 });
+  assert.ok(room1.ok);
+  assert.ok(ask(V2, { t: 'join', code: room1.code, name: 'Wrench', pid: p2 }).ok);
+  const room2 = ask(V3, { t: 'create', name: 'Other', pid: p3 });
+  assert.ok(room2.ok && room2.code !== room1.code);
+  assert.ok(ask(V1, { t: 'addBot' }).ok);
+
+  const sdp = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n';
+  const voices = (conn) => (inbox[conn] || []).filter((m) => m.t === 'voice');
+
+  hub.message(V1, { t: 'voice', op: 'hello', from: p3 });
+  const hello = voices(V2).at(-1);
+  assert.ok(hello && hello.op === 'hello', 'roommate hears hello');
+  assert.equal(hello.from, p1, 'server sets the sender; client from is ignored');
+  assert.equal(voices(V1).some((m) => m.op === 'hello'), false, 'hello is not echoed');
+  assert.equal(voices(V3).length, 0, 'hello does not leave the room');
+  assert.equal(voices(OUT).length, 0);
+
+  hub.message(V1, { t: 'voice', op: 'offer', to: p2, sdp, from: 'nope' });
+  const offer = voices(V2).at(-1);
+  assert.equal(offer.op, 'offer');
+  assert.equal(offer.from, p1);
+  assert.equal(offer.sdp, sdp);
+  assert.equal(voices(V3).some((m) => m.op === 'offer'), false);
+
+  hub.message(V2, { t: 'voice', op: 'answer', to: p1, sdp });
+  const answer = voices(V1).at(-1);
+  assert.equal(answer.op, 'answer');
+  assert.equal(answer.from, p2);
+  assert.equal(answer.sdp, sdp);
+
+  const cand = { candidate: 'candidate:1 1 UDP 2122194687 192.168.0.8 54000 typ host', sdpMid: '0', sdpMLineIndex: 0, usernameFragment: 'abcd' };
+  hub.message(V2, { t: 'voice', op: 'ice', to: p1, candidate: cand });
+  const ice = voices(V1).at(-1);
+  assert.equal(ice.op, 'ice');
+  assert.equal(ice.from, p2);
+  assert.equal(ice.candidate.candidate, cand.candidate);
+  assert.equal(ice.candidate.sdpMid, '0');
+  assert.equal(ice.candidate.sdpMLineIndex, 0);
+
+  const beforeLeak = voices(V3).length;
+  const beforeMate = voices(V2).length;
+  hub.message(V1, { t: 'voice', op: 'offer', to: p3, sdp });
+  hub.message(V1, { t: 'voice', op: 'offer', to: p1, sdp });
+  hub.message(V1, { t: 'voice', op: 'ice', to: p2, candidate: { candidate: 'not-a-candidate', sdpMid: '0', sdpMLineIndex: 0 } });
+  hub.message(V1, { t: 'voice', op: 'offer', to: p2, sdp: 'not-sdp' });
+  hub.message(V1, { t: 'voice', op: 'offer', to: p2, sdp: `v=0\r\n${'x'.repeat(30000)}` });
+  hub.message(V1, { t: 'voice', op: 'gone', to: p2 });
+  hub.message(OUT, { t: 'voice', op: 'hello' });
+  hub.message(OUT, { t: 'voice', op: 'offer', to: p1, sdp });
+  assert.equal(voices(V3).length, beforeLeak, 'other room and outsider cannot inject signaling');
+  assert.equal(voices(V2).length, beforeMate, 'bad sdp, self-target, and client gone are dropped');
+
+  const mark = voices(V2).length;
+  for (let i = 0; i < 150; i++) hub.message(V1, { t: 'voice', op: 'hello' });
+  const flooded = voices(V2).length - mark;
+  assert.ok(flooded > 0 && flooded < 150, `voice flood is capped (got ${flooded})`);
+
+  hub.message(V2, { t: 'leave' });
+  assert.equal(voices(V1).at(-1).op, 'gone');
+  assert.equal(voices(V1).at(-1).from, p2);
+
+  const back = ask(V2, { t: 'join', code: room1.code, name: 'Wrench', pid: p2 });
+  assert.ok(back.ok, back.error);
+  hub.message(V1, { t: 'kick', id: p2 });
+  assert.equal(voices(V2).some((m) => m.t === 'kicked') || inbox[V2].some((m) => m.t === 'kicked'), true);
+  assert.equal(voices(V1).at(-1).op, 'gone');
+  assert.equal(voices(V1).at(-1).from, p2);
+
+  hub.connect('voice4');
+  const p4 = 'player-voice-0004';
+  assert.ok(ask('voice4', { t: 'join', code: room1.code, name: 'Nova', pid: p4 }).ok);
+  hub.disconnect('voice4');
+  assert.equal(voices(V1).at(-1).op, 'gone');
+  assert.equal(voices(V1).at(-1).from, p4);
+  console.log('ok  voice signaling stays in the room and clears when someone leaves');
+}
+
 console.log('all hub checks passed');

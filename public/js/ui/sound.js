@@ -122,13 +122,28 @@ function fadeOut(tr, secs) {
 }
 
 // Lower the music for a moment (used under the win/lose sting).
+let voiceHold = false;
+const musicLevel = () => MUSIC_LEVEL * (voiceHold ? 0.38 : 1);
 export function duck(secs = 4) {
-  if (!ctx) return;
+  if (!ctx || !musicBus) return;
   const t = ctx.currentTime;
   musicBus.gain.cancelScheduledValues(t); musicBus.gain.setValueAtTime(musicBus.gain.value, t);
   musicBus.gain.linearRampToValueAtTime(MUSIC_LEVEL * 0.2, t + 0.3);
   musicBus.gain.setValueAtTime(MUSIC_LEVEL * 0.2, t + secs);
-  musicBus.gain.linearRampToValueAtTime(MUSIC_LEVEL, t + secs + 2);
+  musicBus.gain.linearRampToValueAtTime(musicLevel(), t + secs + 2);
+}
+
+// Hold the music down while someone else is talking. Sound effects are untouched,
+// and this bus is not the voice chat (that plays on its own).
+export function holdDuck(on) {
+  on = !!on;
+  if (on === voiceHold) return;
+  voiceHold = on;
+  if (!ctx || !musicBus) return;
+  const t = ctx.currentTime;
+  musicBus.gain.cancelScheduledValues(t);
+  musicBus.gain.setValueAtTime(musicBus.gain.value, t);
+  musicBus.gain.linearRampToValueAtTime(musicLevel(), t + 0.28);
 }
 
 // ---- first-gesture + tab visibility hooks ------------------------------------------------

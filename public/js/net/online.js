@@ -168,6 +168,9 @@ export class Online {
       case 'chat':
         this.emit('chat', msg);
         break;
+      case 'voice':
+        this.emit('voice', msg);
+        break;
       case 'kicked':
         this.code = null;
         this.room = null;
@@ -205,6 +208,7 @@ export class Online {
   start() { return this.request({ t: 'start' }); }
   rematch() { return this.request({ t: 'rematch' }); }
   chat(text) { this.raw({ t: 'chat', text }); }
+  voice(msg) { this.raw({ t: 'voice', ...msg }); }
 
   leave() {
     this.raw({ t: 'leave' });

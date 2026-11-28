@@ -203,9 +203,11 @@ export function createHub(opts = {}) {
     if (!room) return;
     const seat = room.players.find((p) => p.id === c.pid);
     if (!seat || seat.connId !== connId) return;
+    const pid = seat.id;
     seat.connId = null;
     if (!room.state || room.state.status !== 'playing') room.players = room.players.filter((p) => p !== seat);
     else seat.connected = false;
+    voiceGone(room, pid);
     pickHost(room);
     if (!room.players.some((p) => !p.isBot && p.connected)) closeRoomLater(room);
     broadcastRoom(room);
@@ -263,6 +265,7 @@ export function createHub(opts = {}) {
       if (!room || room.state || m.id === room.hostId) return reply(connId, m.rid, { ok: false });
       const seat = room.players.find((p) => p.id === m.id);
       room.players = room.players.filter((p) => p.id !== m.id);
+      if (seat && !seat.isBot) voiceGone(room, seat.id);
       if (seat && seat.connId) {
         const other = conns.get(seat.connId);
         if (other) other.code = null;
@@ -332,6 +335,68 @@ export function createHub(opts = {}) {
     },
   };
 
+  const SDP_MAX = 24000;
+
+  function voiceSeat(connId) {
+    const c = conns.get(connId);
+    const room = c && rooms.get(c.code);
+    if (!room || !c.pid) return null;
+    const seat = room.players.find((p) => p.id === c.pid);
+    if (!seat || seat.isBot || seat.connId !== connId) return null;
+    return { room, seat };
+  }
+
+  function voiceToOthers(room, pid, msg) {
+    for (const p of seatsOnline(room)) if (p.id !== pid) send(p.connId, msg);
+  }
+
+  function voiceGone(room, pid) {
+    if (!room || !pid) return;
+    voiceToOthers(room, pid, { t: 'voice', op: 'gone', from: pid });
+  }
+
+  function cleanCandidate(c) {
+    if (c == null) return null;
+    if (typeof c !== 'object' || Array.isArray(c)) return undefined;
+    const candidate = typeof c.candidate === 'string' ? c.candidate : '';
+    if (candidate.length > 2000) return undefined;
+    if (candidate && !candidate.startsWith('candidate:')) return undefined;
+    const sdpMid = c.sdpMid == null ? null : String(c.sdpMid).slice(0, 32);
+    let sdpMLineIndex = null;
+    if (c.sdpMLineIndex != null) {
+      if (!Number.isInteger(c.sdpMLineIndex) || c.sdpMLineIndex < 0 || c.sdpMLineIndex > 16) return undefined;
+      sdpMLineIndex = c.sdpMLineIndex;
+    }
+    const out = { candidate, sdpMid, sdpMLineIndex };
+    if (typeof c.usernameFragment === 'string' && c.usernameFragment.length <= 256) out.usernameFragment = c.usernameFragment;
+    return out;
+  }
+
+  // WebRTC voice signaling. The audio never touches the server: hello/bye go to
+  // the rest of the room, and offer/answer/ICE go to one other seat in that room.
+  function voiceSignal(connId, m) {
+    const found = voiceSeat(connId);
+    if (!found) return;
+    const { room, seat } = found;
+    const op = m && m.op;
+    if (op === 'hello' || op === 'bye') {
+      voiceToOthers(room, seat.id, { t: 'voice', op, from: seat.id });
+      return;
+    }
+    if (op !== 'offer' && op !== 'answer' && op !== 'ice') return;
+    if (typeof m.to !== 'string' || m.to === seat.id) return;
+    const dest = room.players.find((p) => p.id === m.to && !p.isBot && p.connected && p.connId);
+    if (!dest) return;
+    if (op === 'ice') {
+      const candidate = cleanCandidate(m.candidate);
+      if (candidate === undefined) return;
+      send(dest.connId, { t: 'voice', op, from: seat.id, candidate });
+      return;
+    }
+    if (typeof m.sdp !== 'string' || m.sdp.length > SDP_MAX || !m.sdp.startsWith('v=0')) return;
+    send(dest.connId, { t: 'voice', op, from: seat.id, sdp: m.sdp });
+  }
+
   function hostRoom(connId) {
     const c = conns.get(connId);
     const room = c && rooms.get(c.code);
@@ -341,14 +406,28 @@ export function createHub(opts = {}) {
   // ---------------------------------------------------------------- transport hooks
 
   function connect(connId) {
-    conns.set(connId, { code: null, pid: null, seen: now(), bucket: 40, refill: now() });
+    conns.set(connId, { code: null, pid: null, seen: now(), bucket: 40, refill: now(), voiceBucket: 80, voiceRefill: now() });
   }
 
   function message(connId, m) {
     const c = conns.get(connId);
     if (!c || !m || typeof m !== 'object' || typeof m.t !== 'string') return;
-    // simple flood guard: 40 messages, refilled at 8 per second
+    // simple flood guard: 40 messages, refilled at 8 per second.
+    // Voice signaling has its own bucket so a burst of ICE candidates can't
+    // starve a move, and a noisy tab can't flood the room forever.
     const t = now();
+    if (m.t === 'voice') {
+      c.voiceBucket = Math.min(80, (c.voiceBucket ?? 80) + ((t - (c.voiceRefill || t)) / 1000) * 40);
+      c.voiceRefill = t;
+      if (c.voiceBucket < 1) return;
+      c.voiceBucket -= 1;
+      c.seen = t;
+      const room = rooms.get(c.code);
+      if (room) room.humanAt = t;
+      try { voiceSignal(connId, m); }
+      catch (err) { log(`error handling voice: ${err && err.stack ? err.stack : err}`); }
+      return;
+    }
     c.bucket = Math.min(40, c.bucket + ((t - c.refill) / 1000) * 8);
     c.refill = t;
     if (c.bucket < 1) return;
@@ -375,6 +454,7 @@ export function createHub(opts = {}) {
     if (!seat || seat.connId !== connId) return;
     seat.connected = false;
     seat.connId = null;
+    voiceGone(room, seat.id);
     if (!room.state || room.state.status !== 'playing') {
       // give a lobby player a moment to refresh before dropping their seat
       T.setTimeout(() => {

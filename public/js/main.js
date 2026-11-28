@@ -14,6 +14,10 @@ import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
 import { playIntro, shouldAutoPlay } from './ui/intro.js';
+import {
+  attachVoice, detachVoice, onVoice, joinVoice, leaveVoice, setVoiceMuted, setVoiceVolume,
+  setPushToTalk, setVoiceDuck, setPeerVolume, togglePeerMuted, peerMix, peerHeard, voiceSnapshot,
+} from './ui/voice.js';
 import { rollDice as throwDice, flyCard, revealCard, spotlight, bump, stamp, clearFx } from './ui/fx.js';
 
 const app = $('app');
@@ -177,6 +181,132 @@ function soundRefresh() {
   else if (S.screen === 'home') renderHomePanel();
 }
 
+// Voice is opt-in and only exists in online rooms. Settings live in localStorage.
+let voiceUnsub = null;
+let voiceErrorShown = null;
+let voiceTapTold = false;
+
+function voiceBtn() {
+  const st = voiceSnapshot();
+  const live = st.joined && !st.muted && (!st.ptt || st.pttHeld);
+  const cls = `iconbtn voice${st.joined ? ' on' : ''}${live ? ' live' : ''}${st.joined && st.muted ? ' muted' : ''}`;
+  const label = !st.joined ? 'Join voice chat' : st.muted ? 'Unmute microphone' : (st.ptt && !st.pttHeld ? 'Muted until you hold V' : 'Mute microphone');
+  return `<button class="${cls}" data-act="voice" data-voice-btn data-sig="" aria-label="${label}" title="${label}" aria-pressed="${st.joined && !st.muted ? 'true' : 'false'}">${icon(st.joined && (st.muted || (st.ptt && !st.pttHeld)) ? 'mute' : 'mic')}</button>`;
+}
+
+function voicePeerBtn(p) {
+  const s = sess();
+  if (!s || s.kind !== 'online' || !voiceSnapshot().joined || !p || p.isBot || p.id === s.pid) return '';
+  const mix = peerMix(p.id);
+  return `<button class="iconbtn vpeer" data-act="voice-pop" data-id="${esc(p.id)}" data-name="${esc(p.name)}" aria-label="Voice for ${esc(p.name)}">${icon(mix.mute ? 'mute' : 'sound')}</button>`;
+}
+
+function voiceMixList() {
+  const s = sess();
+  if (!s || s.kind !== 'online' || !s.room) return '';
+  const rows = s.room.players.filter((p) => !p.isBot && p.id !== s.pid);
+  if (!rows.length) return '';
+  return `<div class="vmixes">${rows.map((p) => {
+    const mix = peerMix(p.id);
+    return `<div class="vmix" style="--pc:${colorHex(p.color)}"><i class="dot"></i><span>${esc(p.name)}${peerHeard(p.id) ? '' : ' <em>not in voice</em>'}</span><button class="iconbtn vpeer" data-act="voice-peer" data-id="${esc(p.id)}" data-name="${esc(p.name)}" aria-label="${mix.mute ? 'Unmute' : 'Mute'} ${esc(p.name)}">${icon(mix.mute ? 'mute' : 'sound')}</button><input type="range" min="0" max="100" step="5" value="${Math.round(mix.vol * 100)}" data-peer-vol="${esc(p.id)}" aria-label="${esc(p.name)} volume"></div>`;
+  }).join('')}</div>`;
+}
+
+function voiceSettingsBlock() {
+  const st = voiceSnapshot();
+  if (!st.supported) return `<p class="muted">This browser can't open a microphone here. Voice needs a secure page.</p>`;
+  return `<div class="snd voice-set">
+    <label class="snd-vol"><span>Voices</span><input type="range" min="0" max="100" step="5" value="${Math.round(st.vol * 100)}" data-voice-vol aria-label="Voice volume"></label>
+    <button class="btn" data-act="voice-ptt">${icon('mic')} Push to talk (hold V): ${st.ptt ? 'on' : 'off'}</button>
+    <button class="btn" data-act="voice-duck">${icon('sound')} Quiet music while people talk: ${st.duck ? 'on' : 'off'}</button>
+    ${st.joined ? `<button class="btn" data-act="voice">${icon(st.muted ? 'mute' : 'mic')} Microphone: ${st.muted ? 'muted' : 'on'}</button><button class="btn danger" data-act="voice-leave">Leave voice chat</button>` : `<p class="muted">Tap the mic in an online room to talk. The browser asks for the microphone only then.</p>`}
+    ${voiceMixList()}
+  </div>`;
+}
+
+function ensureVoicePop() {
+  let el = $('vpop');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'vpop';
+    el.hidden = true;
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function closeVoicePop() {
+  const el = $('vpop');
+  if (!el) return;
+  el.hidden = true;
+  el.dataset.id = '';
+  el.innerHTML = '';
+}
+
+function openVoicePop(id) {
+  const s = sess();
+  if (!s || s.kind !== 'online' || !voiceSnapshot().joined) return;
+  const p = (s.room && s.room.players || []).find((x) => x.id === id);
+  if (!p || p.isBot || p.id === s.pid) return;
+  const mix = peerMix(id);
+  const el = ensureVoicePop();
+  el.hidden = false;
+  el.dataset.id = id;
+  el.innerHTML = `<div class="vpop-bg" data-act="voice-pop-close"></div>
+    <div class="vpop-card" style="--pc:${colorHex(p.color)}">
+      <div class="vpop-h"><i class="dot"></i><b>${esc(p.name)}</b><button class="iconbtn" data-act="voice-pop-close" aria-label="Close">${icon('x')}</button></div>
+      ${peerHeard(id) ? '' : '<p class="muted">Not in voice yet. This is ready for when they join.</p>'}
+      <button class="btn" data-act="voice-peer" data-id="${esc(p.id)}" data-name="${esc(p.name)}">${icon(mix.mute ? 'mute' : 'sound')} ${mix.mute ? 'Unmute' : 'Mute'} ${esc(p.name)}</button>
+      <label class="snd-vol"><span>Volume</span><input type="range" min="0" max="100" step="5" value="${Math.round(mix.vol * 100)}" data-peer-vol="${esc(p.id)}" aria-label="${esc(p.name)} volume"></label>
+    </div>`;
+}
+
+function applyVoiceChrome() {
+  const st = voiceSnapshot();
+  document.querySelectorAll('[data-vp]').forEach((el) => {
+    el.classList.toggle('talking', st.speaking.includes(el.dataset.vp));
+  });
+  document.querySelectorAll('[data-voice-btn]').forEach((btn) => {
+    const live = st.joined && !st.muted && (!st.ptt || st.pttHeld);
+    const showMute = st.joined && (st.muted || (st.ptt && !st.pttHeld));
+    const sig = `${st.joined}|${st.muted}|${st.ptt}|${st.pttHeld}`;
+    btn.classList.toggle('on', st.joined);
+    btn.classList.toggle('live', live);
+    btn.classList.toggle('muted', showMute);
+    if (btn.dataset.sig === sig) return;
+    btn.dataset.sig = sig;
+    const label = !st.joined ? 'Join voice chat' : st.muted ? 'Unmute microphone' : (st.ptt && !st.pttHeld ? 'Muted until you hold V' : 'Mute microphone');
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+    btn.setAttribute('aria-pressed', st.joined && !st.muted ? 'true' : 'false');
+    btn.innerHTML = icon(showMute ? 'mute' : 'mic');
+  });
+  document.querySelectorAll('[data-act="voice-peer"],[data-act="voice-pop"]').forEach((btn) => {
+    if (!btn.dataset.id) return;
+    const mix = peerMix(btn.dataset.id);
+    const sig = mix.mute ? '1' : '0';
+    if (btn.dataset.sig === sig) return;
+    btn.dataset.sig = sig;
+    const name = btn.dataset.name || '';
+    const glyph = icon(mix.mute ? 'mute' : 'sound');
+    if (btn.classList.contains('btn') && !btn.classList.contains('vpeer')) btn.innerHTML = `${glyph} ${mix.mute ? 'Unmute' : 'Mute'}${name ? ` ${name}` : ''}`;
+    else btn.innerHTML = glyph;
+  });
+}
+
+function refreshVoiceSurfaces(why) {
+  if (why === 'talk' || why === 'chrome') { applyVoiceChrome(); return; }
+  closeVoicePop();
+  if (S.screen === 'lobby') renderLobby();
+  else if (S.screen === 'game') {
+    const v = SHOW.shown || view();
+    if (v) renderPlayers(v);
+    if (G.sheet && G.sheet.type === 'menu') renderSheet(v, true);
+    applyVoiceChrome();
+  } else if (S.screen === 'home' && S.panel === 'sound') renderHomePanel();
+  else applyVoiceChrome();
+}
+
 function renderHomePanel() {
   const host = $('home-sheet');
   if (!host) return;
@@ -206,7 +336,7 @@ function renderHomePanel() {
   } else if (S.panel === 'rules') {
     body = `<h2>How to play</h2>${tourButton()}${rulesHTML()}`;
   } else if (S.panel === 'sound') {
-    body = `<h2>Sound &amp; music</h2><p class="muted">Saved on this device.</p>${soundControls()}`;
+    body = `<h2>Sound &amp; music</h2><p class="muted">Saved on this device.</p>${soundControls()}${voiceSettingsBlock()}`;
   }
   host.innerHTML = `<div class="sheet-bg" data-act="close-panel"></div><div class="sheet"><button class="iconbtn sheet-x" data-act="close-panel" aria-label="Close">${icon('x')}</button>${body}</div>`;
 }
@@ -355,6 +485,23 @@ async function goOnline(kind, code) {
 }
 
 function wireOnline(o) {
+  if (voiceUnsub) voiceUnsub();
+  attachVoice(o);
+  voiceErrorShown = null;
+  voiceTapTold = false;
+  voiceUnsub = onVoice((snap, why) => {
+    if (S.session !== o) return;
+    if (snap.error && snap.error !== voiceErrorShown) {
+      voiceErrorShown = snap.error;
+      toast(snap.error, 'error');
+    }
+    if (!snap.error) voiceErrorShown = null;
+    if (snap.needsTap && !voiceTapTold) {
+      voiceTapTold = true;
+      toast('Tap the screen once so you can hear the room');
+    }
+    refreshVoiceSurfaces(why);
+  });
   o.on('room', () => {
     if (S.session !== o) return;
     if (!o.state) renderLobby();
@@ -406,13 +553,13 @@ function renderLobby() {
     const p = room.players[k];
     if (!p) { seats.push(`<div class="seat empty"><i class="dot"></i><span>Open seat</span></div>`); continue; }
     const tags = [p.id === o.pid ? '<em>you</em>' : '', p.id === room.hostId ? `<em class="host">${icon('crown')}host</em>` : '', p.isBot ? `<em>${icon('cpu')}cpu</em>` : '', !p.connected ? '<em class="away">away</em>' : ''].join('');
-    seats.push(`<div class="seat" style="--pc:${colorHex(p.color)}">${faceHTML(p)}<span class="nm">${esc(p.name)}</span>${tags}${isHost && p.id !== o.pid ? `<button class="iconbtn" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove">${icon('x')}</button>` : ''}</div>`);
+    seats.push(`<div class="seat" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}">${faceHTML(p)}<span class="nm">${esc(p.name)}</span>${tags}${voicePeerBtn(p)}${isHost && p.id !== o.pid ? `<button class="iconbtn" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove">${icon('x')}</button>` : ''}</div>`);
   }
   const n = room.players.length;
   app.innerHTML = `
 <main class="lobby">
   ${keyArt()}
-  <header class="bar"><button class="iconbtn" data-act="leave-room" aria-label="Leave">${icon('back')}</button><span class="bar-title">ONLINE ROOM</span><span class="iconbtn ghosted"></span></header>
+  <header class="bar"><button class="iconbtn" data-act="leave-room" aria-label="Leave">${icon('back')}</button><span class="bar-title">ONLINE ROOM</span>${voiceBtn()}</header>
   <div class="lobby-inner">
     <div class="code-card">
       <div class="tape"><span>ROOM CODE</span></div>
@@ -425,16 +572,22 @@ function renderLobby() {
     </div>
     ${isHost ? mapPicker('room-map', R.id) : `<div class="map-now">${icon('map')}<span>Map: <b>${esc(R.short)}</b> · ${esc(R.blurb)}</span></div>`}
     <div class="seats">${seats.join('')}</div>
+    ${voiceSnapshot().joined ? '' : `<p class="hint">Tap the mic to talk with this room. The browser asks for the microphone only then.</p>`}
     ${isHost ? `
       <button class="btn" data-act="addbot" ${n >= max ? 'disabled' : ''}>${icon('cpu')} Add a CPU crew</button>
       <button class="btn primary big" data-act="start" ${n < min ? 'disabled' : ''}>Start game</button>
       <p class="hint">${n < min ? `${esc(R.short)} needs at least ${min} crews. Send the link, or add CPUs.` : `${n} of ${max} seats filled. Start when everyone's in.`}</p>`
     : `<p class="waiting"><span class="pulse"></span>Waiting for ${esc(host ? host.name : 'the host')} to start…</p>`}
+    ${voiceSnapshot().joined ? `<div class="voice-card"><h3>VOICE</h3>${voiceSettingsBlock()}</div>` : ''}
   </div>
 </main>`;
+  applyVoiceChrome();
 }
 
 function leaveSession() {
+  if (voiceUnsub) { voiceUnsub(); voiceUnsub = null; }
+  detachVoice();
+  closeVoicePop();
   const s = S.session;
   S.session = null;
   if (!s) return;
@@ -467,9 +620,9 @@ function enterGame(s) {
   app.innerHTML = `
 <main class="game" id="game">
   <header class="topbar">
-    <button class="iconbtn" data-act="menu" aria-label="Menu">${icon('menu')}</button>
+    <div class="top-side"><button class="iconbtn" data-act="menu" aria-label="Menu">${icon('menu')}</button></div>
     <div class="title"><b>GRID DOWN</b><span id="g-sub">${label}</span></div>
-    <button class="iconbtn" data-act="log" aria-label="Game log and chat">${icon('chat')}<i class="badge-n" id="g-unread"></i></button>
+    <div class="top-side right">${s.kind === 'online' ? voiceBtn() : '<span class="iconbtn ghosted"></span>'}<button class="iconbtn" data-act="log" aria-label="Game log and chat">${icon('chat')}<i class="badge-n" id="g-unread"></i></button></div>
   </header>
   <section class="players" id="g-players"></section>
   <div class="status" id="g-status"></div>
@@ -1500,11 +1653,12 @@ function renderPlayers(v) {
       const cards = Math.max(0, p.cardCount - (G.lag.cards[j] || 0));
       stats = `<div class="pstats"><b class="pts">${p.points}</b><span class="st" title="Resource cards">${icon('cards')}${hand}</span><span class="st" title="${esc(R.cardName)}s">${icon('radio')}${cards}</span>${v.longest === j ? `<span class="bonus" title="${esc(R.bonuses.longest.name)}">${icon('route')}</span>` : ''}${v.army === j ? `<span class="bonus" title="${esc(R.bonuses.army.name)}">${icon('shield')}</span>` : ''}</div>`;
     }
-    return `<div class="pchip${active ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}${extra}" data-j="${j}" style="--pc:${colorHex(p.color)}">
-      <div class="pname">${faceHTML(p)}<span>${esc(p.name)}</span>${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>
+    return `<div class="pchip${active ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}${extra}" data-j="${j}" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}">
+      <div class="prow"><div class="pname">${faceHTML(p)}<span>${esc(p.name)}</span>${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>${voicePeerBtn(p)}</div>
       ${stats}
     </div>`;
   }).join('');
+  applyVoiceChrome();
 }
 
 function renderBoard(v) {
@@ -2038,6 +2192,7 @@ function sheetMenu(v) {
       <button class="btn" data-act="rules">${icon('info')} How to play</button>
       ${s.kind === 'local' ? `<button class="btn" data-act="tour-start">${icon('dice')} Walkthrough</button>` : ''}
       ${soundControls()}
+      ${s.kind === 'online' ? voiceSettingsBlock() : ''}
       <button class="btn" data-act="tips">${icon('info')} Tips for new players: ${tipsOn() ? 'on' : 'off'}</button>
       ${hasWebGL() && !B3.failed ? `<button class="btn" data-act="view">${icon(want3D() ? 'cube' : 'map')} Board: ${want3D() ? '3D city' : 'flat map'}</button>` : ''}
       ${s.kind === 'local' && !s.hotseat ? `<button class="btn" data-act="speed">${icon('bolt')} CPU speed: ${s.speed > 1 ? 'fast' : 'normal'}</button>` : ''}
@@ -2373,6 +2528,17 @@ const ACTIONS = {
   home: () => exitToHome(),
   'sfx-toggle': () => { setSfxOn(!audio().sfx); soundRefresh(); sfx.click(); },
   'music-toggle': () => { setMusicOn(!audio().music); soundRefresh(); },
+  voice: async () => {
+    const st = voiceSnapshot();
+    if (!st.joined) await joinVoice();
+    else setVoiceMuted(!st.muted);
+  },
+  'voice-leave': () => leaveVoice(),
+  'voice-ptt': () => setPushToTalk(!voiceSnapshot().ptt),
+  'voice-duck': () => setVoiceDuck(!voiceSnapshot().duck),
+  'voice-peer': (el) => { togglePeerMuted(el.dataset.id); applyVoiceChrome(); },
+  'voice-pop': (el) => openVoicePop(el.dataset.id),
+  'voice-pop-close': () => closeVoicePop(),
   'sound-panel': () => { S.panel = 'sound'; renderHomePanel(); },
   speed: () => { const s = sess(); s.speed = s.speed > 1 ? 1 : 2.2; renderSheet(view(), true); },
   'leave-game': () => { G.sheet = { type: 'menu', confirm: true }; renderSheet(view(), true); },
@@ -2421,7 +2587,7 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off']);
+const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
 
 const NO_CLICK = new Set(['end-confirm', 'decline', 'bank-go', 'roll']); // these have their own sounds
 
@@ -2460,6 +2626,8 @@ document.addEventListener('submit', (e) => {
 
 document.addEventListener('input', (e) => {
   if (e.target.dataset && e.target.dataset.vol !== undefined) { setVolume(Number(e.target.value) / 100); return; }
+  if (e.target.dataset && e.target.dataset.voiceVol !== undefined) { setVoiceVolume(Number(e.target.value) / 100); return; }
+  if (e.target.dataset && e.target.dataset.peerVol !== undefined) { setPeerVolume(e.target.dataset.peerVol, Number(e.target.value) / 100); return; }
   if (e.target.id === 'name') store.set('gd.name', e.target.value.trim().slice(0, 14));
   if (e.target.id === 'code') e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   if (e.target.dataset && e.target.dataset.pass !== undefined) S.pass[Number(e.target.dataset.pass)] = e.target.value;

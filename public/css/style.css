@@ -227,7 +227,7 @@ footer { text-align: center; color: #5d6574; font-size: 12px; letter-spacing: .0
 .code { font: 900 68px/1 var(--display); letter-spacing: .16em; color: var(--amber); text-shadow: 0 0 28px rgba(255, 176, 32, .45); text-align: center; margin-top: 6px; }
 .invite { text-align: center; font-size: 12px; color: var(--muted); word-break: break-all; }
 .seats { display: flex; flex-direction: column; gap: 8px; }
-.seat { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 8px 0 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+.seat { position: relative; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 8px 0 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
 .seat .dot { width: 12px; height: 12px; }
 .seat .nm { font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat em { font-style: normal; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; display: inline-flex; gap: 3px; align-items: center; }
@@ -251,7 +251,9 @@ footer { text-align: center; color: #5d6574; font-size: 12px; letter-spacing: .0
   padding-bottom: env(safe-area-inset-bottom);
 }
 .topbar { flex: none; display: flex; align-items: center; justify-content: space-between; height: 46px; padding: 0 4px; }
-.topbar .title { display: flex; flex-direction: column; align-items: center; line-height: 1.05; }
+.top-side { display: flex; align-items: center; min-width: 84px; }
+.top-side.right { justify-content: flex-end; }
+.topbar .title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.05; }
 .topbar .title b { font: 900 18px var(--display); letter-spacing: .14em; color: var(--amber); }
 .topbar .title span { font-size: 10.5px; color: var(--muted); letter-spacing: .18em; font-weight: 700; }
 .players { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; padding: 0 8px; }
@@ -263,6 +265,8 @@ footer { text-align: center; color: #5d6574; font-size: 12px; letter-spacing: .0
 .pchip::before { content: ''; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 0 3px 3px 0; background: var(--pc); }
 .pchip.active { border-color: var(--pc); box-shadow: 0 0 0 1px var(--pc), 0 0 16px color-mix(in srgb, var(--pc) 40%, transparent); }
 .pchip.won { border-color: var(--amber); }
+.prow { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.prow .pname { flex: 1; min-width: 0; }
 .pname { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; }
 .pname span { overflow: hidden; text-overflow: ellipsis; }
 .pname .dot { width: 7px; height: 7px; }
@@ -1134,6 +1138,46 @@ footer { text-align: center; color: #5d6574; font-size: 12px; letter-spacing: .0
 .snd { display: grid; gap: 10px; }
 .snd-vol { display: flex; align-items: center; gap: 12px; padding: 6px 4px; color: var(--muted, #b9b19f); font-size: 14px; }
 .snd-vol input[type=range] { flex: 1; accent-color: #ffb000; height: 28px; }
+
+/* Voice chat. The mic stays off until someone taps it. A glow on the crew means they are talking. */
+#voice-sink { position: absolute; width: 0; height: 0; overflow: hidden; }
+.iconbtn.voice.live { color: var(--amber); }
+.iconbtn.voice.live .ic { filter: drop-shadow(0 0 6px rgba(255, 176, 32, .85)); }
+.iconbtn.voice.muted { color: #ff8a8a; }
+.pchip .vpeer.iconbtn, .vmix .vpeer.iconbtn { width: 28px; height: 28px; }
+.seat .vpeer.iconbtn { width: 36px; height: 36px; }
+.pchip .vpeer .ic, .vmix .vpeer .ic, .seat .vpeer .ic { width: 16px; height: 16px; }
+.players.many .vpeer.iconbtn { width: 24px; height: 24px; }
+.pchip.talking, .seat.talking { border-color: var(--pc); }
+.pchip.talking::after, .seat.talking::after {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 16px var(--pc); animation: vtalk 1s ease-in-out infinite;
+}
+@keyframes vtalk { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .pchip.talking::after, .seat.talking::after { animation: none; }
+}
+.voice-card { background: rgba(16, 18, 24, .92); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; display: grid; gap: 8px; }
+.voice-card h3 { margin: 0; font: 800 13px var(--display); letter-spacing: .16em; color: var(--muted); }
+.vmix { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.vmix .dot { width: 10px; height: 10px; background: var(--pc); }
+.vmix span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-size: 14px; }
+.vmix span em { font-style: normal; color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.vmix input[type=range] { width: 96px; accent-color: var(--amber); }
+#vpop[hidden] { display: none !important; }
+#vpop { position: fixed; inset: 0; z-index: 80; }
+.vpop-bg { position: absolute; inset: 0; background: rgba(0, 0, 0, .45); }
+.vpop-card {
+  position: absolute; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom));
+  max-width: 420px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 16px; padding: 14px; display: grid; gap: 10px; box-shadow: 0 16px 50px rgba(0, 0, 0, .5);
+}
+.vpop-h { display: flex; align-items: center; gap: 8px; }
+.vpop-h .dot { width: 12px; height: 12px; background: var(--pc); }
+.vpop-h b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 900px) {
+  .vmix input[type=range] { width: 140px; }
+}
 
 /* ---- opening cutscene (js/ui/intro.js) ---- */
 #intro {

@@ -36,7 +36,7 @@ fs.rmSync(dest, { recursive: true, force: true });
 fs.cpSync(path.join(ROOT, 'public'), dest, { recursive: true });
 
 fs.writeFileSync(path.join(dest, 'config.js'),
-  `// Written by griddown/scripts/export-static.js: the game server for online rooms.\nwindow.GD_SERVER = ${JSON.stringify(server.replace(/\/+$/, ''))};\n`);
+  `// Written by griddown/scripts/export-static.js: the game server for online rooms.\nwindow.GD_SERVER = ${JSON.stringify(server.replace(/\/+$/, ''))};\n// Optional TURN for voice chat. Empty uses free Google STUN only.\nwindow.GD_TURN = [];\n`);
 
 const index = path.join(dest, 'index.html');
 let html = fs.readFileSync(index, 'utf8');
