@@ -113,7 +113,7 @@ export const TOUR_STEPS = [
   {
     id: 'order', shot: 'order', state: 'order', target: '#g-players', place: 'bottom',
     title: 'Who goes first? Roll one die',
-    text: () => 'Every game starts with <b>each crew rolling one die</b>. On your roll the die waits in the middle of the board: <b>press and hold</b>, shake it, and <b>let go</b> to throw it. Each roll shows on that crew\'s chip up here, and a tie at the top rolls again.',
+    text: () => 'Every game starts with <b>each crew rolling one die</b>. On your roll the die waits in the middle of the board: <b>press and hold</b>, shake it, and <b>let go</b> to throw it. Every roll in the game works this way. Each roll shows on that crew\'s chip up here, and a tie at the top rolls again.',
   },
   {
     id: 'layout', shot: 'layout', state: 'layout', target: '#g-boardwrap', place: 'bottom',
@@ -131,9 +131,9 @@ export const TOUR_STEPS = [
     text: () => 'You place <b>two</b> camps. The order snakes from whoever rolled highest: 1-2-2-1 with two crews, or 1-2-3-4-4-3-2-1 with four. Your <b>second camp pays out right away</b> with one card from each zone around it, so pick spots that touch different resources and good numbers. A banner and a label here tell you which setup round you\'re in.',
   },
   {
-    id: 'roll', shot: 'roll', state: 'roll', target: '[data-act="roll"]', place: 'top',
+    id: 'roll', shot: 'roll', state: 'roll', target: '#g-actions', place: 'top',
     title: 'Every turn starts with a roll',
-    text: () => 'When it\'s your turn the <b>Roll dice</b> button pulses. You can\'t build or trade until you roll, but you <b>can play a Radio card first</b> (Guards to chase the Raiders off your zone, say).',
+    text: () => 'When it\'s your turn two dice wait in the middle of the board, just like the opening roll: <b>press and hold</b>, shake, and <b>let go</b>. You can\'t build or trade until you roll, but you <b>can play a Radio card first</b> (Guards to chase the Raiders off your zone, say).',
   },
   {
     id: 'production', shot: 'production', state: 'main', target: '#g-boardwrap', place: 'bottom', flash: true,

@@ -651,7 +651,8 @@ function enterGame(s) {
   start3D();
 }
 
-// The opening roll's die (ui/rollDie.js): you hold it, shake it and let go to roll.
+// The dice (ui/rollDie.js): every roll, the opening one-die roll and each turn's two dice,
+// is held, shaken and let go.
 function makeRoller() {
   const r = createRoller($('g-boardwrap'), {
     sound: {
@@ -665,7 +666,7 @@ function makeRoller() {
   r.onThrow = async () => {
     G.rollThrown = true;
     renderActions(SHOW.shown || view());
-    const res = await send({ type: 'ROLL_ORDER' });
+    const res = await send({ type: G.rollFor === 'order' ? 'ROLL_ORDER' : 'ROLL' });
     if (!res.ok) {
       // didn't go through (connection, not your roll after all): put the die back
       G.rollThrown = false;
@@ -676,15 +677,19 @@ function makeRoller() {
   return r;
 }
 
-// The die waits in the middle of the board while it's your opening roll.
+// The dice wait in the middle of the board whenever it's your roll: one die for the opening
+// roll, two at the start of each turn (unless you're busy playing a card or placing routes first).
 function renderRollZone(v) {
   const r = G.roll;
   if (!r) return;
   const s = sess();
-  const mine = v.status === 'playing' && v.phase === 'order' && myTurn(v) && !SHOW.busy && !G.coverFor && !G.rollThrown && !TOUR.on && !(s && s.tutorial);
+  const phase = v.status === 'playing' && myTurn(v) ? v.phase : null;
+  const ready = phase === 'order' || (phase === 'roll' && !G.mode && !(G.sheet && G.sheet.type !== 'over'));
+  const mine = ready && !SHOW.busy && !G.coverFor && !G.rollThrown && !TOUR.on && !(s && s.tutorial);
   if (mine) {
     const hot = s && s.kind === 'local' && s.hotseat;
-    r.present(hot ? `${(v.players[v.me].name || '').toUpperCase()}'S ROLL` : 'YOUR ROLL');
+    G.rollFor = phase;
+    r.present(hot ? `${(v.players[v.me].name || '').toUpperCase()}'S ROLL` : 'YOUR ROLL', phase === 'order' ? 1 : 2);
   } else if (r.mode === 'present' || r.mode === 'hand') r.hide();
 }
 
@@ -850,7 +855,7 @@ function tipFor(v) {
   if (v.phase === 'setup' && mine && v.setup.need === 'camp' && setupRound(v) === 1) list.push(['camp1', 'Tap a glowing corner for your first camp. Corners touching <b>6s and 8s</b> pay most often, and touching different resources lets you build more.']);
   if (v.phase === 'setup' && mine && v.setup.need === 'route') list.push(['route', 'Now tap a street touching that camp for a <b>supply route</b>. Routes are how you reach new corners later.']);
   if (v.phase === 'setup' && mine && v.setup.need === 'camp' && setupRound(v) === 2) list.push(['camp2', 'Your <b>second camp pays out right away</b>: one card from every zone around it. Pick resources your first camp is missing.']);
-  if (v.phase === 'roll' && mine && !G.mode) list.push(['roll', 'Every turn starts with a roll. Each zone showing that number pays <b>everyone</b> with a camp on it, not only you.']);
+  if (v.phase === 'roll' && mine && !G.mode) list.push(['roll', 'Every turn starts with a roll: <b>press and hold</b> the board, shake, and <b>let go</b>. Each zone showing that number pays <b>everyone</b> with a camp on it, not only you.']);
   if (v.phase === 'main' && mine && !G.mode && !G.sheet) list.push(['main', 'Now spend your cards. <b>Build</b> shows what you can afford, <b>Trade</b> swaps 4 for 1 with the supply or makes deals with crews. Tap <b>End turn</b> when you\'re done.']);
   if (v.phase === 'main' && mine && !G.mode && !G.sheet && (canPay(p.hand, pieceCost('camp')) && campSpotsFor(v, me).length)) list.push(['afford', 'You can afford a <b>camp</b> (1 point). Tap <b>Build</b>.']);
   if (v.phase === 'raiders' && mine) list.push(['raiders', 'A 7! Tap any zone to send the <b>Raiders</b> there. It stops paying out, and you take a card from a crew next to it. Pick a zone that hurts the leader.']);
@@ -871,7 +876,7 @@ function renderCoach(v) {
   G.tipShown = tip ? tip.id : (off ? G.tipShown : null);
   if (!tip) { el.hidden = true; el.innerHTML = ''; return; }
   // while the die waits in the middle of the board, the tip sits up top, clear of it
-  el.classList.toggle('top', v.phase === 'order');
+  el.classList.toggle('top', v.phase === 'order' || v.phase === 'roll');
   if (el.dataset.id === tip.id && !el.hidden) return;
   el.dataset.id = tip.id;
   el.hidden = false;
@@ -1231,7 +1236,7 @@ function present(prev, v, ev) {
             bannerOff();
             G.diceUp = true;
             if (!r) return;
-            if (r.thrown) r.land(e.d[0]); else r.toss(e.d[0], chipEl(e.p));
+            if (r.thrown) r.land(e.d[0], plan.pre); else r.toss(e.d[0], chipEl(e.p), plan.pre);
             r.label(label);
           };
           lands.push(() => { G.diceUp = false; G.rollThrown = false; vibrate(20); });
@@ -1241,16 +1246,22 @@ function present(prev, v, ev) {
           finish.push(() => { if (r && r.mode === 'rest') r.stow(chipEl(e.p)); });
           break;
         }
+        // A turn's roll: two dice. Yours are already in the air (you threw them); anyone else's
+        // get tossed in from their chip. Then they fly up into the dice readout.
         const sum = e.d[0] + e.d[1];
+        const r = G.roll;
         plan.pre = pace(PACE.dice);
         plan.before = () => {
           bannerOff();
           G.diceUp = true;
           renderDice(prev || v);
-          sfx.dice();
-          throwDice(wrap, e.d, { ms: plan.pre, seven: sum === 7 });
+          if (!r) { sfx.dice(); throwDice(wrap, e.d, { ms: plan.pre, seven: sum === 7 }); return; }
+          if (r.thrown) r.land(e.d, plan.pre); else r.toss(e.d, chipEl(e.p), plan.pre);
+          r.label(`${who(e.p)} rolled`);
         };
-        lands.push(() => { G.diceUp = false; });
+        lands.push(() => { G.diceUp = false; G.rollThrown = false; vibrate(20); });
+        after.push(() => later(pace(550), () => { if (r) r.stow($('g-dice')); }));
+        finish.push(() => { if (r && r.mode === 'rest') r.stow($('g-dice')); });
         break;
       }
       case 'produce': {
@@ -1896,7 +1907,7 @@ function renderActions(v) {
   } else if (mine && v.phase === 'roll' && G.mode === 'route' && v.freeRoutes > 0) {
     html = `<button class="btn wide" data-act="cancel-mode">${icon('x')} Later</button><button class="btn primary roll" data-act="roll">${icon('dice')} Roll dice</button>`;
   } else if (mine && v.phase === 'roll') {
-    html = `${cardsBtn}<button class="btn primary roll pulse" data-act="roll">${icon('dice')} Roll dice</button>`;
+    html = `${cardsBtn}${prompt(`${icon('dice')}<span>${G.rollThrown ? 'Rolling…' : '<b>Hold</b> the dice, <b>shake</b>, <b>let go</b>'}</span>`, 'roll-hint')}`;
   } else if (G.mode && mine && v.phase === 'main') {
     html = `<button class="btn wide" data-act="cancel-mode">${icon('x')} ${v.freeRoutes > 0 && G.mode === 'route' ? 'Place them later' : 'Cancel'}</button>${endBtn}`;
   } else if (mine && v.phase === 'main') {

@@ -52,7 +52,7 @@ npm start          # http://localhost:3000
   rest** to drop the others at random. CPUs place the rest. When the city is full the numbers
   go on and the Raiders start on the Dead Zone. Then that crew places the first camp: setup
   snakes from them (1-2-3-3-2-1) and they take the first turn.
-* Roll 2 dice each turn; every zone with that number pays the crews around it (1 per camp,
+* Roll 2 dice each turn (the same way: hold, shake, let go); every zone with that number pays the crews around it (1 per camp,
   2 per stronghold). A 7 is a **raid**: anyone holding 8+ cards drops half, then the roller
   moves the Raiders onto a zone (it stops paying) and picks one face-down card from a crew there.
 * Trade with other crews, or with the supply at 4:1 (trading posts on the edge: 3:1 or 2:1).

@@ -1100,6 +1100,8 @@ footer { text-align: center; color: #b7c0cc; font-size: 12px; letter-spacing: .0
 .rdie-num { position: absolute; transform: translate(-50%, 0) scale(.6); display: flex; flex-direction: column; align-items: center; opacity: 0; transition: opacity .2s, transform .3s cubic-bezier(.3, 1.6, .5, 1); white-space: nowrap; padding: 6px 12px 8px; border-radius: 12px; background: rgba(7, 8, 11, .9); border: 1px solid rgba(255, 255, 255, .14); }
 .rdie-num.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
 .rdie-num b { font: 900 42px/1 var(--display); color: #fff; text-shadow: none; }
+.rdie-num.seven { border-color: rgba(255, 77, 77, .7); }
+.rdie-num.seven b { color: #ff5a4d; }
 .rdie-num span { font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: #e4e9f1; text-shadow: none; }
 .act-prompt.roll-hint { border-color: rgba(255, 176, 32, .45); background: linear-gradient(90deg, rgba(255, 176, 32, .16), rgba(255, 176, 32, .03)); color: #ffe2a8; }
 .act-prompt.roll-hint .ic { color: var(--amber); }

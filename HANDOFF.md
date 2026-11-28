@@ -8,7 +8,9 @@ Live: https://grid-down-iota.vercel.app (Vercel deploys `main`).
   middle of the board: press and hold anywhere on the board, shake, let go. It flies the way
   you swiped, bounces off the table edges and lands on the number the engine rolled
   (`public/js/ui/rollDie.js`). Other crews' dice are tossed in from their chip. Ties roll again.
-  Enter/Space rolls from the keyboard.
+  Enter/Space rolls from the keyboard. Every turn's roll works the same way with two dice
+  (they bounce off each other too), and CPUs' and other players' dice are tossed in from
+  their chip, then fly up into the dice readout.
 - **The winner lays out the city.** Zones start face down (`s.layout.pile`, hidden from every
   view). The winner taps an empty spot (`PLACE_TILE { at }`) or "Place the rest"
   (`PLACE_TILE { all: true }`). Each zone falls face down and flips up, in 2D and 3D. When the
@@ -26,5 +28,3 @@ Live: https://grid-down-iota.vercel.app (Vercel deploys `main`).
 
 Painted art in `public/assets/ui/` that isn't wired in: `plate-player`, `sign-port`, `piece-raiders`, `bg-loading`.
 Pass & play seats have no face picker yet; they show initials.
-Turn rolls (two dice) still use the tap-to-roll button; the hold-shake-throw die is only for
-the opening roll.
