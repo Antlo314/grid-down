@@ -1057,6 +1057,7 @@ function renderCoach(v) {
 function resetDrafts() {
   G.trade = { give: emptyHand(R), want: emptyHand(R) };
   G.bankGive = null;
+  G.goal = null;
   G.bankGet = null;
   G.discard = emptyHand(R);
   G.drop = [];
@@ -2229,6 +2230,27 @@ function pieceIcon(k, c) {
   return miniCard(backArt('radio'), 'bpic-card') || `<span class="radio-ic">${icon('radio')}</span>`;
 }
 
+// Top of the Trade sheet: what you hold, what the supply has left, and what each build still
+// needs. Tapping a build fills in the trade (see 'trade-goal').
+const GOALS = ['route', 'camp', 'stronghold', 'radio'];
+const missingFor = (cost, h) => R.res.filter((r) => (cost[r] || 0) > (h[r] || 0)).map((r) => [r, cost[r] - (h[r] || 0)]);
+
+function tradeGuide(v) {
+  const h = v.players[v.me].hand;
+  const goals = GOALS.filter((k) => k !== 'radio' || v.deckCount > 0);
+  const goal = G.goal && goals.includes(G.goal) ? G.goal : null;
+  const miss = goal ? missingFor(pieceCost(goal), h) : [];
+  return `<div class="tg">
+    <p class="label">Your cards <span class="tg-note">and what the supply has left</span></p>
+    <div class="tg-hand" style="--n:${R.res.length}">${R.res.map((r) => `<div class="tg-r${miss.some(([m]) => m === r) ? ' need' : ''}" style="--rc:${rcol(r)}">${ric(r)}<b>${h[r] || 0}</b><small>${rname(r)}</small><em>${v.bank[r]} left</em></div>`).join('')}</div>
+    <p class="label">What are you trading for? <span class="tg-note">tap one</span></p>
+    <div class="tg-goals">${goals.map((k) => {
+      const m = missingFor(pieceCost(k), h);
+      return `<button class="tg-goal${m.length ? '' : ' ready'}${goal === k ? ' on' : ''}" data-act="trade-goal" data-k="${k}"><b>${esc(pieceName(k))}</b><span class="tg-cost">${costChips(pieceCost(k), h)}</span><small>${m.length ? `Need ${m.map(([r, n]) => `${n} ${rname(r)}`).join(' + ')}` : `${icon('check')} You can build it`}</small></button>`;
+    }).join('')}</div>
+  </div>`;
+}
+
 function sheetTrade(v) {
   const me = v.me;
   const p = v.players[me];
@@ -2238,8 +2260,8 @@ function sheetTrade(v) {
   if (G.tradeTab === 'supply') {
     const give = G.bankGive;
     const rate = give ? rateFor(v, me, give) : null;
-    return `<h2>Trade</h2>${tabs}
-      <p class="label">You give</p>
+    return `<h2>Trade</h2>${tabs}${tradeGuide(v)}
+      <p class="label">You give <span class="tg-note">${give ? `${rate} ${rname(give)}` : 'the number is how many it takes'}</span></p>
       <div class="rgrid" style="--n:${R.res.length}">${R.res.map((r) => {
         const rt = rateFor(v, me, r);
         return `<button class="rpick${give === r ? ' on' : ''}" style="--rc:${rcol(r)}" data-act="bank-give" data-r="${r}" ${h[r] >= rt ? '' : 'disabled'}>${ric(r)}<b>${rt}</b><small>have ${h[r]}</small></button>`;
@@ -2260,11 +2282,11 @@ function sheetTrade(v) {
   const step = (side, r) => {
     const n = G.trade[side][r];
     const max = side === 'give' ? h[r] : 9;
-    return `<div class="stepper" style="--rc:${rcol(r)}">${ric(r)}<button data-act="step" data-side="${side}" data-r="${r}" data-d="-1" ${n > 0 ? '' : 'disabled'}>${icon('minus')}</button><b>${n}</b><button data-act="step" data-side="${side}" data-r="${r}" data-d="1" ${n < max ? '' : 'disabled'}>${icon('plus')}</button></div>`;
+    return `<div class="stepper" style="--rc:${rcol(r)}">${ric(r)}${side === 'give' ? `<i class="st-have">have<br>${h[r]}</i>` : ''}<button data-act="step" data-side="${side}" data-r="${r}" data-d="-1" ${n > 0 ? '' : 'disabled'}>${icon('minus')}</button><b>${n}</b><button data-act="step" data-side="${side}" data-r="${r}" data-d="1" ${n < max ? '' : 'disabled'}>${icon('plus')}</button></div>`;
   };
   const ready = total(G.trade.give) > 0 && total(G.trade.want) > 0 && R.res.every((r) => !(G.trade.give[r] && G.trade.want[r]));
   const hot = s.kind === 'local' && s.hotseat;
-  return `<h2>Trade</h2>${tabs}
+  return `<h2>Trade</h2>${tabs}${tradeGuide(v)}
     <div class="trade-cols"><div><p class="label">You give</p>${R.res.map((r) => step('give', r)).join('')}</div><div><p class="label">You want</p>${R.res.map((r) => step('want', r)).join('')}</div></div>
     ${hot
     ? `<p class="label">Shake on it with</p><div class="deal-with">${v.players.map((q, j) => (j === me ? '' : `<button class="btn" style="--pc:${colorHex(q.color)}" data-act="deal" data-j="${j}" ${ready ? '' : 'disabled'}><i class="dot"></i>${esc(q.name)}</button>`)).join('')}</div>`
@@ -2724,6 +2746,38 @@ const ACTIONS = {
   },
   'close-sheet': () => closeSheet(),
   'trade-tab': (el) => { G.tradeTab = el.dataset.tab; renderSheet(view(), true); },
+  // "What are you trading for?": fill in the trade from what that build still needs
+  'trade-goal': (el) => {
+    const v = view();
+    const k = el.dataset.k;
+    if (G.goal === k) { G.goal = null; renderSheet(v, true); return; }
+    G.goal = k;
+    const h = v.players[v.me].hand;
+    const cost = pieceCost(k);
+    const miss = missingFor(cost, h);
+    if (!miss.length) {
+      toast(`You can already build a ${esc(pieceName(k))}. Close this and tap <b>Build</b>.`);
+      renderSheet(v, true);
+      return;
+    }
+    // spare = what you hold beyond this build's cost
+    const spare = (r) => (h[r] || 0) - (cost[r] || 0);
+    if (G.tradeTab === 'supply') {
+      const get = miss.map(([r]) => r).find((r) => v.bank[r] > 0) || null;
+      const give = R.res.filter((r) => r !== get && spare(r) >= rateFor(v, v.me, r)).sort((a, b) => spare(b) - spare(a))[0] || null;
+      G.bankGet = get;
+      G.bankGive = give;
+      if (!give) toast(`Not enough spare cards to trade with the supply yet. Try <b>With crews</b>.`);
+    } else {
+      G.trade.want = emptyHand(R);
+      for (const [r, n] of miss) G.trade.want[r] = n;
+      G.trade.give = emptyHand(R);
+      const extra = R.res.filter((r) => spare(r) > 0 && !G.trade.want[r]).sort((a, b) => spare(b) - spare(a));
+      let owed = miss.reduce((a, [, n]) => a + n, 0);
+      for (const r of extra) { const n = Math.min(spare(r), owed); G.trade.give[r] = n; owed -= n; if (!owed) break; }
+    }
+    renderSheet(v, true);
+  },
   'bank-give': (el) => { G.bankGive = G.bankGive === el.dataset.r ? null : el.dataset.r; if (G.bankGet === G.bankGive) G.bankGet = null; renderSheet(view(), true); },
   'bank-get': (el) => { G.bankGet = G.bankGet === el.dataset.r ? null : el.dataset.r; renderSheet(view(), true); },
   'bank-go': async () => {

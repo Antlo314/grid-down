@@ -1362,3 +1362,24 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .st-help ul { margin: 6px 0 10px; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .st-help .btn { width: 100%; }
 .st-sub { margin: -6px 0 2px; font-size: 12px; color: var(--muted); }
+
+/* trade guide: your cards, the supply, what each build needs */
+.tg { margin: 4px 0 6px; }
+.tg .label { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.tg-note { font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.tg-hand { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 6px; }
+.tg-r { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 2px; border-radius: 10px; background: var(--panel2); border: 1px solid color-mix(in srgb, var(--rc) 45%, transparent); }
+.tg-r .ric, .tg-r svg { width: 20px; height: 20px; color: var(--rc); }
+.tg-r b { font-size: 18px; line-height: 1.1; }
+.tg-r small { font-size: 10px; color: #c5ccd6; }
+.tg-r em { font-style: normal; font-size: 9.5px; color: var(--muted); }
+.tg-r.need { box-shadow: 0 0 0 2px var(--rc); }
+.tg-goals { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.tg-goal { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 8px 10px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tg-goal b { font-size: 13px; }
+.tg-goal small { font-size: 11px; color: #ffb4a8; line-height: 1.25; }
+.tg-goal.ready small { color: #7ee89a; }
+.tg-goal small svg { width: 12px; height: 12px; vertical-align: -2px; }
+.tg-goal.on { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber); background: rgba(255,176,32,.08); }
+.tg-cost { display: flex; flex-wrap: wrap; gap: 3px; }
+.stepper .st-have { font-style: normal; font-size: 9px; line-height: 1.1; color: var(--muted); min-width: 14px; text-align: center; }
