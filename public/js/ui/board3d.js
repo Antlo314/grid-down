@@ -371,7 +371,7 @@ class Board3D {
     if (!r.getContext()) throw new Error('no WebGL');
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.05;
+    r.toneMappingExposure = 0.86;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.shadowMap.autoUpdate = false;
@@ -390,11 +390,11 @@ class Board3D {
     this.scene = scene;
     const pmrem = new THREE.PMREMGenerator(r);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.32;
+    scene.environmentIntensity = 0.2;
     pmrem.dispose();
 
-    scene.add(new THREE.HemisphereLight(0xb7c8ff, 0x2b231d, 1.0));
-    const moon = new THREE.DirectionalLight(0xdfe6ff, 2.1);
+    scene.add(new THREE.HemisphereLight(0xb7c8ff, 0x2b231d, 0.65));
+    const moon = new THREE.DirectionalLight(0xdfe6ff, 1.9);
     moon.position.set(-5.5, 11, 7);
     moon.castShadow = true;
     moon.shadow.mapSize.set(2048, 2048);
@@ -786,9 +786,43 @@ class Board3D {
     return this.mat(`team-${kind}-${hex}`, () => {
       const c = new THREE.Color(hex);
       if (kind === 'flag') return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.45, roughness: 0.6, side: THREE.DoubleSide });
-      if (kind === 'route') return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.28, roughness: 0.55 });
+      if (kind === 'route') return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.45, roughness: 0.5 });
       return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.22, roughness: 0.5, metalness: 0.1 });
     });
+  }
+
+  // The camp / stronghold model repainted in a crew's color: the texture keeps its
+  // light and shade, the color comes from the crew, with a little glow so it reads at night.
+  paint(obj, hex) {
+    if (!obj) return obj;
+    obj.traverse((o) => {
+      if (!o.isMesh) return;
+      const src = o.material;
+      o.material = this.mat(`paint-${src.uuid}-${hex}`, () => {
+        const m = src.clone();
+        const c = new THREE.Color(hex);
+        m.color = c;
+        m.emissive = c.clone();
+        m.emissiveIntensity = 0.16;
+        m.roughness = 0.55;
+        m.metalness = 0.05;
+        m.onBeforeCompile = (sh) => {
+          sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', [
+            '#ifdef USE_MAP',
+            '  vec4 texel = texture2D( map, vMapUv );',
+            '  float lum = dot( texel.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );',
+            '  vec3 shade = vec3( clamp( 0.3 + lum * 1.5, 0.0, 1.2 ) );',
+            '  diffuseColor.rgb *= mix( shade, texel.rgb, 0.12 );',
+            '  diffuseColor.a *= texel.a;',
+            '#endif',
+          ].join('\n'));
+        };
+        m.customProgramCacheKey = () => 'crew-paint';
+        return m;
+      });
+      o.castShadow = true;
+    });
+    return obj;
   }
 
   flag(hex, height, size) {
@@ -818,12 +852,12 @@ class Board3D {
     const glow = this.glow(hex, 1.0, 0.32);
     glow.position.y = 0.008;
     grp.add(base, glow);
-    const m = this.place('piece-camp', { footprint: 0.44 });
+    const m = this.paint(this.place('piece-camp', { footprint: 0.5 }), hex);
     if (m) { m.position.y = 0.05; grp.add(m); }
     const f = this.flag(hex, 0.44, 0.17);
     f.position.set(0.13, 0.05, -0.1);
     grp.add(f);
-    const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0xffa84a, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0xffa84a, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
     lamp.scale.setScalar(0.16);
     lamp.position.set(0, 0.13, 0);
     grp.add(lamp);
@@ -839,7 +873,7 @@ class Board3D {
     warm.position.y = 0.008;
     team.position.y = 0.01;
     grp.add(base, warm, team);
-    const m = this.place('piece-stronghold', { footprint: 0.62 });
+    const m = this.paint(this.place('piece-stronghold', { footprint: 0.62 }), hex);
     if (m) { m.position.y = 0.05; grp.add(m); }
     const f = this.flag(hex, 0.9, 0.24);
     f.position.set(0.25, 0.04, -0.2);
@@ -857,7 +891,7 @@ class Board3D {
     const bx = B.x * U;
     const bz = B.y * U;
     const len = Math.hypot(bx - ax, bz - az);
-    const m = new THREE.Mesh(this.routeGeo || (this.routeGeo = new THREE.BoxGeometry(1, 0.07, 0.11).translate(0, 0.035, 0)), this.teamMat(hex, 'route'));
+    const m = new THREE.Mesh(this.routeGeo || (this.routeGeo = new THREE.BoxGeometry(1, 0.09, 0.14).translate(0, 0.045, 0)), this.teamMat(hex, 'route'));
     m.scale.x = len * 0.6;
     m.position.set((ax + bx) / 2, TOP, (az + bz) / 2);
     m.rotation.y = -Math.atan2(bz - az, bx - ax);
