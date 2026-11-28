@@ -8,7 +8,7 @@ import { boardSVG, tileBackSVG } from './ui/boardView.js';
 import { createRoller } from './ui/rollDie.js';
 import { icon } from './ui/icons.js';
 import { resArt, cardArt, bonusArt, backArt, keyArt, miniCard } from './ui/art.js';
-import { sfx, unlock, setMusic, duck, audio, setSfxOn, setMusicOn, setVolume } from './ui/sound.js'; // AUDIO-WIRED
+import { sfx, unlock, setMusic, audio, setSfxOn, setMusicOn, setVolume, playCue, speak, stopSpeech } from './ui/sound.js'; // AUDIO-WIRED
 import { $, esc, store, toast, vibrate, copyText } from './ui/dom.js';
 import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
@@ -172,6 +172,7 @@ function soundControls() {
   return `<div class="snd">
     <button class="btn" data-act="sfx-toggle">${icon(a.sfx ? 'sound' : 'mute')} Sound effects: ${a.sfx ? 'on' : 'off'}</button>
     <button class="btn" data-act="music-toggle">${icon(a.music ? 'sound' : 'mute')} Music: ${a.music ? 'on' : 'off'}</button>
+    <button class="btn" data-act="hints-toggle">${icon(hintsOn() ? 'sound' : 'mute')} Spoken hints: ${hintsOn() ? 'on' : 'off'}</button>
     <label class="snd-vol"><span>Volume</span><input type="range" min="0" max="100" step="5" value="${Math.round(a.vol * 100)}" data-vol aria-label="Volume"></label>
   </div>`;
 }
@@ -759,7 +760,66 @@ function paint(v = SHOW.shown || view()) {
   renderSheet(v);
   renderCover(v);
   renderCoach(v);
+  armHint(v);
 }
+
+// ------------------------------------------------------------------ spoken hints
+// If it's your move and nothing happens for a while, the narrator says what to do.
+// One line per step, never more often than every 30 seconds. Off in the menu ("Spoken hints").
+const HINTS_KEY = 'gd.hints';
+const hintsOn = () => store.get(HINTS_KEY) !== '0';
+const HINT = { idleMs: 20000, gapMs: 30000, id: '', key: null, timer: 0, lastAt: -1e9, said: new Set() };
+
+function hintFor(v) {
+  if (!v || v.status !== 'playing') return null;
+  if (v.phase === 'discard') return v.discard && v.discard[v.me] !== undefined ? 'discard' : null;
+  if (!myTurn(v)) return null;
+  switch (v.phase) {
+    case 'order': return G.rollThrown ? null : 'order';
+    case 'layout': return 'layout';
+    case 'setup': return v.setup.need === 'camp' ? 'setup-camp' : 'setup-route';
+    case 'roll': return G.mode ? null : 'roll';
+    case 'raiders': return 'raiders';
+    case 'steal': return 'steal';
+    case 'main': {
+      if (G.mode || (G.sheet && G.sheet.type !== 'cards')) return null;
+      if (leftoverMoves(v).length) return 'build';
+      return total(v.players[v.me].hand) >= 4 && !HINT.said.has(`trade:${v.round}`) ? 'trade' : 'end';
+    }
+    default: return null;
+  }
+}
+
+function armHint(v) {
+  const s = sess();
+  const quiet = !hintsOn() || !audio().sfx || TOUR.on || (s && s.tutorial) || S.screen !== 'game' || SHOW.busy || G.coverFor || (G.build && G.build.big);
+  const key = quiet ? null : hintFor(v);
+  const id = key ? `${key}:${v.phase}:${v.turn}:${v.round}:${v.seq}` : '';
+  if (id === HINT.id) return;
+  HINT.id = id;
+  HINT.key = key;
+  clearTimeout(HINT.timer);
+  if (key) HINT.timer = setTimeout(sayHint, HINT.idleMs);
+}
+
+function sayHint() {
+  const id = HINT.id;
+  if (!id || !HINT.key || S.screen !== 'game' || document.hidden) return;
+  if (HINT.said.has(id)) return;
+  const now = performance.now();
+  if (now - HINT.lastAt < HINT.gapMs) { HINT.timer = setTimeout(sayHint, HINT.gapMs - (now - HINT.lastAt)); return; }
+  HINT.said.add(id);
+  if (HINT.key === 'trade') { const v = view(); if (v) HINT.said.add(`trade:${v.round}`); }
+  HINT.lastAt = now;
+  speak('hints', HINT.key);
+}
+
+// Any tap or key restarts the wait.
+['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => {
+  if (!HINT.id) return;
+  clearTimeout(HINT.timer);
+  HINT.timer = setTimeout(sayHint, HINT.idleMs);
+}, { capture: true, passive: true }));
 
 // ------------------------------------------------------------------ first-game tips
 //
@@ -858,8 +918,9 @@ function autoSheet(v) {
     if (!G.overShown) {
       G.overShown = true;
       G.sheet = { type: 'over' };
-      duck(4);
-      setTimeout(() => ((v.winner === me || (sess() && sess().hotseat)) ? sfx.win() : sfx.lose()), 200);
+      const won = v.winner === me || (sess() && sess().hotseat);
+      playCue(won ? 'win' : 'lose');
+      setTimeout(() => (won ? sfx.win() : sfx.lose()), 200);
     }
     return;
   }
@@ -1120,11 +1181,12 @@ function buildSounds(b, n) {
   if (n > 2) sfx.shuffle();
   for (let k = 0; k < n; k += n > 6 ? 2 : 1) {
     later(pace(k * P.tileGap + P.dropMs * 0.8), on(() => sfx.place()));
-    if (n <= 6) later(pace(k * P.tileGap + P.dropMs + P.flipMs * 0.4), on(() => sfx.flip()));
+    if (n <= 6) later(pace(k * P.tileGap + P.dropMs + P.flipMs * 0.2), on(() => sfx.flipTile()));
   }
   if (!b.numbers) return;
   later(pace(P.tokensAt + 100), on(() => sfx.deal()));
-  later(pace(P.raidersAt + P.raidersMs * 0.6), on(() => sfx.build()));
+  later(pace(P.raidersAt + P.raidersMs * 0.6), on(() => sfx.raidersMove(0.8)));
+  later(pace(P.raidersAt + P.raidersMs + 150), on(() => sfx.cityReady()));
 }
 
 // Turn one move's events into what plays on screen.
@@ -1211,6 +1273,7 @@ function present(prev, v, ev) {
         lands.push(() => {
           stamp(wrap, `<img src="${window.GD_UI || 'assets/ui/'}splash-raid.webp" alt=""><b>RAID!</b>`, 'raid', pace(PACE.seven) + 300);
           sfx.raid();
+          playCue('raid', { dip: 0.2, level: 0.9 });
           vibrate([70, 50, 70]);
         });
         break;
@@ -1250,6 +1313,7 @@ function present(prev, v, ev) {
       case 'raiders':
         plan.post += pace(PACE.raiders);
         lands.push(() => {
+          sfx.raidersMove(e.p === me ? 1 : 0.7);
           G.flash = new Set([e.hex]);
           later(1200, () => { G.flash = new Set(); G.boardKey = ''; paint(); });
         });
@@ -1407,6 +1471,7 @@ function present(prev, v, ev) {
         break;
       case 'bonus':
         lands.push(() => {
+          if (e.p !== null) sfx.bonus(e.p === me ? 1 : 0.6);
           if (e.p !== null) toast(`${R.bonuses[e.kind] ? miniCard(bonusArt(R, e.kind), 'tcard') : ''} ${nameOf(v, e.p)} has the <b>${esc(R.bonuses[e.kind] ? R.bonuses[e.kind].name : 'bonus')}</b>`);
         });
         break;
@@ -1417,6 +1482,7 @@ function present(prev, v, ev) {
         if (e.p !== me) lands.push(() => sfx.tap());
         break;
       case 'turn':
+        if (e.p !== me) lands.push(() => sfx.whoosh(0.35));
         if (e.p === me) {
           lands.push(() => {
             sfx.turn();
@@ -2530,6 +2596,7 @@ const ACTIONS = {
   home: () => exitToHome(),
   'sfx-toggle': () => { setSfxOn(!audio().sfx); soundRefresh(); sfx.click(); },
   'music-toggle': () => { setMusicOn(!audio().music); soundRefresh(); },
+  'hints-toggle': () => { store.set(HINTS_KEY, hintsOn() ? '0' : '1'); if (!hintsOn()) { stopSpeech(); HINT.id = ''; clearTimeout(HINT.timer); } soundRefresh(); },
   voice: async () => {
     const st = voiceSnapshot();
     if (!st.joined) await joinVoice();
@@ -2589,7 +2656,7 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
+const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
 
 const NO_CLICK = new Set(['end-confirm', 'decline', 'bank-go', 'roll']); // these have their own sounds
 

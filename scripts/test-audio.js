@@ -9,6 +9,7 @@ let bad = 0;
 const check = (ok, msg) => { if (!ok) { bad++; console.error('FAIL', msg); } };
 
 const sound = read('public/js/ui/sound.js');
+const main = read('public/js/main.js');
 const pick = (name) => [...sound.match(new RegExp(`const ${name} = \\{([^}]*)\\}`))[1].matchAll(/(\w+):\s*'([^']+)'/g)];
 const sfxFiles = pick('SFX_FILES'); const musicFiles = pick('MUSIC_FILES');
 check(sfxFiles.length >= 16, `expected at least 16 sfx, found ${sfxFiles.length}`);
@@ -25,6 +26,28 @@ for (const [, key, f] of musicFiles) {
 }
 check(fs.existsSync(path.join(root, 'public/assets/audio/LICENSES.md')), 'LICENSES.md missing');
 
+// music cues, the wind bed, the intro's narration and scene sounds, and the spoken hints
+const cueFiles = pick('CUE_FILES');
+check(cueFiles.length === 4, `expected 4 music cues, found ${cueFiles.length}`);
+const sizeOk = (rel, limit) => {
+  const p = path.join(root, 'public/assets/audio', rel);
+  check(fs.existsSync(p), `missing ${rel}`);
+  if (fs.existsSync(p)) check(fs.statSync(p).size < limit, `${rel} is ${fs.statSync(p).size} bytes (limit ${limit})`);
+};
+for (const [, , f] of cueFiles) sizeOk(`music/${f}.mp3`, 600_000);
+sizeOk(`music/${sound.match(/GAME_BED = \{ file: '([^']+)'/)[1]}.mp3`, 300_000);
+const intro = read('public/js/ui/intro.js');
+const introNames = [...intro.matchAll(/(?:bed|vo): '([^']+)'/g)].map((m) => m[1]).concat('logo_slam');
+check(introNames.length === 11, `expected 5 beds + 5 lines + logo in the intro, found ${introNames.length}`);
+for (const n of introNames) sizeOk(`intro/${n}.mp3`, 100_000);
+const hintBody = main.slice(main.indexOf('function hintFor('), main.indexOf('function armHint('));
+const hintNames = new Set([...hintBody.matchAll(/return [^;]*/g)].flatMap((m) => [...m[0].matchAll(/'([a-z-]+)'/g)].map((x) => x[1])));
+for (const n of ['order', 'layout', 'setup-camp', 'setup-route', 'roll', 'build', 'trade', 'end', 'raiders', 'steal', 'discard']) {
+  check(hintNames.has(n), `hint '${n}' is never said`);
+  sizeOk(`hints/${n}.mp3`, 50_000);
+}
+check(main.includes("'hints-toggle'") && main.includes("'gd.hints'"), 'spoken hints toggle missing');
+
 // every sfx.<name> used in the game exists on the manager
 const used = new Set([...read('public/js/main.js').matchAll(/\bsfx\.(\w+)\(/g)].map((m) => m[1]));
 const defined = new Set([...sound.match(/export const sfx = \{([\s\S]*?)\n\};/)[1].matchAll(/(\w+):/g)].map((m) => m[1]));
@@ -33,7 +56,6 @@ check(/sfx\[e\.what/.test(read('public/js/main.js')), 'build events not wired');
 for (const n of ['route', 'camp', 'stronghold']) check(defined.has(n), `sfx.${n} not defined`);
 
 // settings + music wiring
-const main = read('public/js/main.js');
 for (const needle of ["setMusic('menu')", "setMusic('game')", 'sfx-toggle', 'music-toggle', 'data-vol', 'sfx.endTurn()', 'sfx.draw(', 'sfx.card(', 'sfx.lose()']) check(main.includes(needle), `main.js missing: ${needle}`);
 for (const needle of ["'gd.sfx'", "'gd.music'", "'gd.vol'", 'linearRampToValueAtTime']) check(sound.includes(needle), `sound.js missing: ${needle}`);
 

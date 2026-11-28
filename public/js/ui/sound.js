@@ -4,6 +4,8 @@
 //  - Music crossfades between the menu theme and the in-game ambient loop.
 //  - "Sound effects" and "Music" toggles + a volume level are saved in localStorage.
 //  - If a file is missing or can't decode, the old tiny synthesized beeps are used instead.
+//  - Cues are one-shot music (intro score, raid sting, victory, defeat) that dip the loop under them.
+//  - Speech (intro narration, idle hints) plays on its own bus and dips the music while it talks.
 
 const BASE = 'assets/audio/';
 const SFX_FILES = {
@@ -11,9 +13,14 @@ const SFX_FILES = {
   draw: 'draw_card', card: 'play_card', raid: 'raiders_alarm', steal: 'steal', trade: 'trade_accepted',
   declined: 'trade_declined', turn: 'your_turn', endTurn: 'end_turn', click: 'button_click', win: 'victory', lose: 'defeat',
   shuffle: 'card_shuffle', deal: 'card_deal', place: 'tile_place',
+  flipTile: 'tile_flip', cityReady: 'city_ready', raidersMove: 'raiders_move', bonus: 'bonus', whoosh: 'whoosh',
 };
 const MUSIC_FILES = { menu: 'menu_theme', game: 'ambient_loop' };
-const SFX_LEVEL = { click: 0.55, gain: 0.9, dice: 1, raid: 0.9, win: 0.95, lose: 0.95, place: 0.6, deal: 0.8 };
+const CUE_FILES = { intro: 'intro_score', raid: 'raid_sting', win: 'victory', lose: 'defeat' };
+const GAME_BED = { file: 'wind_loop', level: 0.32 }; // wind under the in-game loop
+const SFX_LEVEL = { click: 0.5, gain: 0.85, dice: 1, raid: 0.8, win: 0.9, lose: 0.9, place: 0.7, deal: 0.8, flipTile: 0.6, whoosh: 0.5, cityReady: 0.85, raidersMove: 0.8, bonus: 0.85 };
+const SPEECH_LEVEL = 1.1;
+const SPEECH_DIP = 0.4; // music level while someone is speaking
 const MUSIC_LEVEL = 0.7;
 const FADE = 1.8; // seconds, music crossfade
 
@@ -37,7 +44,7 @@ export function setVolume(v) {
 }
 
 // ---- engine ----------------------------------------------------------------
-let ctx = null; let master = null; let sfxBus = null; let musicBus = null;
+let ctx = null; let master = null; let sfxBus = null; let musicBus = null; let speechBus = null;
 const buffers = {}; const loading = {}; const failed = {};
 let want = null;          // music track the screen wants ('menu' | 'game' | null)
 let cur = null;           // { name, src, gain } currently audible track
@@ -49,6 +56,7 @@ function build() {
     master = ctx.createGain(); master.gain.value = vol * vol; master.connect(ctx.destination);
     sfxBus = ctx.createGain(); sfxBus.connect(master);
     musicBus = ctx.createGain(); musicBus.gain.value = MUSIC_LEVEL; musicBus.connect(master);
+    speechBus = ctx.createGain(); speechBus.gain.value = SPEECH_LEVEL; speechBus.connect(master);
     return true;
   } catch { ctx = null; return false; }
 }
@@ -107,10 +115,20 @@ function syncMusic() {
     if ((musicOn ? want : null) !== name || (cur && cur.name === name)) return;
     const t = ctx.currentTime;
     const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + FADE);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(trackLevel(), t + FADE);
     src.connect(g).connect(musicBus); src.start();
     fadeOut(cur, FADE);
-    cur = { name, src, gain: g };
+    const tr = { name, src, gain: g, extra: [] };
+    cur = tr;
+    if (name === 'game') {
+      load('music', GAME_BED.file).then((b) => {
+        if (!b || cur !== tr) return;
+        const s2 = ctx.createBufferSource(); s2.buffer = b; s2.loop = true;
+        const g2 = ctx.createGain(); g2.gain.value = GAME_BED.level;
+        s2.connect(g2).connect(g); s2.start();
+        tr.extra.push(s2);
+      });
+    }
   });
 }
 function fadeOut(tr, secs) {
@@ -118,14 +136,88 @@ function fadeOut(tr, secs) {
   const t = ctx.currentTime;
   tr.gain.gain.cancelScheduledValues(t); tr.gain.gain.setValueAtTime(tr.gain.gain.value, t);
   tr.gain.gain.linearRampToValueAtTime(0, t + secs);
-  try { tr.src.stop(t + secs + 0.05); } catch { /* already stopped */ }
+  [tr.src, ...(tr.extra || [])].forEach((s) => { try { s.stop(t + secs + 0.05); } catch { /* already stopped */ } });
 }
+
+// ---- cues: one-shot music over (or instead of) the loop -------------------------------------
+// dip 0 silences the loop while the cue plays (intro, win, lose); 0.25 keeps it underneath (raid).
+let cue = null;
+const trackLevel = () => (cue ? cue.dip : 1);
+function setTrackLevel(secs) {
+  if (!cur || !ctx) return;
+  const t = ctx.currentTime;
+  cur.gain.gain.cancelScheduledValues(t); cur.gain.gain.setValueAtTime(cur.gain.gain.value, t);
+  cur.gain.gain.linearRampToValueAtTime(trackLevel(), t + secs);
+}
+export function playCue(name, { dip = 0, level = 1 } = {}) {
+  if (!musicOn || !build()) return;
+  const file = CUE_FILES[name];
+  if (!file) return;
+  load('music', file).then((buf) => {
+    if (!buf || !ctx || !musicOn || ctx.state === 'closed') return; // a cue started on the unlocking tap plays as soon as sound resumes
+    if (cue) { const old = cue; cue = null; fadeOut(old, 0.4); }
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + 0.05);
+    src.connect(g).connect(musicBus); src.start();
+    const me = { name, src, gain: g, dip };
+    cue = me;
+    setTrackLevel(0.4);
+    src.onended = () => { if (cue === me) { cue = null; setTrackLevel(2.5); } };
+  });
+}
+export function stopCue(secs = 0.8) {
+  if (!cue) return;
+  const old = cue; cue = null;
+  fadeOut(old, secs);
+  setTrackLevel(secs + 1);
+}
+
+// ---- speech: intro narration and idle hints -------------------------------------------------
+let speech = null;
+export function speak(kind, name) {
+  if (!sfxOn || !build()) return Promise.resolve(0);
+  return load(kind, name).then((buf) => {
+    if (!buf || !ctx || ctx.state !== 'running' || !sfxOn) return 0;
+    stopSpeech();
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    src.connect(speechBus); src.start();
+    const me = { src };
+    speech = me;
+    applyMusicBed();
+    src.onended = () => { if (speech === me) { speech = null; applyMusicBed(); } };
+    return buf.duration * 1000;
+  });
+}
+export function stopSpeech() {
+  if (!speech) return;
+  try { speech.src.stop(); } catch { /* done */ }
+  speech = null;
+  applyMusicBed();
+}
+
+// One-off clips from another folder (the intro's scene sounds). Returns a stop() handle.
+export function playClip(kind, name, level = 1) {
+  if (!sfxOn || !build()) return null;
+  const buf = buffers[`${kind}/${name}`];
+  if (!buf) { load(kind, name); return null; }
+  const src = ctx.createBufferSource(); src.buffer = buf;
+  const g = ctx.createGain(); g.gain.value = level;
+  src.connect(g).connect(sfxBus); src.start();
+  return { stop: (secs = 0.4) => { const t = ctx.currentTime; g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + secs); try { src.stop(t + secs + 0.05); } catch { /* done */ } } };
+}
+// Decode files ahead of time (creates the audio context, which stays paused until a tap).
+export function preload(list) {
+  if (!build()) return;
+  list.forEach(([kind, name]) => load(kind, name));
+}
+export const clipMs = (kind, name) => { const b = buffers[`${kind}/${name}`]; return b ? b.duration * 1000 : 0; };
 
 // Lower the music for a moment (used under the win/lose sting).
 // Voice chat uses the same levels as Out Da Hood: almost full while the room
 // is in voice, and a deeper dip only while somebody is actually talking.
 let voiceBed = 'off'; // 'off' | 'room' | 'talk'
-const musicScale = () => (voiceBed === 'talk' ? 0.25 : voiceBed === 'room' ? 0.8 : 1);
+const musicScale = () => Math.min(voiceBed === 'talk' ? 0.25 : voiceBed === 'room' ? 0.8 : 1, speech ? SPEECH_DIP : 1);
 const musicLevel = () => MUSIC_LEVEL * musicScale();
 export function duck(secs = 4) {
   if (!ctx || !musicBus) return;
@@ -176,6 +268,7 @@ export const sfx = {
   declined: call('declined'), turn: call('turn'), endTurn: call('endTurn'), click: call('click'), win: call('win'), lose: call('lose'),
   shuffle: call('shuffle'), deal: call('deal'), place: call('place'),
   flip: (level) => playSfx('draw', level),
+  flipTile: call('flipTile'), cityReady: call('cityReady'), raidersMove: call('raidersMove'), bonus: call('bonus'), whoosh: call('whoosh'),
   // the opening die: rattling in your hand, then clacking off the table (synthesized, no file needed)
   rattle: () => { if (!sfxOn || !ctx) return; noise(0.035, { gain: 0.06, freq: 2400 + Math.random() * 1600 }); noise(0.03, { gain: 0.045, freq: 3200, at: 0.03 + Math.random() * 0.03 }); },
   clack: (s = 0.5) => { if (!sfxOn || !ctx) return; noise(0.03 + s * 0.03, { gain: 0.025 + s * 0.09, freq: 1800 + Math.random() * 1800 }); tone(900 + Math.random() * 500, 0.025, { type: 'square', gain: 0.008 + s * 0.02 }); },
@@ -231,5 +324,7 @@ const SYNTH = {
   shuffle: (l) => { for (let k = 0; k < 8; k++) tone(1800 + (k % 3) * 300, 0.03, { type: 'square', gain: 0.012, at: k * 0.04 }, l); },
   deal: (l) => { for (let k = 0; k < 3; k++) tone(1500, 0.04, { type: 'square', gain: 0.015, at: k * 0.1 }, l); },
   place: (l) => tone(150, 0.05, { type: 'triangle', gain: 0.03 }, l),
+  flipTile: (l) => tone(500, 0.06, { type: 'triangle', gain: 0.02 }, l),
+  bonus: (l) => { tone(784, 0.2, { gain: 0.05 }, l); tone(1175, 0.3, { gain: 0.04, at: 0.1 }, l); },
   lose: (l) => { [392, 330, 262, 196].forEach((n, k) => tone(n, 0.4, { type: 'triangle', gain: 0.05, at: k * 0.18 }, l)); },
 };

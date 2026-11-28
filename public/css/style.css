@@ -147,7 +147,11 @@ button { -webkit-user-select: none; user-select: none; }
 
 .home { min-height: 100vh; min-height: 100dvh; position: relative; overflow-x: hidden; }
 .keyart { position: fixed; inset: 0; z-index: 0; pointer-events: none; background: var(--bg); }
+.keyart picture { display: block; width: 100%; height: 100%; }
 .keyart img { width: 100%; height: 100%; object-fit: cover; object-position: center 40%; display: block; opacity: .9; }
+.keyart-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1.2s ease; display: none; }
+.keyart-vid.on { opacity: .9; }
+@media (max-aspect-ratio: 1/1) { .keyart-vid { display: block; } }
 .keyart::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7, 8, 11, .5), rgba(7, 8, 11, .12) 38%, rgba(7, 8, 11, .55) 70%, rgba(7, 8, 11, .9)); }
 .home > :not(.keyart), .lobby > :not(.keyart) { position: relative; z-index: 1; }
 .home-inner {
@@ -1213,6 +1217,8 @@ body.intro-on #netbar, body.intro-on #toasts { visibility: hidden; }
 }
 .in-img.on { opacity: 1; }
 .in-img.dim { opacity: .38; }
+.in-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .9s ease; pointer-events: none; background: transparent; }
+.in-vid.on { opacity: 1; }
 .in-vig { position: absolute; inset: var(--bar) 0; pointer-events: none;
   background: radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(0, 0, 0, .55) 100%), linear-gradient(0deg, rgba(0, 0, 0, .78) 0, rgba(0, 0, 0, 0) 38%); }
 .in-bar { position: absolute; left: 0; right: 0; height: var(--bar); background: #000; z-index: 2; transform: scaleY(0); transition: transform 1.2s cubic-bezier(.2, .7, .2, 1); }

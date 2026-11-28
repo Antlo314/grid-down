@@ -28,8 +28,16 @@ export const bonusArt = (R, kind) => pick(R.bonuses[kind] && R.bonuses[kind].art
 export const backArt = (kind) => artUrl(kind === 'radio' ? 'card-back-radio' : 'card-back-resource');
 
 // The title art behind the home screen and lobby: tall on phones, wide on wider screens.
+// On phones (portrait) a slow looping video of the ruined city plays over the still,
+// unless motion is turned down or the phone asks to save data.
+const motionOk = () => typeof window !== 'undefined' && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  && !(navigator.connection && navigator.connection.saveData)
+  && !!(window.matchMedia && window.matchMedia('(max-aspect-ratio: 1/1)').matches);
 export function keyArt() {
-  return `<picture class="keyart" aria-hidden="true"><source media="(min-aspect-ratio: 1/1)" srcset="${base()}keyart-wide.webp"><img src="${base()}keyart-tall.webp" alt="" decoding="async"></picture>`;
+  const vid = motionOk()
+    ? `<video class="keyart-vid" src="${base()}keyart-loop.mp4" autoplay muted loop playsinline preload="auto" disablepictureinpicture onplaying="this.classList.add('on')"></video>`
+    : '';
+  return `<div class="keyart" aria-hidden="true"><picture><source media="(min-aspect-ratio: 1/1)" srcset="${base()}keyart-wide.webp"><img src="${base()}keyart-tall.webp" alt="" decoding="async"></picture>${vid}</div>`;
 }
 
 // A little card picture for toasts, rules and lists (empty when there's no art).

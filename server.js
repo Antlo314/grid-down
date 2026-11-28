@@ -24,6 +24,7 @@ const TYPES = {
   '.webp': 'image/webp',
   '.glb': 'model/gltf-binary',
   '.mp3': 'audio/mpeg', // AUDIO-WIRED
+  '.mp4': 'video/mp4',
   '.pdf': 'application/pdf',
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json',
@@ -66,8 +67,20 @@ const server = http.createServer((req, res) => {
     if (!err && st.isDirectory()) file = path.join(file, 'index.html');
     fs.readFile(file, (err2, buf) => {
       if (err2) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      // Safari only plays video that can be fetched in parts (Range requests)
+      const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (m && (m[1] || m[2])) {
+        const size = buf.length;
+        let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+        let end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+        if (start >= size || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+        res.writeHead(206, { 'Content-Type': type, 'Cache-Control': 'no-cache', 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+        return res.end(req.method === 'HEAD' ? undefined : buf.subarray(start, end + 1));
+      }
       res.writeHead(200, {
-        'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        'Accept-Ranges': 'bytes',
+        'Content-Type': type,
         'Cache-Control': 'no-cache',
         'Content-Length': buf.length,
       });
