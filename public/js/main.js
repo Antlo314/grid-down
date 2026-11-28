@@ -143,7 +143,8 @@ function renderHome() {
       <div class="field"><span>Your face</span><div class="faces" role="radiogroup" aria-label="Your face">${CREWS.map((c) => `<button class="face-pick${myAvatar() === c ? ' on' : ''}" data-act="pick-face" data-c="${c}" role="radio" aria-checked="${myAvatar() === c}" aria-label="${c}" style="background-image:url(${crewUrl(c)})"></button>`).join('')}</div></div>
       ${invite ? `<button class="btn primary big" data-act="join-invite">${icon('wifi')} Join room ${esc(INVITE)}</button>` : ''}
       ${ONLINE_OK ? `
-      <button class="btn ${invite ? '' : 'primary big'}" data-act="street">${icon('chat')} Open lobby<small class="btn-sub">Meet people, find a game, or watch one</small></button>
+      <button class="btn ${invite ? '' : 'primary big'}" data-act="street">${icon('chat')} Open lobby</button>
+      <p class="home-sub">Meet people, find a game, or watch one.</p>
       <button class="btn" data-act="create">${icon('wifi')} Create online room</button>
       <div class="joinrow"><input id="code" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Room code"><button class="btn" data-act="join">Join</button></div>`
     : `<div class="note">${icon('wifi')}<span>Online rooms with a room code work on the live site. Here you can play Practice vs CPU or Pass &amp; play.</span></div>`}
@@ -2216,7 +2217,8 @@ function sheetBuild(v) {
       <div class="bpic">${pieceIcon(r.k, colorHex(p.color))}</div>
       <div class="binfo"><b>${r.name}</b><small>${r.pts}${r.k !== 'radio' ? `${r.pts ? ' · ' : ''}${r.left} left` : ''}</small>
         <div class="bcost">${r.free ? `<span class="free">FREE ×${v.freeRoutes}</span>` : costChips(pieceCost(r.k), h)}</div>
-        ${r.k === 'camp' && !r.spots && r.left > 0 ? '<small class="why">Build a route 2 streets out from your camps first.</small>' : ''}</div>
+        ${r.k === 'camp' && !r.spots && r.left > 0 ? '<small class="why">Build a route 2 streets out from your camps first.</small>' : ''}
+        ${no === 'Need cards' ? `<small class="why">Short ${missingFor(pieceCost(r.k), h).map(([q, n]) => `${n} ${rname(q)}`).join(' + ')}. Tap <b>Trade</b> to get them.</small>` : ''}</div>
       <button class="btn ${no ? '' : 'primary'}" data-act="pick-build" data-k="${r.k}" ${no ? 'disabled' : ''}>${no ? esc(no) : r.k === 'radio' ? 'Buy' : 'Build'}</button>
     </div>`;
   }).join('')}</div>`;
