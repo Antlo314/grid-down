@@ -32,7 +32,9 @@ const hub = createHub({
   now: () => clock,
   timers,
   log: () => {},
+  track: (k, p, v, r) => tracked.push({ k, p, v, r }),
 });
+const tracked = [];
 
 let rid = 0;
 function ask(conn, msg) {
@@ -129,6 +131,9 @@ while (full().status === 'playing' && moves < 8000) {
   if (!acted) advance(2000); // let the CPU crew take its turn
 }
 assert.equal(full().status, 'over', 'game finished');
+assert.equal(tracked.filter((e) => e.k === 'game_start').length, 1, 'analytics saw the game start');
+assert.equal(tracked.filter((e) => e.k === 'game_finish').length, 1, 'analytics saw the game finish once');
+assert.ok(tracked.find((e) => e.k === 'game_finish').p.rounds >= 1);
 assert.ok(rejoinDone && timeoutDone);
 const end = last(A, 'game').state;
 assert.equal(end.status, 'over');
