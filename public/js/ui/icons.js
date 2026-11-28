@@ -12,6 +12,7 @@ const P = {
   trade: '<path d="M4 8h13l-3.5-3.5"/><path d="M20 16H7l3.5 3.5"/>',
   radio: '<rect x="3" y="8" width="18" height="12.5" rx="2.2"/><path d="M7 8 17 3"/><circle cx="15.5" cy="14.2" r="2.6"/><path d="M6.5 12.2h4M6.5 15.6h4"/>',
   end: '<path d="M6 5.5v13l9-6.5z"/><path d="M18.5 5.5v13"/>',
+  heart: '<path d="M12 20.2S4 15.1 4 9.4a4.4 4.4 0 0 1 8-2.5 4.4 4.4 0 0 1 8 2.5c0 5.7-8 10.8-8 10.8z"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   sound: '<path d="M4 9.5v5h3.5l4.5 4V5.5l-4.5 4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18 6.5a7.6 7.6 0 0 1 0 11"/>',
   mute: '<path d="M4 9.5v5h3.5l4.5 4V5.5l-4.5 4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
