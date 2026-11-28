@@ -14,7 +14,7 @@
 import { PLAYER_COLORS, buildTopology, cleanAvatar } from './board.js';
 import { getRules } from './rules/index.js';
 
-export const STATE_VERSION = 3;
+export const STATE_VERSION = 4;
 
 class Oops extends Error {}
 const no = (msg) => { throw new Oops(msg); };
@@ -93,6 +93,7 @@ export function createGame(seats, opts = {}) {
     dice: null,
     order: null,      // the opening roll for who places first
     first: 0,         // who placed first (and so takes the first turn)
+    layout: null,     // { pile } the face-down zones still to be laid out
     setup: null,
     discard: null,
     stealFrom: null,
@@ -111,9 +112,9 @@ export function createGame(seats, opts = {}) {
     ev: [],
     log: [],
   };
-  makeBoard(s, R, T);
-  // Everyone watches the shuffled city get laid out before the first roll.
-  s.ev = [{ t: 'board', tiles: T.hexes.length, ports: T.ports.length }];
+  // With the opening roll, the winner lays the city out from a face-down pile; without it
+  // (tests, the walkthrough) the city comes ready-made.
+  makeBoard(s, R, T, opts.order === false);
   const deck = [];
   for (const [card, info] of Object.entries(R.cards)) for (let k = 0; k < info.count; k++) deck.push(card);
   s.deck = shuffle(s, deck);
@@ -121,11 +122,11 @@ export function createGame(seats, opts = {}) {
   if (opts.order === false) {
     startSetup(s, 0, []);
   } else {
-    // Like Catan: every crew rolls; the highest roll places first (ties roll again).
+    // Every crew rolls one die: the highest lays out the city and places first (ties roll again).
     s.phase = 'order';
     s.order = { rolls: s.players.map(() => null), queue: [...Array(n).keys()], round: 1 };
     s.turn = 0;
-    log(s, 'The grid is down. Every crew rolls: the highest roll places first.');
+    log(s, 'The grid is down. Every crew rolls a die: the highest lays out the city and places first.');
   }
   if (R.hooks.afterSetup) R.hooks.afterSetup(s, api(s));
   return s;
@@ -146,9 +147,18 @@ function startSetup(s, first, ev) {
   ev.push({ t: 'first', p: first });
 }
 
-function makeBoard(s, R, T) {
+function makeBoard(s, R, T, ready = true) {
   const zones = [];
   for (const [id, z] of Object.entries(R.zones)) for (let k = 0; k < z.count; k++) zones.push(id);
+  if (!ready) {
+    // The zones go into a shuffled face-down pile; nothing is on the table yet.
+    s.layout = { pile: shuffle(s, zones.slice()) };
+    s.tiles = Array(T.hexes.length).fill(null);
+    s.raiders = null;
+    const types = shuffle(s, R.ports.slice());
+    s.ports = T.ports.map((slot, i) => ({ edge: slot.edge, type: types[i] }));
+    return;
+  }
   let tiles = null;
   for (let attempt = 0; attempt < 3000 && !tiles; attempt++) {
     const order = shuffle(s, zones.slice());
@@ -165,6 +175,21 @@ function makeBoard(s, R, T) {
   s.raiders = lairs.length ? lairs[0] : 0;
   const types = shuffle(s, R.ports.slice());
   s.ports = T.ports.map((slot, i) => ({ edge: slot.edge, type: types[i] }));
+}
+
+// Every zone is down: the number tokens go on (no hot numbers side by side if it can be
+// helped) and the Raiders start on the Dead Zone.
+function numberTiles(s, R, T) {
+  const tiles = s.tiles.map((t) => ({ ...t }));
+  for (let attempt = 0; attempt < 3000; attempt++) {
+    const nums = shuffle(s, R.numbers.slice());
+    let k = 0;
+    tiles.forEach((t) => { t.num = t.res ? nums[k++] : 0; });
+    if (goodNumbers(tiles, T)) break;
+  }
+  s.tiles = tiles;
+  const lairs = tiles.flatMap((t, i) => (R.zones[t.zone].raiders ? [i] : []));
+  s.raiders = lairs.length ? lairs[0] : 0;
 }
 
 // No hot numbers (6/8) side by side, and no number next to itself.
@@ -560,17 +585,17 @@ const HANDLERS = {
     if (s.phase !== 'order' || !s.order) no('Not right now');
     if (s.turn !== i) no("It's not your roll");
     const o = s.order;
-    const d = [1 + randInt(s, 6), 1 + randInt(s, 6)];
+    const d = [1 + randInt(s, 6)];
     o.rolls[i] = d;
     s.dice = d;
-    log(s, `${nm(s, i)} rolled ${d[0] + d[1]}.`);
+    log(s, `${nm(s, i)} rolled ${d[0]}.`);
     ev.push({ t: 'dice', d, p: i, order: true });
     const k = o.queue.indexOf(i);
     if (k < o.queue.length - 1) {
       s.turn = o.queue[k + 1];
       return;
     }
-    const sums = o.queue.map((j) => o.rolls[j][0] + o.rolls[j][1]);
+    const sums = o.queue.map((j) => o.rolls[j].reduce((a, b) => a + b, 0));
     const top = Math.max(...sums);
     const tied = o.queue.filter((j, x) => sums[x] === top);
     if (tied.length > 1) {
@@ -583,7 +608,45 @@ const HANDLERS = {
       return;
     }
     log(s, `${nm(s, tied[0])} rolled highest.`);
+    if (s.layout) {
+      // The winner lays out the city: face-down zones, wherever they like.
+      s.phase = 'layout';
+      s.first = tied[0];
+      s.turn = tied[0];
+      s.dice = null;
+      log(s, `${nm(s, tied[0])} lays out the city, then places first.`);
+      ev.push({ t: 'first', p: tied[0], layout: true });
+      return;
+    }
     startSetup(s, tied[0], ev);
+  },
+
+  // Lay a face-down zone from the pile on an empty spot (all: the rest, shuffled at random).
+  PLACE_TILE(s, i, m, ev) {
+    if (s.phase !== 'layout' || !s.layout) no('Not right now');
+    if (s.turn !== i) no("It's not your turn to lay out the city");
+    const R = rulesOf(s);
+    const T = topoOf(s);
+    const empty = s.tiles.map((t, h) => (t ? -1 : h)).filter((h) => h >= 0);
+    let spots;
+    if (m.all) spots = shuffle(s, empty);
+    else {
+      if (!Number.isInteger(m.at) || s.tiles[m.at] !== null || m.at < 0 || m.at >= s.tiles.length) no('Pick an empty spot');
+      spots = [m.at];
+    }
+    for (const h of spots) {
+      const zone = s.layout.pile.pop();
+      s.tiles[h] = { zone, res: R.zones[zone].makes || null, num: null };
+    }
+    const done = !s.layout.pile.length;
+    const e = { t: 'board', p: i, tiles: spots, zones: spots.map((h) => s.tiles[h].zone), numbers: done };
+    ev.push(e);
+    if (!done) return;
+    numberTiles(s, R, T);
+    s.layout = null;
+    e.ports = T.ports.length;
+    log(s, `${nm(s, i)} laid out the city. The numbers are down and the Raiders sit on the ${R.zones[s.tiles[s.raiders].zone].name}.`);
+    startSetup(s, s.first, ev);
   },
 
   ROLL(s, i, m, ev) {
@@ -903,6 +966,7 @@ export function viewFor(s, pid) {
   delete v.rng;
   v.deckCount = s.deck.length;
   delete v.deck;
+  if (s.layout) v.layout = { left: s.layout.pile.length }; // still face down
   const me = s.players.findIndex((p) => p.id === pid);
   v.me = me;
   const open = s.status !== 'playing';
