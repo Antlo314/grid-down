@@ -241,6 +241,30 @@ function deadTokenTex() {
   return t;
 }
 
+// The resource badge over a zone: a solid disc in the resource's color with its icon in black,
+// the same icon the 2D board shows, so a zone reads at a glance whatever its building looks like.
+const badgeCache = new Map();
+function badgeTex(icon, color) {
+  const key = `${icon}|${color}`;
+  if (badgeCache.has(key)) return badgeCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.beginPath();
+  g.arc(64, 64, 58, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(8,9,13,.95)';
+  g.fill();
+  g.beginPath();
+  g.arc(64, 64, 52, 0, Math.PI * 2);
+  g.fillStyle = color;
+  g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  drawIcon(g, icon, 28, 28, 72, '#0b0c10', 2.6).then(() => { t.needsUpdate = true; onTexReady(); });
+  badgeCache.set(key, t);
+  return t;
+}
+
 const signCache = new Map();
 function signTex(R, type) {
   const key = `${R.id}|${type}`;
@@ -643,14 +667,15 @@ class Board3D {
 
   buildTiles(v, R, T) {
     const g = this.tileGroup;
-    for (const t of this.tiles || []) if (t) { t.rimMat.dispose(); t.tok.material.dispose(); }
+    for (const t of this.tiles || []) if (t) { t.rimMat.dispose(); t.tok.material.dispose(); if (t.badge) t.badge.material.dispose(); }
     for (const s of this.signs || []) s.material.dispose();
     g.clear();
     this.tokens = [];
+    this.badges = [];
     this.signs = [];
     this.tiles = [];
     const plateGeo = this.plateGeo || (this.plateGeo = new THREE.CylinderGeometry(PLATE_R, PLATE_R * 1.025, PLATE_H, 6, 1, false, Math.PI / 2).translate(0, PLATE_H / 2, 0));
-    const rimGeo = this.rimGeo || (this.rimGeo = hexRing(PLATE_R * 0.955, PLATE_R * 0.995).translate(0, PLATE_H + 0.003, 0));
+    const rimGeo = this.rimGeo || (this.rimGeo = hexRing(PLATE_R * 0.925, PLATE_R * 0.995).translate(0, PLATE_H + 0.003, 0));
     const side = this.mat('plate-side', () => new THREE.MeshStandardMaterial({ color: 0x1d2027, roughness: 0.95 }));
     const plateNoise = this.plateNoise || (this.plateNoise = noiseTex(3, 128, 60, 60));
 
@@ -668,7 +693,7 @@ class Board3D {
       }
       const z = R.zones[t.zone] || { color: '#888888', name: t.zone };
       const top = this.mat(`plate-${R.id}-${t.zone}`, () => new THREE.MeshStandardMaterial({
-        color: new THREE.Color(0x34373e).lerp(new THREE.Color(z.color), t.res ? 0.11 : 0.16),
+        color: new THREE.Color(0x34373e).lerp(new THREE.Color(z.color), t.res ? 0.3 : 0.16),
         map: plateNoise,
         roughness: 0.92,
       }));
@@ -681,7 +706,7 @@ class Board3D {
       plate.receiveShadow = true;
       grp.add(plate);
 
-      const rimMat = new THREE.MeshBasicMaterial({ color: z.color, transparent: true, opacity: 0.62 });
+      const rimMat = new THREE.MeshBasicMaterial({ color: z.color, transparent: true, opacity: 0.95, toneMapped: false });
       const rim = new THREE.Mesh(rimGeo, rimMat);
       grp.add(rim);
 
@@ -700,7 +725,16 @@ class Board3D {
       tok.userData = { x, z: y, pulse: 1 };
       g.add(tok);
       this.tokens.push(tok);
-      this.tiles.push({ grp, plate, rim, rimMat, model, tok, x, z: y, color: z.color, num: t.num, res: t.res, numbered });
+      // what the zone makes, floating over its building (above the number once it's on)
+      let badge = null;
+      if (t.res) {
+        badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex(z.icon, z.color), depthTest: false, depthWrite: false, transparent: true, fog: false, toneMapped: false }));
+        badge.renderOrder = 11;
+        badge.userData = { x, z: y, pulse: 1, tok };
+        g.add(badge);
+        this.badges.push(badge);
+      }
+      this.tiles.push({ grp, plate, rim, rimMat, model, tok, badge, x, z: y, color: z.color, num: t.num, res: t.res, numbered });
     });
     this.portObjs = [];
 
@@ -925,6 +959,7 @@ class Board3D {
       const held = v.raiders === i;
       if (t.res && t.numbered) t.tok.material.map = tokenTex(t.num, held);
       t.held = held;
+      if (t.badge) t.badge.material.opacity = held ? 0.45 : 1;
       if (!this.flashing.has(i)) t.rimMat.color.set(held ? '#ff3b3b' : t.color);
     });
   }
@@ -998,6 +1033,7 @@ class Board3D {
         t.tok.visible = true;
         t.tok.userData.pop = 1;
       }
+      if (t.badge) t.badge.visible = t.grp.visible;
     });
     if (this.raiders) {
       const q = b && b.numbers ? prog(P.raidersAt, P.raidersMs) : 1;
@@ -1057,8 +1093,10 @@ class Board3D {
         beam.material.opacity = 0.9 * (1 - k);
         t.rimMat.color.copy(color).lerp(new THREE.Color(0xffffff), 0.6 * (1 - k));
         t.tok.userData.pulse = 1 + 0.28 * Math.sin(Math.min(1, k * 2.2) * Math.PI);
+        if (t.badge) t.badge.userData.pulse = t.tok.userData.pulse;
         if (k >= 1) {
           t.tok.userData.pulse = 1;
+          if (t.badge) t.badge.userData.pulse = 1;
           this.fxGroup.remove(pulse, beam);
           pulse.material.dispose();
           beam.material.dispose();
@@ -1378,6 +1416,17 @@ class Board3D {
       const px = this.pxPerUnit(tok.position);
       const want = Math.min(52, Math.max(25, px * 0.46));
       tok.scale.setScalar(Math.max(0.0001, (want / px) * u.pulse * (u.pop ?? 1)));
+    }
+    // the badge sits on the number's spot; it rises to sit just above the number as that pops on
+    for (const b of this.badges || []) {
+      const u = b.userData;
+      b.position.copy(u.tok.position);
+      const px = this.pxPerUnit(b.position);
+      const tokPx = Math.min(52, Math.max(25, px * 0.46));
+      const want = tokPx * 0.78;
+      const up = u.tok.visible ? Math.min(1, u.tok.userData.pop ?? 1) : 0;
+      b.center.set(0.5, 0.5 - up * ((tokPx * 0.5 + want * 0.42) / want));
+      b.scale.setScalar(Math.max(0.0001, (want / px) * u.pulse));
     }
     for (const s of this.signs) {
       const u = s.userData;
