@@ -1,0 +1,41 @@
+// Audio sanity test: every sound the audio manager asks for exists, is small, and the wiring is in main.js.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+let bad = 0;
+const check = (ok, msg) => { if (!ok) { bad++; console.error('FAIL', msg); } };
+
+const sound = read('public/js/ui/sound.js');
+const pick = (name) => [...sound.match(new RegExp(`const ${name} = \\{([^}]*)\\}`))[1].matchAll(/(\w+):\s*'([^']+)'/g)];
+const sfxFiles = pick('SFX_FILES'); const musicFiles = pick('MUSIC_FILES');
+check(sfxFiles.length >= 16, `expected at least 16 sfx, found ${sfxFiles.length}`);
+check(musicFiles.length === 2, `expected 2 music tracks, found ${musicFiles.length}`);
+for (const [, key, f] of sfxFiles) {
+  const p = path.join(root, 'public/assets/audio/sfx', `${f}.mp3`);
+  check(fs.existsSync(p), `missing sfx ${f}.mp3 (${key})`);
+  if (fs.existsSync(p)) check(fs.statSync(p).size < 50_000, `${f}.mp3 is ${fs.statSync(p).size} bytes (limit 50000)`);
+}
+for (const [, key, f] of musicFiles) {
+  const p = path.join(root, 'public/assets/audio/music', `${f}.mp3`);
+  check(fs.existsSync(p), `missing music ${f}.mp3 (${key})`);
+  if (fs.existsSync(p)) check(fs.statSync(p).size < 2_000_000, `${f}.mp3 is ${fs.statSync(p).size} bytes (limit 2MB)`);
+}
+check(fs.existsSync(path.join(root, 'public/assets/audio/LICENSES.md')), 'LICENSES.md missing');
+
+// every sfx.<name> used in the game exists on the manager
+const used = new Set([...read('public/js/main.js').matchAll(/\bsfx\.(\w+)\(/g)].map((m) => m[1]));
+const defined = new Set([...sound.match(/export const sfx = \{([\s\S]*?)\n\};/)[1].matchAll(/(\w+):/g)].map((m) => m[1]));
+for (const n of used) check(defined.has(n), `main.js calls sfx.${n}() but the manager has no such sound`);
+check(/sfx\[e\.what/.test(read('public/js/main.js')), 'build events not wired');
+for (const n of ['route', 'camp', 'stronghold']) check(defined.has(n), `sfx.${n} not defined`);
+
+// settings + music wiring
+const main = read('public/js/main.js');
+for (const needle of ["setMusic('menu')", "setMusic('game')", 'sfx-toggle', 'music-toggle', 'data-vol', 'sfx.endTurn()', 'sfx.draw(', 'sfx.card(', 'sfx.lose()']) check(main.includes(needle), `main.js missing: ${needle}`);
+for (const needle of ["'gd.sfx'", "'gd.music'", "'gd.vol'", 'linearRampToValueAtTime']) check(sound.includes(needle), `sound.js missing: ${needle}`);
+
+if (bad) { console.error(`${bad} audio check(s) failed`); process.exit(1); }
+console.log(`audio ok: ${sfxFiles.length} sfx, ${musicFiles.length} music, ${used.size} sfx calls wired`);

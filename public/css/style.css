@@ -1129,3 +1129,8 @@ footer { text-align: center; color: #5d6574; font-size: 12px; letter-spacing: .0
 @media (max-height: 700px) { .tour-shot { height: 88px; } .tour-card p { font-size: 14px; } }
 @media (min-width: 640px) { .tour-shot { height: 150px; } }
 .tour-on .tour-tuck { display: none !important; }
+
+/* AUDIO-WIRED: sound & music settings */
+.snd { display: grid; gap: 10px; }
+.snd-vol { display: flex; align-items: center; gap: 12px; padding: 6px 4px; color: var(--muted, #b9b19f); font-size: 14px; }
+.snd-vol input[type=range] { flex: 1; accent-color: #ffb000; height: 28px; }

@@ -8,7 +8,7 @@ import { boardSVG, tileBackSVG } from './ui/boardView.js';
 import { createRoller } from './ui/rollDie.js';
 import { icon } from './ui/icons.js';
 import { resArt, cardArt, bonusArt, backArt, keyArt, miniCard } from './ui/art.js';
-import { sfx, unlock, isMuted, setMuted } from './ui/sound.js';
+import { sfx, unlock, setMusic, duck, audio, setSfxOn, setMusicOn, setVolume } from './ui/sound.js'; // AUDIO-WIRED
 import { $, esc, store, toast, vibrate, copyText } from './ui/dom.js';
 import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
@@ -115,6 +115,7 @@ const costWords = (cost) => R.res.filter((r) => cost[r]).map((r) => `${cost[r]} 
 
 function renderHome() {
   S.screen = 'home';
+  setMusic('menu');
   S.panel = null;
   R = getRules(S.map);
   const saved = loadSaved();
@@ -148,12 +149,28 @@ function renderHome() {
     <div class="home-links">
       <button class="link" data-act="rules">${icon('info')} How to play</button>
       <button class="link tour-link" data-act="tour-start">${icon('dice')} Walkthrough</button>
+      <button class="link" data-act="sound-panel">${icon('sound')} Sound</button>
     </div>
     <footer>A Lumen Labs game</footer>
   </div>
   <div id="home-sheet"></div>
 </main>`;
   renderHomePanel();
+}
+
+// Sound & music settings (saved in localStorage by the audio manager).
+function soundControls() {
+  const a = audio();
+  return `<div class="snd">
+    <button class="btn" data-act="sfx-toggle">${icon(a.sfx ? 'sound' : 'mute')} Sound effects: ${a.sfx ? 'on' : 'off'}</button>
+    <button class="btn" data-act="music-toggle">${icon(a.music ? 'sound' : 'mute')} Music: ${a.music ? 'on' : 'off'}</button>
+    <label class="snd-vol"><span>Volume</span><input type="range" min="0" max="100" step="5" value="${Math.round(a.vol * 100)}" data-vol aria-label="Volume"></label>
+  </div>`;
+}
+
+function soundRefresh() {
+  if (S.screen === 'game') renderSheet(view(), true);
+  else if (S.screen === 'home') renderHomePanel();
 }
 
 function renderHomePanel() {
@@ -184,6 +201,8 @@ function renderHomePanel() {
       <button class="btn primary big" data-act="start-pass">Start</button>`;
   } else if (S.panel === 'rules') {
     body = `<h2>How to play</h2>${tourButton()}${rulesHTML()}`;
+  } else if (S.panel === 'sound') {
+    body = `<h2>Sound &amp; music</h2><p class="muted">Saved on this device.</p>${soundControls()}`;
   }
   host.innerHTML = `<div class="sheet-bg" data-act="close-panel"></div><div class="sheet"><button class="iconbtn sheet-x" data-act="close-panel" aria-label="Close">${icon('x')}</button>${body}</div>`;
 }
@@ -370,6 +389,7 @@ function renderLobby() {
   const o = sess();
   if (!o || o.kind !== 'online') return;
   S.screen = 'lobby';
+  setMusic('menu');
   const room = o.room || { code: o.code, players: [], hostId: null };
   const isHost = room.hostId === o.pid;
   const host = room.players.find((p) => p.id === room.hostId);
@@ -434,6 +454,7 @@ function exitToHome() {
 function enterGame(s) {
   stopPresent();
   S.screen = 'game';
+  setMusic('game');
   R = rulesOf(s.view());
   G = freshG();
   if (s.kind === 'online' && s.chatLog) G.chat = s.chatLog;
@@ -678,7 +699,8 @@ function autoSheet(v) {
     if (!G.overShown) {
       G.overShown = true;
       G.sheet = { type: 'over' };
-      setTimeout(() => sfx.win(), 200);
+      duck(4);
+      setTimeout(() => ((v.winner === me || (sess() && sess().hotseat)) ? sfx.win() : sfx.lose()), 200);
     }
     return;
   }
@@ -1109,21 +1131,23 @@ function present(prev, v, ev) {
               G.sheet.flipped = false;
             } else {
               const c = cardInfo(e.card);
+              sfx.draw();
               toast(`${miniCard(cardArt(R, e.card), 'tcard') || icon(c.icon)} New card: <b>${esc(c.name)}</b>${c.effect === 'point' ? ` (+${c.points || 1} point)` : '. Ready next turn.'}`);
             }
           });
         } else {
           plan.post += pace(Math.round(PACE.buy * 0.6));
+          lands.push(() => sfx.draw(0.55));
           lands.push(() => lagIn(v, e.p, null, 1, 'cards'));
           after.push(() => fly(() => supplyEl('deck'), () => chipEl(e.p), backFace('radio'), { delay: 200, ms: 720, land: () => lagOut(v, e.p, null, 'cards') }));
         }
         break;
       case 'card':
-        if (e.p === me) break;
+        if (e.p === me) { after.push(() => sfx.card()); break; }
         plan.post += pace(PACE.card);
         after.push(() => {
           const c = cardInfo(e.card);
-          sfx.flip();
+          sfx.card(0.7);
           spotlight({
             html: `${radioFace(e.card)}<div class="fxspot-txt"><b>${esc(c.name)}</b><small>${esc(c.text)}</small></div>`,
             caption: `<i class="dot" style="--pc:${colorHex(v.players[e.p].color)}"></i>${nameOf(v, e.p)} played`,
@@ -1159,7 +1183,7 @@ function present(prev, v, ev) {
         lands.push(() => {
           G.newest = e;
           later(1300, () => { if (G.newest === e) { G.newest = null; G.boardKey = ''; } });
-          if (e.what === 'stronghold') sfx.light(); else sfx.build();
+          sfx[e.what === 'stronghold' ? 'stronghold' : e.what === 'camp' ? 'camp' : 'route'](e.p === me ? 1 : 0.6);
         });
         if (!e.setup && !(e.what === 'route' && e.free)) after.push(() => flyCost(v, e.p, R.pieces[e.what] && R.pieces[e.what].cost));
         if (e.got && total(e.got)) {
@@ -1177,7 +1201,7 @@ function present(prev, v, ev) {
         break;
       }
       case 'bank':
-        lands.push(() => lagIn(v, e.p, e.get));
+        lands.push(() => { if (e.p !== me) sfx.trade(0.4); lagIn(v, e.p, e.get); });
         after.push(() => {
           for (let c = 0; c < e.rate; c++) fly(() => (e.p === me ? handTile(e.give) : chipEl(e.p)), () => supplyEl(e.give), resFace(e.give), { delay: c * 60, ms: 520, cls: 'spent' });
           fly(() => supplyEl(e.get), resSpot(v, e.p, e.get), resFace(e.get), { delay: 320, ms: 600, land: () => lagOut(v, e.p, e.get) });
@@ -1191,6 +1215,7 @@ function present(prev, v, ev) {
             if (give[r]) lagIn(v, e.b, r, give[r]);
             if (want[r]) lagIn(v, e.a, r, want[r]);
           });
+          if (e.a !== me && e.b !== me) sfx.trade(0.4);
           if (e.a === me || e.b === me) {
             sfx.trade();
             toast(`${icon('trade')} Deal done`);
@@ -1227,7 +1252,7 @@ function present(prev, v, ev) {
         });
         break;
       case 'nodeal':
-        if (e.p === me) lands.push(() => toast('No takers on that one'));
+        lands.push(() => { sfx.declined(e.p === me ? 1 : 0.5); if (e.p === me) toast('No takers on that one'); });
         break;
       case 'offer':
         if (e.p !== me) lands.push(() => sfx.tap());
@@ -2008,7 +2033,7 @@ function sheetMenu(v) {
     <div class="menu-list">
       <button class="btn" data-act="rules">${icon('info')} How to play</button>
       ${s.kind === 'local' ? `<button class="btn" data-act="tour-start">${icon('dice')} Walkthrough</button>` : ''}
-      <button class="btn" data-act="sound">${icon(isMuted() ? 'mute' : 'sound')} Sound: ${isMuted() ? 'off' : 'on'}</button>
+      ${soundControls()}
       <button class="btn" data-act="tips">${icon('info')} Tips for new players: ${tipsOn() ? 'on' : 'off'}</button>
       ${hasWebGL() && !B3.failed ? `<button class="btn" data-act="view">${icon(want3D() ? 'cube' : 'map')} Board: ${want3D() ? '3D city' : 'flat map'}</button>` : ''}
       ${s.kind === 'local' && !s.hotseat ? `<button class="btn" data-act="speed">${icon('bolt')} CPU speed: ${s.speed > 1 ? 'fast' : 'normal'}</button>` : ''}
@@ -2227,10 +2252,12 @@ const ACTIONS = {
     if (v && leftoverMoves(v).length) { openSheet('end'); return; }
     G.mode = null;
     G.skipFree = false;
+    sfx.endTurn();
     return send({ type: 'END_TURN' });
   },
   'end-keep': () => closeSheet(),
   'end-confirm': async () => {
+    sfx.endTurn();
     G.mode = null;
     G.skipFree = false;
     closeSheet();
@@ -2275,7 +2302,7 @@ const ACTIONS = {
     if (r.ok) { resetDrafts(); closeSheet(); }
   },
   accept: async () => { const v = view(); const r = await send({ type: 'ACCEPT', id: v.trade && v.trade.id }); if (r.ok) closeSheet(); },
-  decline: async () => { const v = view(); await send({ type: 'DECLINE', id: v.trade && v.trade.id }); G.sheet = null; paint(); },
+  decline: async () => { sfx.declined(); const v = view(); await send({ type: 'DECLINE', id: v.trade && v.trade.id }); G.sheet = null; paint(); },
   play: async (el) => {
     const card = el.dataset.card;
     const fx = cardInfo(card).effect;
@@ -2337,7 +2364,9 @@ const ACTIONS = {
     startLocal(next);
   },
   home: () => exitToHome(),
-  sound: () => { setMuted(!isMuted()); unlock(); renderSheet(view(), true); },
+  'sfx-toggle': () => { setSfxOn(!audio().sfx); soundRefresh(); sfx.click(); },
+  'music-toggle': () => { setMusicOn(!audio().music); soundRefresh(); },
+  'sound-panel': () => { S.panel = 'sound'; renderHomePanel(); },
   speed: () => { const s = sess(); s.speed = s.speed > 1 ? 1 : 2.2; renderSheet(view(), true); },
   'leave-game': () => { G.sheet = { type: 'menu', confirm: true }; renderSheet(view(), true); },
   'leave-confirm': () => exitToHome(),
@@ -2385,7 +2414,9 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sound', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off']);
+const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off']);
+
+const NO_CLICK = new Set(['end-confirm', 'decline', 'bank-go', 'roll']); // these have their own sounds
 
 document.addEventListener('click', (e) => {
   unlock();
@@ -2402,6 +2433,7 @@ document.addEventListener('click', (e) => {
   if (SHOW.busy && S.screen === 'game' && !FREE_ACTS.has(act) && !act.startsWith('tour')) { e.preventDefault(); return; }
   const fn = ACTIONS[act];
   if (fn) {
+    if (!NO_CLICK.has(act)) sfx.click();
     e.preventDefault();
     fn(el, e);
   }
@@ -2420,6 +2452,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  if (e.target.dataset && e.target.dataset.vol !== undefined) { setVolume(Number(e.target.value) / 100); return; }
   if (e.target.id === 'name') store.set('gd.name', e.target.value.trim().slice(0, 14));
   if (e.target.id === 'code') e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   if (e.target.dataset && e.target.dataset.pass !== undefined) S.pass[Number(e.target.dataset.pass)] = e.target.value;
