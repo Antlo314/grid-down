@@ -118,19 +118,22 @@ function portBadge(R, T, port, slot) {
 }
 
 // One zone tile, centered on 0,0. i picks the city-block layout.
-export function tileSVG(R, t, i, { held = false, flash = false } = {}) {
+// build: { tile, token } delays (ms) while the city is being laid out at the start.
+export function tileSVG(R, t, i, { held = false, flash = false, build = null } = {}) {
   const z = R.zones[t.zone] || { color: '#888', icon: 'box', name: '' };
   const dead = !t.res;
   const poly = hexPoints(0, 0, HEX_SIZE * 0.9);
-  return `<polygon class="tile-base" points="${poly}"/>
+  const body = `<polygon class="tile-base" points="${poly}"/>
 ${blocksSVG(i)}
 <polygon class="tile-tint" points="${poly}" fill="url(#g-${t.zone})"/>
 ${dead ? `<polygon points="${poly}" fill="url(#hazard)"/>` : ''}
 ${held ? `<polygon class="tile-held" points="${poly}"/>` : ''}
 ${flash ? `<polygon class="tile-flash" points="${poly}" fill="${held ? '#ff3b3b' : z.color}"/>` : ''}
 <polygon class="tile-rim" points="${poly}" stroke="${z.color}"/>
-${zoneIcon(z.icon, z.color)}
-${dead ? `<text class="dz" y="18">${z.name.toUpperCase()}</text>` : chip(t.num, held)}`;
+${zoneIcon(z.icon, z.color)}`;
+  const mark = dead ? `<text class="dz" y="18">${z.name.toUpperCase()}</text>` : chip(t.num, held);
+  if (!build) return `${body}\n${mark}`;
+  return `<g class="b-tile" style="--bd:${Math.round(build.tile)}ms">${body}</g><g class="b-mark" style="--bd:${Math.round(build.token)}ms">${mark}</g>`;
 }
 
 // Crew pieces, centered on their spot.
@@ -146,17 +149,25 @@ export function boardSVG(v, ui = {}) {
   const T = topoOf(v);
   const M = mapParts(T);
   const flash = ui.flash || new Set();
-  const out = [`<svg class="board" viewBox="${M.viewBox}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="City map">`, defsFor(R), M.ring, M.streets];
+  // Laying out the city at the start: each piece's animation is delayed to its moment, less
+  // the time already gone (so a redraw mid-way picks up where it was).
+  const b = ui.build;
+  const at = (ms) => ms - b.el;
+  const out = [`<svg class="board${b ? ' building' : ''}" viewBox="${M.viewBox}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="City map">`, defsFor(R), M.ring, M.streets];
 
   // zones
   v.tiles.forEach((t, i) => {
     const h = T.hexes[i];
     const held = v.raiders === i;
-    out.push(`<g class="tile t-${t.zone}${flash.has(i) ? ' hit' : ''}${held ? ' held' : ''}" transform="translate(${f(h.x)},${f(h.y)})">${tileSVG(R, t, i, { held, flash: flash.has(i) })}</g>`);
+    const build = b ? { tile: at(b.order[i] * b.plan.tileGap), token: at(b.plan.tokensAt + b.order[i] * b.plan.tokenGap) } : null;
+    out.push(`<g class="tile t-${t.zone}${flash.has(i) ? ' hit' : ''}${held ? ' held' : ''}" transform="translate(${f(h.x)},${f(h.y)})">${tileSVG(R, t, i, { held, flash: flash.has(i), build })}</g>`);
   });
 
   // trading posts
-  v.ports.forEach((port, k) => out.push(portBadge(R, T, port, T.ports[k])));
+  v.ports.forEach((port, k) => {
+    const badge = portBadge(R, T, port, T.ports[k]);
+    out.push(b ? badge.replace('<g class="port">', `<g class="port b-port" style="--bd:${Math.round(at(b.plan.portsAt + b.portOrder[k] * b.plan.portGap))}ms">`) : badge);
+  });
 
   // light from camps and strongholds
   const lights = [];
@@ -198,7 +209,8 @@ export function boardSVG(v, ui = {}) {
 
   // the Raiders
   const rh = T.hexes[v.raiders];
-  out.push(`<g class="raiders" transform="translate(${f(rh.x)},${f(rh.y - 13)})">${raidersSVG()}</g>`);
+  const raiders = b ? `<g class="b-raiders" style="--bd:${Math.round(at(b.plan.raidersAt))}ms">${raidersSVG()}</g>` : raidersSVG();
+  out.push(`<g class="raiders" transform="translate(${f(rh.x)},${f(rh.y - 13)})">${raiders}</g>`);
 
   // things you can tap
   const hl = [];

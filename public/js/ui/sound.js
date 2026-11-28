@@ -65,6 +65,7 @@ export const sfx = {
   // cards: dealt out, flipped over, a deck shuffled
   deal() { for (let k = 0; k < 3; k++) noise(0.04, { at: k * 0.07, gain: 0.035, freq: 3200 }); },
   flip() { noise(0.07, { gain: 0.05, freq: 2600 }); tone(520, 0.06, { type: 'triangle', gain: 0.025, at: 0.03 }); },
+  place() { noise(0.035, { gain: 0.04, freq: 900 }); tone(150, 0.05, { type: 'triangle', gain: 0.03 }); },
   shuffle() { for (let k = 0; k < 10; k++) noise(0.03, { at: k * 0.034, gain: 0.03, freq: 2300 + (k % 3) * 500 }); },
   error() { tone(160, 0.16, { type: 'square', gain: 0.04 }); },
   trade() { tone(740, 0.08, { gain: 0.05 }); tone(587, 0.12, { gain: 0.05, at: 0.08 }); },

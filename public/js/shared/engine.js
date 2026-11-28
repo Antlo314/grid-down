@@ -111,6 +111,8 @@ export function createGame(seats, opts = {}) {
     log: [],
   };
   makeBoard(s, R, T);
+  // Everyone watches the shuffled city get laid out before the first roll.
+  s.ev = [{ t: 'board', tiles: T.hexes.length, ports: T.ports.length }];
   const deck = [];
   for (const [card, info] of Object.entries(R.cards)) for (let k = 0; k < info.count; k++) deck.push(card);
   s.deck = shuffle(s, deck);

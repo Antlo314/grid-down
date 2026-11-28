@@ -77,6 +77,17 @@ function path(start, len) {
   console.log('ok  roll');
 }
 
+// A new game starts by laying the city out in front of everyone (the screen shows it, the
+// server and CPUs wait for it).
+{
+  const s = createGame(seats, { seed: 3 });
+  assert.deepEqual(s.ev, [{ t: 'board', tiles: TOPO.hexes.length, ports: TOPO.ports.length }]);
+  assert.deepEqual(viewFor(s, 'b').ev, s.ev);
+  const r = act(s, 'a', { type: 'ROLL_ORDER' });
+  assert.ok(!r.state.ev.some((e) => e.t === 'board'), 'only before the first move');
+  console.log('ok  a new city is laid out before the first roll');
+}
+
 // The opening roll: every crew rolls in seat order, the highest places first (a tie at the
 // top rolls again), setup goes around from them and back, and they take the first turn.
 {

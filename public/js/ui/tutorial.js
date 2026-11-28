@@ -22,6 +22,7 @@ export function buildTutorial() {
   const opening = act(createGame(seats, { rules: 'base', seed: 20260 }), TOUR_VIEWER, { type: 'ROLL_ORDER' }).state;
   opening.ev = [];
   const setup = createGame(seats, { rules: 'base', seed: 20260, order: false });
+  setup.ev = []; // the walkthrough skips laying out the city
 
   // Let the CPU logic place both crews' camps and routes to get a finished set-up.
   let s = setup;
@@ -91,7 +92,7 @@ export const TOUR_STEPS = [
   {
     id: 'board', state: 'roll', target: '#g-board', place: 'top',
     title: 'The city: zones and numbers',
-    text: () => 'Each hex is a <b>zone</b>. Gas Stations make Fuel, Junkyards Parts, Reservoirs Water, Gardens Food and Substations Power. The number on it is the dice roll that makes it pay out. 6 and 8 come up most; the red <b>Dead Zone</b> makes nothing and is where the Raiders start. The small signs around the edge are <b>trading posts</b>.',
+    text: () => 'The city is shuffled and laid out fresh every game. Each hex is a <b>zone</b>. Gas Stations make Fuel, Junkyards Parts, Reservoirs Water, Gardens Food and Substations Power. The number on it is the dice roll that makes it pay out. 6 and 8 come up most; the red <b>Dead Zone</b> makes nothing and is where the Raiders start. The small signs around the edge are <b>trading posts</b>.',
   },
   {
     id: 'hand', state: 'main', target: '#g-hand', place: 'top',

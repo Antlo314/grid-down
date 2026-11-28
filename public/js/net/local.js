@@ -69,7 +69,9 @@ export class LocalGame {
     return { ok: true };
   }
 
-  schedule() {
+  // shown: the screen has already finished showing the last move (it was skipped), so a
+  // CPU only takes its moment to think.
+  schedule(shown = false) {
     clearTimeout(this.timer);
     const s = this.state;
     if (s.status !== 'playing') return;
@@ -78,9 +80,14 @@ export class LocalGame {
       if (!p.isBot) continue;
       const move = botAction(s, p.id);
       if (!move) continue;
-      this.timer = setTimeout(() => this.apply(p.id, move), botDelay(s, move) / this.speed);
+      this.timer = setTimeout(() => this.apply(p.id, move), botDelay(s, move, shown) / this.speed);
       return;
     }
+  }
+
+  // The player skipped the city being laid out: a CPU waiting on it can go now.
+  nudge() {
+    this.schedule(true);
   }
 
   save() {
@@ -113,11 +120,11 @@ function shuffleSeats(seats) {
 
 // CPU pacing: the screen finishes showing the last move (dice, flying cards...), then
 // the CPU takes a moment to "think", long enough to follow along without dragging.
-function botDelay(s, move) {
+function botDelay(s, move, shown = false) {
   let think = 850;
   if (s.phase === 'setup') think = 750;
   if (s.phase === 'order') think = 600;
   if (move.type === 'ROLL' || move.type === 'ROLL_ORDER') think += 150;
   if (move.type === 'ACCEPT' || move.type === 'DECLINE') think = 1100;
-  return think + animMs(s.ev);
+  return think + (shown ? 0 : animMs(s.ev));
 }

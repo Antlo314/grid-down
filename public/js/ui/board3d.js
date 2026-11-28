@@ -482,6 +482,7 @@ class Board3D {
     }
     this.syncPieces(v, T);
     this.syncRaiders(v, T);
+    this.setBuild(ui.build || null);
     this.syncHeld(v);
     this.syncFlash(ui.flash || new Set());
     this.setSpots(ui.mode, ui.spots || []);
@@ -596,32 +597,35 @@ class Board3D {
         map: plateNoise,
         roughness: 0.92,
       }));
+      // one group per zone (plate, rim, buildings), so it can be set down as one piece
+      const grp = new THREE.Group();
+      grp.position.set(x, 0, y);
+      g.add(grp);
       const plate = new THREE.Mesh(plateGeo, [side, top, side]);
-      plate.position.set(x, 0, y);
       plate.castShadow = true;
       plate.receiveShadow = true;
-      g.add(plate);
+      grp.add(plate);
 
       const rimMat = new THREE.MeshBasicMaterial({ color: z.color, transparent: true, opacity: 0.62 });
       const rim = new THREE.Mesh(rimGeo, rimMat);
-      rim.position.set(x, 0, y);
-      g.add(rim);
+      grp.add(rim);
 
       const r = rng(i * 7919 + 17);
       const name = zoneModel(R, t.zone);
       let model = this.place(name, { footprint: 0.86 });
       if (!model) model = this.blockModel(z.color, i);
-      model.position.set(x, PLATE_H, y);
+      model.position.set(0, PLATE_H, 0);
       model.rotation.y = [0, Math.PI / 6, -Math.PI / 6][Math.floor(r() * 3)];
-      g.add(model);
+      grp.add(model);
 
       const tok = new THREE.Sprite(new THREE.SpriteMaterial({ map: t.res ? tokenTex(t.num, false) : deadTokenTex(), depthTest: false, depthWrite: false, transparent: true, fog: false }));
       tok.renderOrder = 10;
       tok.userData = { x, z: y, pulse: 1 };
       g.add(tok);
       this.tokens.push(tok);
-      this.tiles.push({ plate, rim, rimMat, model, tok, x, z: y, color: z.color, num: t.num, res: t.res });
+      this.tiles.push({ grp, plate, rim, rimMat, model, tok, x, z: y, color: z.color, num: t.num, res: t.res });
     });
+    this.portObjs = [];
 
     // trading posts
     v.ports.forEach((port, k) => {
@@ -638,13 +642,14 @@ class Board3D {
         post.rotation.y = Math.atan2(-px, -pz);
         g.add(post);
       }
-      const docks = stripGeometry([[px, pz, A.x * U, A.y * U], [px, pz, B.x * U, B.y * U]], 0.028, 0.006, 0.12);
-      g.add(new THREE.Mesh(docks, this.mat('dock', () => new THREE.MeshBasicMaterial({ map: dashTex(), color: 0x7c8494, transparent: true, opacity: 0.55, depthWrite: false }))));
+      const docks = new THREE.Mesh(stripGeometry([[px, pz, A.x * U, A.y * U], [px, pz, B.x * U, B.y * U]], 0.028, 0.006, 0.12), this.mat('dock', () => new THREE.MeshBasicMaterial({ map: dashTex(), color: 0x7c8494, transparent: true, opacity: 0.55, depthWrite: false })));
+      g.add(docks);
       const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: signTex(R, port.type), depthTest: false, depthWrite: false, transparent: true, fog: false }));
       sign.renderOrder = 9;
       sign.userData = { x: px, z: pz };
       g.add(sign);
       this.signs.push(sign);
+      this.portObjs.push({ post, docks, sign });
     });
   }
 
@@ -833,7 +838,7 @@ class Board3D {
       z = from.z + (to.z - from.z) * e;
       y = TOP + Math.sin(k * Math.PI) * 0.9;
     }
-    r.obj.position.set(x, y, z);
+    r.obj.position.set(x, y + (r.drop || 0), z);
     r.obj.rotation.y = this.controls.getAzimuthalAngle();
   }
 
@@ -844,6 +849,56 @@ class Board3D {
       t.held = held;
       if (!this.flashing.has(i)) t.rimMat.color.set(held ? '#ff3b3b' : t.color);
     });
+  }
+
+  // ---------------------------------------------------------------- laying out the city
+
+  // build: { t0, order[hex], portOrder[port], plan } while a new city is being set down in
+  // front of everyone (see boardPlan in shared/pace.js); null puts every piece in place.
+  setBuild(b) {
+    const key = b ? `${b.t0}` : '';
+    if (key === this.buildKey) return;
+    this.buildKey = key;
+    this.build = b;
+    if (b) this.animate(Math.max(0, b.plan.total - (now() - b.t0)) + 120);
+    this.applyBuild(b ? now() - b.t0 : Infinity);
+  }
+
+  // Where every zone, number, trading post and the Raiders are `el` ms into the layout.
+  applyBuild(el) {
+    const b = this.build;
+    const P = b && b.plan;
+    const prog = (start, dur) => (P ? Math.max(0, Math.min(1, (el - start) / dur)) : 1);
+    const pop = (q) => (q >= 1 ? 1 : q <= 0 ? 0 : 1 + 2.4 * (q - 1) ** 3 + 1.4 * (q - 1) ** 2);
+    (this.tiles || []).forEach((t, i) => {
+      const p = prog(P ? b.order[i] * P.tileGap : 0, P ? P.tileMs : 1);
+      const e = ease(p);
+      t.grp.visible = p > 0;
+      t.grp.position.y = (1 - bounce(p)) * 1.5;
+      t.grp.rotation.set((1 - e) * 0.55, (1 - e) * 0.7, (1 - e) * -0.35);
+      t.grp.scale.setScalar(0.72 + 0.28 * e);
+      const q = prog(P ? P.tokensAt + b.order[i] * P.tokenGap : 0, P ? P.tokenMs : 1);
+      t.tok.visible = q > 0;
+      t.tok.userData.pop = pop(q);
+    });
+    (this.portObjs || []).forEach((o, k) => {
+      const q = prog(P ? P.portsAt + (b.portOrder[k] || 0) * P.portGap : 0, P ? P.portMs : 1);
+      if (o.post) {
+        if (o.post.userData.s0 === undefined) o.post.userData.s0 = o.post.scale.x;
+        o.post.visible = q > 0;
+        o.post.scale.setScalar(o.post.userData.s0 * Math.max(0.001, pop(q)));
+      }
+      o.docks.visible = q > 0;
+      o.sign.visible = q > 0;
+      o.sign.userData.pop = pop(q);
+    });
+    if (this.raiders) {
+      const q = prog(P ? P.raidersAt : 0, P ? P.raidersMs : 1);
+      this.raiders.obj.visible = q > 0;
+      this.raiders.drop = (1 - bounce(q)) * 1.6;
+    }
+    if (b && el >= P.total) this.build = null;
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   // ---------------------------------------------------------------- effects
@@ -1214,14 +1269,15 @@ class Board3D {
       tok.position.set(u.x + dx * 0.5, PLATE_H + 0.3, u.z + dz * 0.5);
       const px = this.pxPerUnit(tok.position);
       const want = Math.min(52, Math.max(25, px * 0.46));
-      tok.scale.setScalar((want / px) * u.pulse);
+      tok.scale.setScalar(Math.max(0.0001, (want / px) * u.pulse * (u.pop ?? 1)));
     }
     for (const s of this.signs) {
       const u = s.userData;
       s.position.set(u.x, 0.78, u.z);
       const px = this.pxPerUnit(s.position);
       const w = Math.min(64, Math.max(40, px * 0.62));
-      s.scale.set(w / px, (w / px) * (112 / 256), 1);
+      const k = Math.max(0.0001, s.userData.pop ?? 1);
+      s.scale.set((w / px) * k, (w / px) * (112 / 256) * k, 1);
     }
     if (this.raiders) {
       const k = this.raiders.from === null ? 1 : Math.min(1, (now() - this.raiders.t0) / 600);
@@ -1242,6 +1298,7 @@ class Board3D {
     const t = now();
     const moving = this.controls.update();
     this.anims = this.anims.filter((fn) => fn(t));
+    if (this.build) this.applyBuild(t - this.build.t0);
     this.billboards();
     const pulsing = this.pulseSpots(t);
     if (this.anims.length) this.renderer.shadowMap.needsUpdate = true;

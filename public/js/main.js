@@ -2,7 +2,7 @@
 
 import { PLAYER_COLORS, colorHex, BOT_NAMES } from './shared/board.js';
 import { rulesOf, topoOf, campSpotsFor, routeSpotsFor, strongholdSpotsFor, canPay, total, rateFor, emptyHand } from './shared/engine.js';
-import { PACE } from './shared/pace.js';
+import { PACE, boardPlan } from './shared/pace.js';
 import { getRules, listRules } from './shared/rules/index.js';
 import { boardSVG } from './ui/boardView.js';
 import { icon } from './ui/icons.js';
@@ -77,7 +77,7 @@ function freshG() {
     mode: null, sheet: null, lastSeq: null, flash: new Set(), newest: null, zoom: false,
     diceUp: false, chat: [], unread: 0, viewerShown: null, coverFor: null,
     // cards still flying in: the counts on screen wait for them to land
-    lag: { hand: {}, chips: {}, cards: {} }, orderShow: false, bannerText: null, pick: null,
+    lag: { hand: {}, chips: {}, cards: {} }, orderShow: false, bannerText: null, pick: null, build: null,
     trade: { give: emptyHand(R), want: emptyHand(R) }, tradeTab: 'supply', bankGive: null, bankGet: null,
     discard: emptyHand(R), drop: [], market: null, logTab: 'log', boardKey: '', sheetKey: '', busy: false,
     skipFree: false, overShown: false,
@@ -201,7 +201,7 @@ function rulesHTML() {
   const knight = Object.values(R.cards).find((c) => c.effect === 'knight');
   return `<div class="rules">
   <p class="lead"><b>${esc(R.name)}.</b> A solar storm took out the power across the city. Crews race to rebuild. First to <b>${R.winPoints} points</b> gets the grid back on and runs the city. ${esc(R.blurb)}</p>
-  <h3>The city</h3><ul class="zones">${zones}</ul>
+  <h3>The city</h3><p>Every game the zones, their numbers and the trading posts are shuffled and laid out in front of everyone.</p><ul class="zones">${zones}</ul>
   <h3>Your turn</h3>
   <ol>
     <li><b>Roll.</b> Every zone with that number pays the crews around it: ${P.camp.yield} card per ${lower(P.camp.name)}, ${P.stronghold.yield} per ${lower(P.stronghold.name)}. You can play a ${esc(lower(R.cardName))} first.</li>
@@ -464,9 +464,15 @@ function updateGame() {
   if (!v) return;
   R = rulesOf(v);
   if (G.lastSeq === null) {
-    // First look at this game (or a walkthrough step): just show it.
     G.lastSeq = v.seq;
     SHOW.queue = [];
+    // A brand-new game: lay the shuffled city out in front of everyone first.
+    if (v.seq === 0 && !s.tutorial && (v.ev || []).some((e) => e.t === 'board')) {
+      SHOW.queue.push({ v, viewer: s.me });
+      pump();
+      return;
+    }
+    // Otherwise (a game already going, a walkthrough step): just show it.
     showView(v, s.me);
     return;
   }
@@ -590,7 +596,7 @@ function autoSheet(v) {
 // Taps on the game wait until a move has played out. The CPUs and the server wait the
 // same amounts (shared/pace.js), so the screen keeps up with the game.
 
-const SHOW = { queue: [], busy: false, shown: null, timers: [], gen: 0 };
+const SHOW = { queue: [], busy: false, shown: null, timers: [], gen: 0, skip: null };
 
 function stopPresent() {
   SHOW.gen++;
@@ -599,7 +605,9 @@ function stopPresent() {
   SHOW.queue = [];
   SHOW.busy = false;
   SHOW.shown = null;
+  SHOW.skip = null;
   clearFx();
+  if (G) G.build = null;
 }
 
 // A timer that dies with the game (or walkthrough step) it was set for.
@@ -627,22 +635,27 @@ function pump() {
   const s = sess();
   // Pass & play changing hands: the person who moved still sees their dice land, then the
   // next person gets the cover before anything of theirs shows.
-  const handOff = s && s.kind === 'local' && s.hotseat && viewer !== G.viewerShown;
-  let plan = prev ? present(prev, v, v.ev || []) : { pre: 0, post: 0 };
+  const handOff = s && s.kind === 'local' && s.hotseat && G.viewerShown !== null && viewer !== G.viewerShown;
+  let plan = present(prev, v, v.ev || []);
   if (handOff) plan = { pre: plan.pre, before: plan.before, post: 0, land: () => { G.diceUp = false; } };
   const gen = SHOW.gen;
+  let done = false;
   const land = () => {
     SHOW.shown = v;
     if (plan.land) plan.land();
     paint(v);
   };
   const finish = () => {
-    if (gen !== SHOW.gen) return;
+    if (gen !== SHOW.gen || done) return;
+    done = true;
     SHOW.busy = false;
+    SHOW.skip = null;
     if (plan.finish) plan.finish();
     showView(v, viewer);
     pump();
   };
+  // Some moments can be cut short (laying out the city): Skip jumps to the end.
+  SHOW.skip = plan.skippable ? () => { if (plan.skip) plan.skip(); finish(); } : null;
   if (plan.before) plan.before();
   if (!plan.pre && !plan.post) {
     if (plan.land) land();
@@ -765,10 +778,54 @@ function produceFlights(v, e) {
   return out;
 }
 
+// The order a new city is laid out in: the outer ring of zones first, around each ring
+// (like the number spiral in Catan), into the middle; the trading posts around the edge.
+function buildLayout(v) {
+  const T = topoOf(v);
+  const n = T.hexes.length;
+  const cx = T.hexes.reduce((a, h) => a + h.x, 0) / n;
+  const cy = T.hexes.reduce((a, h) => a + h.y, 0) / n;
+  const near = T.hexes.map(() => []);
+  for (let a = 0; a < n; a++) {
+    for (let b = a + 1; b < n; b++) {
+      if (T.hexes[a].v.filter((x) => T.hexes[b].v.includes(x)).length >= 2) { near[a].push(b); near[b].push(a); }
+    }
+  }
+  let mid = 0;
+  T.hexes.forEach((h, i) => { if (Math.hypot(h.x - cx, h.y - cy) < Math.hypot(T.hexes[mid].x - cx, T.hexes[mid].y - cy)) mid = i; });
+  const ring = Array(n).fill(-1);
+  ring[mid] = 0;
+  for (const q = [mid]; q.length;) {
+    const a = q.shift();
+    for (const b of near[a]) if (ring[b] < 0) { ring[b] = ring[a] + 1; q.push(b); }
+  }
+  // counterclockwise from the top
+  const turn = (x, y) => (Math.PI * 2.5 - Math.atan2(y - cy, x - cx)) % (Math.PI * 2);
+  const seq = [...Array(n).keys()].sort((a, b) => ring[b] - ring[a] || turn(T.hexes[a].x, T.hexes[a].y) - turn(T.hexes[b].x, T.hexes[b].y));
+  const order = [];
+  seq.forEach((h, k) => { order[h] = k; });
+  const pseq = T.ports.map((p, k) => k).sort((a, b) => turn(T.ports[a].x, T.ports[a].y) - turn(T.ports[b].x, T.ports[b].y));
+  const portOrder = [];
+  pseq.forEach((p, k) => { portOrder[p] = k; });
+  return { order, portOrder };
+}
+
+// Little clicks as the pieces go down.
+function buildSounds(b) {
+  const P = b.plan;
+  const n = b.order.length;
+  const on = (fn) => () => { if (G.build === b) fn(); }; // quiet once skipped
+  sfx.shuffle();
+  for (let k = 0; k < n; k += 2) later(pace(k * P.tileGap + P.tileMs * 0.6), on(() => sfx.place()));
+  later(pace(P.tokensAt + 100), on(() => sfx.deal()));
+  later(pace(P.portsAt + 60), on(() => sfx.tap()));
+  later(pace(P.raidersAt + P.raidersMs * 0.6), on(() => sfx.build()));
+}
+
 // Turn one move's events into what plays on screen.
 function present(prev, v, ev) {
   const me = v.me;
-  const same = prev.me === v.me && !!prev.players[me] && !!prev.players[me].hand;
+  const same = !!prev && prev.me === v.me && !!prev.players[me] && !!prev.players[me].hand;
   const wrap = $('g-boardwrap');
   const plan = { pre: 0, post: 0, before: null, land: null, finish: null };
   const lands = [];
@@ -777,13 +834,27 @@ function present(prev, v, ev) {
   const who = (j) => (j === me ? 'You' : nameOf(v, j));
   for (const e of ev) {
     switch (e.t) {
+      case 'board': {
+        // The shuffled zones go down in a spiral, then the numbers, the trading posts and
+        // the Raiders: everyone watches the city get set up before the first roll.
+        const plan2 = boardPlan(e.tiles, e.ports);
+        plan.post += pace(plan2.total);
+        plan.skippable = true;
+        lands.push(() => {
+          G.build = { t0: performance.now(), plan: plan2, ...buildLayout(v) };
+          buildSounds(G.build);
+        });
+        plan.skip = () => { G.build = null; const s = sess(); if (s && s.nudge) s.nudge(); };
+        finish.push(() => { G.build = null; });
+        break;
+      }
       case 'dice': {
         const sum = e.d[0] + e.d[1];
         plan.pre = pace(PACE.dice);
         plan.before = () => {
           bannerOff();
           G.diceUp = true;
-          renderDice(prev);
+          renderDice(prev || v);
           sfx.dice();
           throwDice(wrap, e.d, { ms: plan.pre, seven: !e.order && sum === 7, label: e.order ? `${who(e.p)} rolled` : '' });
         };
@@ -973,7 +1044,7 @@ function present(prev, v, ev) {
       }
       case 'discard':
         after.push(() => {
-          if (e.p === me && same) {
+          if (e.p === me && same && prev) {
             const was = prev.players[me].hand;
             const now = v.players[me].hand;
             let k = 0;
@@ -1136,6 +1207,7 @@ function statusParts(v) {
   if (v.status !== 'playing') {
     return { head: nameOf(v, v.winner), sub: 'got the grid back on!' };
   }
+  if (G.build) return { head: 'Setting up the city', sub: 'Zones, numbers and trading posts go down' };
   switch (v.phase) {
     case 'order': {
       const again = v.order && v.order.round > 1;
@@ -1190,7 +1262,7 @@ function renderStatus(v) {
   const el = $('g-status');
   if (!el) return;
   const t = timerFor(v);
-  const mine = v.status === 'playing' && (myTurn(v) || (v.phase === 'discard' && v.discard && v.discard[v.me] !== undefined));
+  const mine = !G.build && v.status === 'playing' && (myTurn(v) || (v.phase === 'discard' && v.discard && v.discard[v.me] !== undefined));
   const danger = v.phase === 'discard' || v.phase === 'raiders' || v.phase === 'steal';
   const { head, sub } = statusParts(v);
   el.className = `status${mine ? ' mine' : ''}${danger ? ' danger' : ''}`;
@@ -1209,7 +1281,7 @@ function renderPlayers(v) {
   host.classList.toggle('many', v.players.length > 4);
   host.classList.toggle('opening', opening);
   host.innerHTML = v.players.map((p, j) => {
-    const active = v.status === 'playing' && j === v.turn;
+    const active = v.status === 'playing' && j === v.turn && !G.build;
     const won = v.status !== 'playing' && j === v.winner;
     let stats;
     let extra = '';
@@ -1220,7 +1292,7 @@ function renderPlayers(v) {
       // out of the running: lost the first round of a tie-break, or not the one going first
       const out = v.phase === 'order' ? o.round > 1 && !o.queue.includes(j) : !first;
       extra = `${out ? ' out' : ''}${first ? ' first' : ''}`;
-      stats = `<div class="pstats oroll">${d ? `${die(d[0], 'mdie')}${die(d[1], 'mdie')}<b class="pts">${d[0] + d[1]}</b>` : `<span class="owait">${j === v.turn && v.phase === 'order' ? 'rolling…' : 'to roll'}</span>`}${first ? '<span class="ofirst">1st</span>' : ''}</div>`;
+      stats = `<div class="pstats oroll">${d ? `${die(d[0], 'mdie')}${die(d[1], 'mdie')}<b class="pts">${d[0] + d[1]}</b>` : `<span class="owait">${active && v.phase === 'order' ? 'rolling…' : 'to roll'}</span>`}${first ? '<span class="ofirst">1st</span>' : ''}</div>`;
     } else {
       const hand = Math.max(0, p.handCount - (G.lag.chips[j] || 0));
       const cards = Math.max(0, p.cardCount - (G.lag.cards[j] || 0));
@@ -1237,21 +1309,23 @@ function renderBoard(v) {
   const spots = G.mode ? spotsFor(v, G.mode) : [];
   const three = !!B3.board && want3D();
   const loading = !three && want3D() && !!B3.loading;
-  const key = `${three}|${loading}|${v.seq}|${G.mode}|${spots.join(',')}|${[...G.flash].join(',')}|${G.newest ? `${G.newest.what}${G.newest.at}` : ''}`;
+  const key = `${three}|${loading}|${v.seq}|${G.mode}|${spots.join(',')}|${[...G.flash].join(',')}|${G.newest ? `${G.newest.what}${G.newest.at}` : ''}|${G.build ? G.build.t0 : ''}`;
   const wrap = $('g-boardwrap');
   wrap.classList.toggle('zoom', G.zoom && !three);
   wrap.classList.toggle('picking', !!G.mode);
   wrap.classList.toggle('three', three);
+  wrap.classList.toggle('building', !!G.build);
   if (key === G.boardKey) return;
   G.boardKey = key;
   renderTools(three, loading);
+  const build = G.build ? { ...G.build, el: performance.now() - G.build.t0 } : null;
   if (three) {
     $('g-board').innerHTML = '';
     B3.board.mount($('g-board3d'));
-    B3.board.update(v, { mode: G.mode, spots, flash: G.flash, newest: G.newest });
+    B3.board.update(v, { mode: G.mode, spots, flash: G.flash, newest: G.newest, build });
   } else {
     if (B3.board) B3.board.unmount();
-    $('g-board').innerHTML = boardSVG(v, { mode: G.mode, spots, flash: G.flash, newest: G.newest });
+    $('g-board').innerHTML = boardSVG(v, { mode: G.mode, spots, flash: G.flash, newest: G.newest, build });
   }
 }
 
@@ -1370,6 +1444,8 @@ function renderActions(v) {
   let html;
   if (v.status !== 'playing') {
     html = `<button class="btn primary wide" data-act="results">${icon('crown')} Results</button>`;
+  } else if (G.build) {
+    html = `${prompt(`<span>Laying out the city…</span>`)}<button class="btn skip" data-act="skip-build">Skip</button>`;
   } else if (v.phase === 'discard') {
     const need = v.discard && v.discard[v.me];
     html = need !== undefined
@@ -1404,8 +1480,8 @@ function renderActions(v) {
     html = `${cardsBtn}${prompt(`<span>${nameOf(v, v.turn)}'s turn</span>`)}`;
   }
   el.innerHTML = html;
-  // While a move plays out, the buttons wait.
-  el.classList.toggle('held', SHOW.busy);
+  // While a move plays out, the buttons wait (except Skip).
+  el.classList.toggle('held', SHOW.busy && !G.build);
 }
 
 function renderCover(v) {
@@ -1934,6 +2010,7 @@ const ACTIONS = {
   },
   roll: () => send({ type: 'ROLL' }),
   'roll-order': () => send({ type: 'ROLL_ORDER' }),
+  'skip-build': () => { if (SHOW.skip) SHOW.skip(); },
   supply: () => openSheet('supply'),
   'deck-open': () => openDeck(),
   'deck-again': () => openDeck(),
@@ -2108,7 +2185,7 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sound', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok']);
+const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sound', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build']);
 
 document.addEventListener('click', (e) => {
   unlock();
