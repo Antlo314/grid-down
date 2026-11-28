@@ -22,7 +22,9 @@ export function serverConfigured() {
 }
 
 function wsUrl() {
-  const base = (window.GD_SERVER || '').trim();
+  // ?localserver on a local copy talks to the server that served the page (for testing)
+  const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /[?&]localserver(&|=|$)/.test(location.search);
+  const base = local ? '' : (window.GD_SERVER || '').trim();
   if (base) return `${base.replace(/^http/, 'ws').replace(/\/+$/, '')}/ws`;
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 }
@@ -47,6 +49,10 @@ export class Online {
     this.backoff = 600;
     this.waiters = [];
     this.pinger = null;
+    this.inLobby = null;    // { name, avatar } while in the open lobby
+    this.lobby = null;      // its latest { people, rooms, playing }
+    this.lobbyChatLog = [];
+    this.watching = null;   // room code while watching a game without a seat
   }
 
   get me() { return this.pid; }
@@ -78,6 +84,8 @@ export class Online {
       this.backoff = 600;
       this.emit('status', true);
       if (this.code) this.raw({ t: 'join', code: this.code, name: this.name, avatar: this.avatar, pid: this.pid, rid: 0 });
+      else if (this.watching) this.raw({ t: 'watch', code: this.watching, name: this.name, rid: 0 });
+      else if (this.inLobby) this.raw({ t: 'lobby', ...this.inLobby, rid: -1 });
       for (const w of this.waiters.splice(0)) w();
       clearInterval(this.pinger);
       this.pinger = setInterval(() => this.raw({ t: 'ping' }), 25000);
@@ -146,6 +154,7 @@ export class Online {
         if (msg.rid === 0 && !msg.ok) {
           // the automatic rejoin failed (room closed while we were away)
           this.code = null;
+          this.watching = null;
           this.emit('lost', msg.error);
         }
         break;
@@ -168,14 +177,25 @@ export class Online {
       case 'chat':
         this.emit('chat', msg);
         break;
+      case 'lobby':
+        this.lobby = { people: msg.people, rooms: msg.rooms, playing: msg.playing };
+        if (msg.chat) this.lobbyChatLog = msg.chat.slice();
+        this.emit('lobby', this.lobby);
+        break;
+      case 'lobbyChat':
+        this.lobbyChatLog.push(msg);
+        if (this.lobbyChatLog.length > 40) this.lobbyChatLog.shift();
+        this.emit('lobbychat', msg);
+        break;
       case 'voice':
         this.emit('voice', msg);
         break;
       case 'kicked':
         this.code = null;
+        this.watching = null;
         this.room = null;
         this.state = null;
-        this.emit('kicked');
+        this.emit('kicked', msg);
         break;
       case 'bye':
         this.idle = true;
@@ -200,6 +220,27 @@ export class Online {
     if (r.ok) this.code = r.code;
     return r;
   }
+
+  // The open lobby: who's around, open rooms, and a shared chat.
+  async enterLobby(name, avatar = null) {
+    this.name = name;
+    this.inLobby = { name, avatar };
+    const r = await this.request({ t: 'lobby', name, avatar });
+    if (r.ok) this.lobbyMe = r.me;
+    return r;
+  }
+
+  lobbyChat(text) { this.raw({ t: 'lobbyChat', text }); }
+
+  // Watch a game without a seat (no hand, no moves).
+  async watch(code, name) {
+    this.name = name;
+    const r = await this.request({ t: 'watch', code: String(code).toUpperCase().trim(), name });
+    if (r.ok) { this.watching = r.code; this.inLobby = null; }
+    return r;
+  }
+
+  setOpen(open) { return this.request({ t: 'setOpen', open }); }
 
   send(move) { return this.request({ t: 'act', move }); }
   addBot() { return this.request({ t: 'addBot' }); }

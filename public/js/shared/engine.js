@@ -78,6 +78,7 @@ export function createGame(seats, opts = {}) {
       cards: [],      // radio cards ready to play
       fresh: [],      // bought this turn (playable next turn)
       guards: 0,      // knight-type cards played
+      stats: newStats(), // running totals for the end-of-game awards
       left: Object.fromEntries(Object.entries(R.pieces).map(([k, piece]) => [k, piece.count])),
       extra: {},      // room for an expansion's per-player counters
     })),
@@ -943,8 +944,34 @@ export function act(state, pid, move) {
   }
   s.seq++;
   checkWin(s, ev);
+  tally(s, ev);
   s.ev = ev;
   return { ok: true, state: s, events: ev };
+}
+
+// Running totals per crew, for the end-of-game awards. Only counts; nothing here changes play.
+function newStats() {
+  return { got: 0, rolls: 0, sevens: 0, stole: 0, lost: 0, dropped: 0, routes: 0, camps: 0, strongholds: 0, bought: 0, played: 0, trades: 0, banked: 0 };
+}
+function tally(s, ev) {
+  const st = (i) => {
+    const p = s.players[i];
+    if (!p) return null;
+    if (!p.stats) p.stats = newStats(); // a game saved before stats were kept
+    return p.stats;
+  };
+  const add = (i, k, n = 1) => { const x = st(i); if (x) x[k] += n; };
+  for (const e of ev) {
+    if (e.t === 'produce') e.gains.forEach((g, i) => add(i, 'got', total(g)));
+    else if (e.t === 'dice' && !e.order) { add(e.p, 'rolls'); if (e.d[0] + e.d[1] === 7) add(e.p, 'sevens'); }
+    else if (e.t === 'steal') { add(e.to, 'stole'); add(e.from, 'lost'); }
+    else if (e.t === 'discard') add(e.p, 'dropped', e.n);
+    else if (e.t === 'build' && !e.setup) add(e.p, e.what === 'route' ? 'routes' : e.what === 'camp' ? 'camps' : 'strongholds');
+    else if (e.t === 'buy') add(e.p, 'bought');
+    else if (e.t === 'card') add(e.p, 'played');
+    else if (e.t === 'traded') { add(e.a, 'trades'); add(e.b, 'trades'); }
+    else if (e.t === 'bank') add(e.p, 'banked');
+  }
 }
 
 // Player indexes the game is waiting on right now.

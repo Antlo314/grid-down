@@ -14,6 +14,7 @@ import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
 import { playIntro, shouldAutoPlay } from './ui/intro.js';
+import { gameAwards, recordGame, record, BADGES } from './ui/awards.js';
 import {
   attachVoice, detachVoice, onVoice, joinVoice, leaveVoice, setVoiceMuted, setVoiceVolume,
   setPushToTalk, setVoiceDuck, setPeerVolume, togglePeerMuted, peerMix, peerHeard, voiceSnapshot,
@@ -141,7 +142,8 @@ function renderHome() {
       <div class="field"><span>Your face</span><div class="faces" role="radiogroup" aria-label="Your face">${CREWS.map((c) => `<button class="face-pick${myAvatar() === c ? ' on' : ''}" data-act="pick-face" data-c="${c}" role="radio" aria-checked="${myAvatar() === c}" aria-label="${c}" style="background-image:url(${crewUrl(c)})"></button>`).join('')}</div></div>
       ${invite ? `<button class="btn primary big" data-act="join-invite">${icon('wifi')} Join room ${esc(INVITE)}</button>` : ''}
       ${ONLINE_OK ? `
-      <button class="btn ${invite ? '' : 'primary big'}" data-act="create">${icon('wifi')} Create online room</button>
+      <button class="btn ${invite ? '' : 'primary big'}" data-act="street">${icon('chat')} Open lobby<small class="btn-sub">Meet people, find a game, or watch one</small></button>
+      <button class="btn" data-act="create">${icon('wifi')} Create online room</button>
       <div class="joinrow"><input id="code" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Room code"><button class="btn" data-act="join">Join</button></div>`
     : `<div class="note">${icon('wifi')}<span>Online rooms with a room code work on the live site. Here you can play Practice vs CPU or Pass &amp; play.</span></div>`}
       ${store.get('gd.tour') !== 'done' ? `<button class="btn tour-new" data-act="tour-start">${icon('dice')}<span><b>New here?</b> Take the 1-minute walkthrough</span></button>` : ''}
@@ -157,6 +159,7 @@ function renderHome() {
       <a class="link" href="GridDown-How-To-Play.pdf" target="_blank" rel="noopener noreferrer" data-pdf>${icon('book')} How to Play (PDF)</a>
       <button class="link" data-act="intro-replay">${icon('rotate')} Replay intro</button>
       <button class="link" data-act="sound-panel">${icon('sound')} Sound</button>
+      <button class="link" data-act="awards-panel">${icon('crown')} Awards</button>
     </div>
     ${supportBtn('ghost')}
     <footer>A Lumen Labs game<br><a class="built" href="${STUDIO_URL}" target="_blank" rel="noopener noreferrer">Built by Lumen Labs. Want a game like this? Let's talk</a></footer>
@@ -338,6 +341,8 @@ function renderHomePanel() {
       <button class="btn primary big" data-act="start-pass">Start</button>`;
   } else if (S.panel === 'rules') {
     body = `<h2>How to play</h2>${tourButton()}${rulesHTML()}`;
+  } else if (S.panel === 'awards') {
+    body = awardsPanel();
   } else if (S.panel === 'sound') {
     body = `<h2>Sound &amp; music</h2><p class="muted">Saved on this device.</p>${soundControls()}${voiceSettingsBlock()}`;
   }
@@ -478,6 +483,7 @@ async function goOnline(kind, code) {
     toast(esc(r.error || "Couldn't connect"), 'error');
     return;
   }
+  leaveStreet();
   leaveSession();
   S.session = o;
   wireOnline(o);
@@ -489,6 +495,20 @@ async function goOnline(kind, code) {
 
 function wireOnline(o) {
   if (voiceUnsub) voiceUnsub();
+  if (o.watching) {
+    o.on('game', () => {
+      if (S.session !== o) return;
+      if (S.screen !== 'game') enterGame(o);
+      else updateGame();
+    });
+    o.on('room', () => { if (S.session === o && S.screen === 'game') updateGame(); });
+    o.on('reset', () => { if (S.session === o) { toast('That table is setting up a new game'); exitToStreet(); } });
+    o.on('chat', (m) => onGameChat(o, m));
+    o.on('status', (up) => netBar(!up));
+    o.on('kicked', () => { if (S.session === o) { toast('That game closed or went private'); exitToStreet(); } });
+    o.on('lost', () => { if (S.session === o) { toast('That game is over', 'error'); exitToStreet(); } });
+    return;
+  }
   attachVoice(o);
   voiceErrorShown = null;
   voiceTapTold = false;
@@ -516,16 +536,7 @@ function wireOnline(o) {
     else updateGame();
   });
   o.on('reset', () => { if (S.session === o) renderLobby(); });
-  o.on('chat', (m) => {
-    if (S.session !== o) return;
-    G.chat.push(m);
-    if (G.chat.length > 80) G.chat.shift();
-    if (!(G.sheet && G.sheet.type === 'log' && G.logTab === 'chat')) {
-      G.unread++;
-      if (m.from !== o.pid) toast(`<b style="color:${colorHex(m.color)}">${esc(m.name)}:</b> ${esc(m.text)}`);
-    }
-    if (S.screen === 'game') { renderTicker(SHOW.shown || view()); if (G.sheet && G.sheet.type === 'log') renderSheet(SHOW.shown || view()); }
-  });
+  o.on('chat', (m) => onGameChat(o, m));
   o.on('status', (up) => {
     netBar(!up);
     if (up) toast('Back online');
@@ -534,10 +545,145 @@ function wireOnline(o) {
   o.on('lost', () => { toast('That room closed', 'error'); exitToHome(); });
 }
 
+const chatColor = (m) => (m.watching || !m.color ? '#8b94a4' : colorHex(m.color));
+const chatName = (m) => `${esc(m.name)}${m.watching ? ' <small>(watching)</small>' : ''}`;
+
+function onGameChat(o, m) {
+  if (S.session !== o) return;
+  G.chat.push(m);
+  if (G.chat.length > 80) G.chat.shift();
+  if (!(G.sheet && G.sheet.type === 'log' && G.logTab === 'chat')) {
+    G.unread++;
+    if (m.from !== o.pid) toast(`<b style="color:${chatColor(m)}">${chatName(m)}:</b> ${esc(m.text)}`);
+  }
+  if (S.screen === 'game') { renderTicker(SHOW.shown || view()); if (G.sheet && G.sheet.type === 'log') renderSheet(SHOW.shown || view()); }
+}
+
+// From watching a game back to the open lobby.
+function exitToStreet() {
+  stopPresent();
+  leaveSession();
+  if (B3.board) B3.board.unmount();
+  enterStreet();
+}
+
 function netBar(show) {
   const el = $('netbar');
   if (el) el.classList.toggle('on', !!show);
 }
+
+// ================================================================== THE OPEN LOBBY
+// Everyone who opens it is in one place: who's here, the open games, and a shared chat.
+// From here you join a game that's waiting, start one, or watch one that's going.
+
+async function enterStreet() {
+  const name = needName();
+  if (!name) return;
+  leaveStreet();
+  const o = new Online();
+  S.street = o;
+  renderStreet();
+  o.on('lobby', () => { if (S.street === o && S.screen === 'street') updateStreet(); });
+  o.on('lobbychat', (m) => {
+    if (S.street !== o || S.screen !== 'street') return;
+    addStreetChat(m, true);
+    if (m.n !== o.lobbyMe) sfx.click();
+  });
+  const r = await o.enterLobby(name, myAvatar());
+  if (S.street !== o) return;
+  if (!r.ok) {
+    leaveStreet();
+    renderHome();
+    toast(esc(r.error || "Couldn't reach the lobby"), 'error');
+    return;
+  }
+  updateStreet();
+}
+
+function leaveStreet() {
+  if (S.street) { S.street.leave(); S.street = null; }
+}
+
+function renderStreet() {
+  S.screen = 'street';
+  setMusic('menu');
+  app.innerHTML = `
+<main class="lobby street">
+  ${keyArt()}
+  <header class="bar"><button class="iconbtn" data-act="street-back" aria-label="Back">${icon('back')}</button><span class="bar-title">OPEN LOBBY</span><span class="iconbtn ghosted"></span></header>
+  <div class="lobby-inner">
+    <p class="st-intro">Meet up here. Jump into a game that's waiting, start your own, or watch one that's going.</p>
+    <section class="st-people" id="st-people"><p class="waiting"><span class="pulse"></span>Connecting…</p></section>
+    <button class="btn primary big" data-act="street-create">${icon('plus')} Start a game</button>
+    <p class="label">Games</p>
+    <section class="st-rooms" id="st-rooms"></section>
+    <p class="label">Lobby chat</p>
+    <div class="st-chat" id="st-chat" aria-live="polite"></div>
+    <form class="chat-form" data-form="lobbychat"><input id="st-chat-in" maxlength="140" placeholder="Say hi, find a game…" autocomplete="off" enterkeyhint="send"><button class="btn primary" type="submit">Send</button></form>
+  </div>
+</main>`;
+}
+
+function updateStreet() {
+  const o = S.street;
+  if (!o || S.screen !== 'street' || !o.lobby) return;
+  const L = o.lobby;
+  const people = L.people || [];
+  $('st-people').innerHTML = `<div class="st-count"><b>${people.length}</b> here now${L.playing ? ` · <b>${L.playing}</b> in games` : ''}</div>
+    <div class="st-faces">${people.slice(0, 30).map((p) => `<span class="st-face${p.n === o.lobbyMe ? ' me' : ''}">${faceHTML(p)}<small>${esc(p.name)}</small></span>`).join('')}</div>`;
+  const rooms = L.rooms || [];
+  $('st-rooms').innerHTML = rooms.length ? rooms.map((r) => {
+    const RR = getRules(r.rules);
+    const full = r.n >= r.max;
+    const state = r.status === 'waiting' ? `<em class="st-pill wait">Waiting · ${r.n}/${r.max}</em>` : r.status === 'playing' ? `<em class="st-pill live">Playing · round ${r.round || 1}</em>` : '<em class="st-pill">Finished</em>';
+    const btn = r.status === 'waiting'
+      ? `<button class="btn primary" data-act="street-join" data-code="${esc(r.code)}" ${full ? 'disabled' : ''}>${full ? 'Full' : 'Join'}</button>`
+      : `<button class="btn" data-act="street-watch" data-code="${esc(r.code)}">${icon('zoom')} Watch</button>`;
+    return `<div class="st-room">
+      <div class="st-room-top"><b>${esc(r.host)}'s game</b>${state}</div>
+      <small>${esc(RR.short)} · ${r.names.map(esc).join(', ')}${r.watchers ? ` · ${r.watchers} watching` : ''}</small>
+      ${btn}
+    </div>`;
+  }).join('') : '<p class="muted st-empty">No open games right now. Tap <b>Start a game</b> and people here can join you.</p>';
+  const chat = $('st-chat');
+  if (chat && !chat.dataset.filled) {
+    chat.dataset.filled = '1';
+    chat.innerHTML = '';
+    if (!o.lobbyChatLog.length) chat.innerHTML = '<p class="muted st-none">No messages yet. Say hi.</p>';
+    for (const m of o.lobbyChatLog) addStreetChat(m, false);
+  }
+}
+
+function addStreetChat(m, scroll) {
+  const chat = $('st-chat');
+  if (!chat) return;
+  const none = chat.querySelector('.st-none');
+  if (none) none.remove();
+  const p = document.createElement('p');
+  p.innerHTML = `${faceHTML(m, 'sm')}<b>${esc(m.name)}</b> ${esc(m.text)}`;
+  chat.appendChild(p);
+  while (chat.children.length > 40) chat.firstChild.remove();
+  if (scroll || chat.children.length) chat.scrollTop = chat.scrollHeight;
+}
+
+// Watch a game that's going, without a seat.
+async function watchGame(code) {
+  const name = needName() || 'Watcher';
+  const o = new Online();
+  const r = await o.watch(code, name);
+  if (!r.ok) {
+    o.leave();
+    toast(esc(r.error || "Couldn't open that game"), 'error');
+    return;
+  }
+  leaveStreet();
+  leaveSession();
+  S.session = o;
+  wireOnline(o);
+  if (o.state) enterGame(o);
+}
+
+const watching = () => { const s = sess(); return !!(s && s.kind === 'online' && s.watching); };
 
 function renderLobby() {
   const o = sess();
@@ -575,6 +721,8 @@ function renderLobby() {
     </div>
     ${isHost ? mapPicker('room-map', R.id) : `<div class="map-now">${icon('map')}<span>Map: <b>${esc(R.short)}</b> · ${esc(R.blurb)}</span></div>`}
     <div class="seats">${seats.join('')}</div>
+    ${isHost ? `<button class="btn ghost open-toggle" data-act="room-open" aria-pressed="${room.open !== false}">${icon(room.open !== false ? 'check' : 'x')} ${room.open !== false ? 'Listed in the open lobby (anyone can join or watch)' : 'Private: only people with the link'}</button>`
+    : room.open === false ? '' : '<p class="hint">This room shows in the open lobby, so others can join or watch.</p>'}
     ${voiceSnapshot().joined ? '' : `<p class="hint">Tap the mic to talk with this room. The browser asks for the microphone only then.</p>`}
     ${isHost ? `
       <button class="btn" data-act="addbot" ${n >= max ? 'disabled' : ''}>${icon('cpu')} Add a CPU crew</button>
@@ -618,14 +766,14 @@ function enterGame(s) {
   R = rulesOf(s.view());
   G = freshG();
   if (s.kind === 'online' && s.chatLog) G.chat = s.chatLog;
-  const mode = s.kind === 'online' ? `ROOM ${esc(s.code)}` : s.hotseat ? 'PASS &amp; PLAY' : 'PRACTICE';
+  const mode = s.kind === 'online' ? (s.watching ? `WATCHING ${esc(s.watching)}` : `ROOM ${esc(s.code)}`) : s.hotseat ? 'PASS &amp; PLAY' : 'PRACTICE';
   const label = R.id === 'base' ? mode : `${mode} · ${esc(R.short.toUpperCase())}`;
   app.innerHTML = `
 <main class="game" id="game">
   <header class="topbar">
     <div class="top-side"><button class="iconbtn" data-act="menu" aria-label="Menu">${icon('menu')}</button></div>
     <div class="title"><b>GRID DOWN</b><span id="g-sub">${label}</span></div>
-    <div class="top-side right">${s.kind === 'online' ? voiceBtn() : '<span class="iconbtn ghosted"></span>'}<button class="iconbtn" data-act="log" aria-label="Game log and chat">${icon('chat')}<i class="badge-n" id="g-unread"></i></button></div>
+    <div class="top-side right">${s.kind === 'online' && !s.watching ? voiceBtn() : '<span class="iconbtn ghosted"></span>'}<button class="iconbtn" data-act="log" aria-label="Game log and chat">${icon('chat')}<i class="badge-n" id="g-unread"></i></button></div>
   </header>
   <section class="players" id="g-players"></section>
   <div class="status" id="g-status"></div>
@@ -923,10 +1071,17 @@ function autoSheet(v) {
     if (!G.overShown) {
       G.overShown = true;
       G.sheet = { type: 'over' };
-      const won = v.winner === me || (sess() && sess().hotseat);
+      const s = sess();
+      G.newBadges = s && !s.tour ? recordGame(v, { online: s.kind === 'online', hotseat: !!s.hotseat }) : [];
+      if (G.newBadges.length) setTimeout(() => sfx.bonus(1), 1600);
+      const won = v.winner === me || (sess() && sess().hotseat) || watching();
       playCue(won ? 'win' : 'lose');
       setTimeout(() => (won ? sfx.win() : sfx.lose()), 200);
     }
+    return;
+  }
+  if (me < 0) { // watching: nothing pops up that's meant for a player
+    if (G.sheet && ['offer', 'discard', 'steal', 'market', 'plenty'].includes(G.sheet.type)) G.sheet = null;
     return;
   }
   if (v.phase === 'discard' && v.discard && v.discard[me] !== undefined) {
@@ -1877,7 +2032,12 @@ function renderActions(v) {
   const endBtn = `<button class="btn act end" data-act="end">${icon('end')}<span>End turn</span></button>`;
   const prompt = (text, cls = '') => `<div class="act-prompt${cls ? ` ${cls}` : ''}">${text}</div>`;
   let html;
-  if (v.status !== 'playing') {
+  if (watching()) {
+    const room = sess().room;
+    const n = room ? room.watchers : 0;
+    html = `<div class="act-prompt watch-bar">${icon('zoom')} Watching${n > 1 ? ` with ${n - 1} other${n > 2 ? 's' : ''}` : ''}. You can chat, not play.</div>
+      <button class="btn act" data-act="watch-leave">${icon('back')}<span>Lobby</span></button>`;
+  } else if (v.status !== 'playing') {
     html = `<button class="btn primary wide" data-act="results">${icon('crown')} Results</button>`;
   } else if (G.build && G.build.big) {
     html = `${prompt(`<span>${G.build.numbers ? 'The numbers are going on…' : 'Laying out the city…'}</span>`)}<button class="btn skip" data-act="skip-build">Skip</button>`;
@@ -2241,7 +2401,7 @@ function logTabs() {
 
 function logList(v) {
   if (G.logTab === 'chat') {
-    return `<div class="log-list" id="log-list">${G.chat.length ? G.chat.map((m) => `<p><b style="color:${colorHex(m.color)}">${esc(m.name)}</b> ${esc(m.text)}</p>`).join('') : '<p class="muted">No messages yet. Say what you need.</p>'}</div>`;
+    return `<div class="log-list" id="log-list">${G.chat.length ? G.chat.map((m) => `<p><b style="color:${chatColor(m)}">${chatName(m)}</b> ${esc(m.text)}</p>`).join('') : '<p class="muted">No messages yet. Say what you need.</p>'}</div>`;
   }
   return `<div class="log-list" id="log-list">${v.log.map((l) => `<p>${esc(l.text)}</p>`).join('')}</div>`;
 }
@@ -2293,6 +2453,31 @@ function sheetEnd(v) {
     </div>`;
 }
 
+// This game's awards, and any badges you just earned.
+function awardsBlock(v) {
+  const list = gameAwards(v);
+  const fresh = G.newBadges || [];
+  const names = (who) => who.map((j) => `<b style="color:${colorHex(v.players[j].color)}">${esc(v.players[j].name)}</b>`).join(' &amp; ');
+  return `${list.length ? `<p class="label aw-label">Awards this game</p>
+    <div class="aw-list">${list.map((a) => `<div class="aw">${icon(a.icon)}<div><span class="aw-nm">${esc(a.name)}</span><small>${names(a.who)} · ${esc(a.line)} (${a.n})</small></div></div>`).join('')}</div>` : ''}
+    ${fresh.length ? `<div class="badge-new"><p class="label">New badge${fresh.length > 1 ? 's' : ''} for you</p>
+      <div class="badges">${fresh.map((b) => badgeHTML(b)).join('')}</div></div>` : ''}`;
+}
+
+function badgeHTML(b, got = true, prog = null) {
+  return `<div class="bdg${got ? ' on' : ''}">${icon(b[2])}<div><b>${esc(b[1])}</b><small>${esc(b[3])}${prog ? ` <span class="bdg-prog">${Math.min(prog[0], prog[1])}/${prog[1]}</span>` : ''}</small></div></div>`;
+}
+
+function awardsPanel() {
+  const r = record();
+  const got = BADGES.filter((b) => r.earned[b[0]]).length;
+  return `<h2>Awards</h2>
+    <p class="muted">${r.games ? `${r.games} game${r.games > 1 ? 's' : ''} played · ${r.wins} won · ` : ''}${got} of ${BADGES.length} badges. Saved on this device. Pass &amp; play games don't count.</p>
+    <div class="badges">${BADGES.map((b) => badgeHTML(b, !!r.earned[b[0]], !r.earned[b[0]] && b[5] ? b[5](r) : null)).join('')}</div>
+    <p class="label">Every game also hands out</p>
+    <p class="muted small">Top Producer, Road Crew, Deal Maker, Sticky Fingers, On the Radio, Raid Caller and Hard Luck, to whoever led that stat. They show on the results screen.</p>`;
+}
+
 function sheetOver(v) {
   const s = sess();
   const rows = v.players.map((p, j) => {
@@ -2314,8 +2499,9 @@ function sheetOver(v) {
         <small>${plural(r.camps, R.pieces.camp.name)} · ${plural(r.strong, R.pieces.stronghold.name)}${v.longest === r.j ? ` · ${esc(R.bonuses.longest.name.toLowerCase())}` : ''}${v.army === r.j ? ` · ${esc(R.bonuses.army.name.toLowerCase())}` : ''}${r.blocks ? ` · ${r.blocks} secret point card${r.blocks > 1 ? 's' : ''}` : ''}</small>
         <b class="pts">${r.pts}</b>
       </div>`).join('')}</div>
+    ${awardsBlock(v)}
     <div class="row2">
-      ${s.kind === 'online'
+      ${s.watching ? `<button class="btn primary big" data-act="watch-leave">${icon('back')} Back to the lobby</button>` : s.kind === 'online'
     ? (isHost ? `<button class="btn primary big" data-act="rematch">Play again</button>` : '<p class="waiting"><span class="pulse"></span>Waiting on the host…</p>')
     : `<button class="btn primary big" data-act="rematch">Play again</button>`}
       <button class="btn big" data-act="home">${icon('home')} Home</button>
@@ -2620,6 +2806,19 @@ const ACTIONS = {
   'voice-pop': (el) => openVoicePop(el.dataset.id),
   'voice-pop-close': () => closeVoicePop(),
   'sound-panel': () => { S.panel = 'sound'; renderHomePanel(); },
+  'awards-panel': () => { S.panel = 'awards'; renderHomePanel(); },
+  street: () => enterStreet(),
+  'street-back': () => { leaveStreet(); renderHome(); },
+  'street-create': () => goOnline('create'),
+  'street-join': (el) => goOnline('join', el.dataset.code),
+  'street-watch': (el) => watchGame(el.dataset.code),
+  'watch-leave': () => exitToStreet(),
+  'room-open': async () => {
+    const s = sess();
+    if (!s || s.kind !== 'online' || !s.room) return;
+    const r = await s.setOpen(s.room.open === false);
+    if (!r.ok) toast(esc(r.error || "Couldn't change that"), 'error');
+  },
   speed: () => { const s = sess(); s.speed = s.speed > 1 ? 1 : 2.2; renderSheet(view(), true); },
   'leave-game': () => { G.sheet = { type: 'menu', confirm: true }; renderSheet(view(), true); },
   'leave-confirm': () => exitToHome(),
@@ -2675,6 +2874,7 @@ document.addEventListener('click', (e) => {
   unlock();
   const s = S.session;
   if (s && s.kind === 'online') s.poke();
+  if (S.street) S.street.poke();
   const spot = e.target.closest('[data-v],[data-e],[data-h]');
   if (spot && spot.closest('#g-board')) {
     onBoardTap(spot);
@@ -2693,6 +2893,15 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('submit', (e) => {
+  if (e.target.closest('[data-form="lobbychat"]')) {
+    e.preventDefault();
+    const input = $('st-chat-in');
+    const text = (input?.value || '').trim();
+    if (!text || !S.street) return;
+    S.street.lobbyChat(text);
+    input.value = '';
+    return;
+  }
   const f = e.target.closest('[data-form="chat"]');
   if (!f) return;
   e.preventDefault();

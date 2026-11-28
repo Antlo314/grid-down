@@ -33,7 +33,11 @@ export function createHub(opts = {}) {
   const log = opts.log || ((...a) => console.log(...a));
 
   const rooms = new Map();
-  const conns = new Map(); // connId → { code, pid, seen, bucket, lastChat }
+  const conns = new Map(); // connId → { code, pid, seen, bucket, lastChat, lobby, watch }
+
+  // The open lobby: everyone who's in it, its chat, and the list of open rooms.
+  // People here are known by a number, never their player id (that id is their seat key).
+  const lobby = { members: new Map(), chat: [], timer: null, seq: 0 }; // connId → { n, name, avatar }
 
   // ---------------------------------------------------------------- helpers
 
@@ -62,6 +66,8 @@ export function createHub(opts = {}) {
       rules: room.rules,
       hostId: room.hostId,
       status: room.state ? room.state.status : 'lobby',
+      open: room.open !== false,
+      watchers: room.watchers ? room.watchers.size : 0,
       players: room.players.map((p) => ({
         id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar || null, connected: p.isBot || p.connected,
         voice: !!(p.voice && !p.isBot), muted: !!(p.voice && p.voiceMuted),
@@ -76,6 +82,8 @@ export function createHub(opts = {}) {
   function broadcastRoom(room) {
     const msg = { t: 'room', room: roomView(room) };
     for (const p of seatsOnline(room)) send(p.connId, msg);
+    for (const w of room.watchers || []) send(w, msg);
+    lobbyDirty();
   }
 
   function sendGame(room, seat) {
@@ -83,8 +91,79 @@ export function createHub(opts = {}) {
     send(seat.connId, { t: 'game', state: viewFor(room.state, seat.id), deadlines: room.deadlines, now: now() });
   }
 
+  // Watchers see what everyone at the table sees: the board, the counts, no one's hand.
+  function sendWatch(room, connId) {
+    if (!room.state) return;
+    send(connId, { t: 'game', state: viewFor(room.state, ''), deadlines: room.deadlines, now: now(), watching: true });
+  }
+
   function broadcastGame(room) {
     for (const p of seatsOnline(room)) sendGame(room, p);
+    for (const w of room.watchers || []) sendWatch(room, w);
+  }
+
+  // ---------------------------------------------------------------- the open lobby
+
+  function openRooms() {
+    const out = [];
+    for (const room of rooms.values()) {
+      if (room.open === false) continue;
+      const people = room.players.filter((p) => !p.isBot && p.connected);
+      if (!people.length) continue;
+      const host = room.players.find((p) => p.id === room.hostId);
+      const st = room.state;
+      out.push({
+        code: room.code,
+        rules: room.rules,
+        host: host ? host.name : people[0].name,
+        names: room.players.map((p) => p.name).slice(0, 6),
+        n: room.players.length,
+        max: rulesFor(room).players.max,
+        status: !st ? 'waiting' : st.status === 'playing' ? 'playing' : 'over',
+        round: st ? st.round : 0,
+        watchers: room.watchers ? room.watchers.size : 0,
+      });
+    }
+    const rank = { waiting: 0, playing: 1, over: 2 };
+    return out.sort((a, b) => rank[a.status] - rank[b.status] || b.n - a.n).slice(0, 40);
+  }
+
+  function lobbyState() {
+    let playing = 0;
+    for (const r of rooms.values()) playing += r.players.filter((p) => !p.isBot && p.connected).length;
+    return {
+      t: 'lobby',
+      people: [...lobby.members.values()].map((m) => ({ n: m.n, name: m.name, avatar: m.avatar })),
+      rooms: openRooms(),
+      playing,
+    };
+  }
+
+  // Room changes come in bursts; the lobby hears about them a moment later, once.
+  function lobbyDirty() {
+    if (!lobby.members.size || lobby.timer) return;
+    lobby.timer = T.setTimeout(() => {
+      lobby.timer = null;
+      const msg = lobbyState();
+      for (const id of lobby.members.keys()) send(id, msg);
+    }, 400);
+  }
+
+  function leaveLobby(connId) {
+    if (!lobby.members.delete(connId)) return;
+    const c = conns.get(connId);
+    if (c) c.lobby = false;
+    lobbyDirty();
+  }
+
+  function unwatch(connId) {
+    const c = conns.get(connId);
+    const room = c && c.watch && rooms.get(c.watch);
+    if (c) c.watch = null;
+    if (!room || !room.watchers) return;
+    room.watchers.delete(connId);
+    broadcastRoom(room);
+    if (!room.players.some((p) => !p.isBot && p.connected) && !room.watchers.size) closeRoomLater(room);
   }
 
   const reply = (connId, rid, obj) => send(connId, { t: 'reply', rid: rid ?? null, ...obj });
@@ -145,6 +224,7 @@ export function createHub(opts = {}) {
     schedule(room);
     broadcastGame(room);
     if (state.status !== 'playing') {
+      lobbyDirty();
       T.clearTimeout(room.timer);
       log(`game over in ${room.code}: ${state.players[state.winner]?.name} won in round ${state.round}`);
     }
@@ -156,6 +236,7 @@ export function createHub(opts = {}) {
     T.clearTimeout(room.closeTimer);
     room.closeTimer = T.setTimeout(() => {
       if (!room.players.some((p) => !p.isBot && p.connected)) {
+        for (const w of room.watchers || []) { const wc = conns.get(w); if (wc) wc.watch = null; send(w, { t: 'kicked', closed: true }); }
         T.clearTimeout(room.timer);
         rooms.delete(room.code);
       }
@@ -184,6 +265,8 @@ export function createHub(opts = {}) {
       if (avatar !== undefined) seat.avatar = cleanAvatar(avatar);
     }
     if (c.code && c.code !== room.code) leaveRoom(connId);
+    leaveLobby(connId);
+    unwatch(connId);
     seat.connected = true;
     seat.connId = connId;
     c.code = room.code;
@@ -226,7 +309,7 @@ export function createHub(opts = {}) {
       if (rooms.size >= maxRooms) return reply(connId, m.rid, { ok: false, error: 'Too many rooms open right now. Try again in a bit.' });
       leaveRoom(connId);
       const code = makeCode();
-      const room = { code, rules: pickable(m.rules) ? m.rules : 'base', hostId: null, players: [], state: null, timer: null, deadlines: null, createdAt: now() };
+      const room = { code, rules: pickable(m.rules) ? m.rules : 'base', hostId: null, players: [], state: null, timer: null, deadlines: null, createdAt: now(), open: m.open !== false, watchers: new Set() };
       rooms.set(code, room);
       log(`room ${code} opened`);
       joinRoom(connId, room, m.name, m.pid, m.rid, m.avatar);
@@ -240,6 +323,68 @@ export function createHub(opts = {}) {
     },
 
     leave(connId) { leaveRoom(connId); },
+
+    // the open lobby
+    lobby(connId, m) {
+      const c = conns.get(connId);
+      leaveRoom(connId);
+      unwatch(connId);
+      if (!lobby.members.has(connId)) lobby.members.set(connId, { n: ++lobby.seq, name: cleanName(m.name), avatar: cleanAvatar(m.avatar) });
+      else Object.assign(lobby.members.get(connId), { name: cleanName(m.name), avatar: cleanAvatar(m.avatar) });
+      c.lobby = true;
+      reply(connId, m.rid, { ok: true, me: lobby.members.get(connId).n });
+      send(connId, { ...lobbyState(), chat: lobby.chat });
+      lobbyDirty();
+    },
+
+    lobbyLeave(connId) { leaveLobby(connId); },
+
+    lobbyChat(connId, m) {
+      const c = conns.get(connId);
+      const who = lobby.members.get(connId);
+      const text = String(m.text || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140);
+      if (!who || !text || now() - (c.lastChat || 0) < 800) return;
+      c.lastChat = now();
+      const msg = { t: 'lobbyChat', n: who.n, name: who.name, avatar: who.avatar, text, at: now() };
+      lobby.chat.push(msg);
+      if (lobby.chat.length > 40) lobby.chat.shift();
+      for (const id of lobby.members.keys()) send(id, msg);
+    },
+
+    // watch a game without a seat
+    watch(connId, m) {
+      const c = conns.get(connId);
+      const code = String(m.code || '').toUpperCase().trim();
+      const room = rooms.get(code);
+      if (!room || !room.state) return reply(connId, m.rid, { ok: false, error: room ? "That game hasn't started yet" : 'That game is over' });
+      if (room.open === false) return reply(connId, m.rid, { ok: false, error: 'That room is private' });
+      if (!room.watchers) room.watchers = new Set();
+      if (room.watchers.size >= 30) return reply(connId, m.rid, { ok: false, error: 'That game has a full crowd watching' });
+      leaveRoom(connId);
+      leaveLobby(connId);
+      if (c.watch && c.watch !== code) unwatch(connId);
+      c.watch = code;
+      c.watchName = cleanName(m.name);
+      room.watchers.add(connId);
+      T.clearTimeout(room.closeTimer);
+      reply(connId, m.rid, { ok: true, code });
+      broadcastRoom(room);
+      sendWatch(room, connId);
+    },
+
+    unwatch(connId) { unwatch(connId); },
+
+    setOpen(connId, m) {
+      const room = hostRoom(connId);
+      if (!room) return reply(connId, m.rid, { ok: false, error: 'Only the host can change that' });
+      room.open = !!m.open;
+      if (!room.open && room.watchers) {
+        for (const w of room.watchers) { const wc = conns.get(w); if (wc) wc.watch = null; send(w, { t: 'kicked', closed: true }); }
+        room.watchers.clear();
+      }
+      reply(connId, m.rid, { ok: true });
+      broadcastRoom(room);
+    },
 
     addBot(connId, m) {
       const room = hostRoom(connId);
@@ -326,14 +471,17 @@ export function createHub(opts = {}) {
 
     chat(connId, m) {
       const c = conns.get(connId);
-      const room = c && rooms.get(c.code);
+      const room = c && rooms.get(c.code || c.watch);
       if (!room) return;
-      const seat = room.players.find((p) => p.id === c.pid);
+      const seat = c.code ? room.players.find((p) => p.id === c.pid) : null;
       const text = String(m.text || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140);
-      if (!seat || !text || now() - (c.lastChat || 0) < 800) return;
+      if ((!seat && !c.watch) || !text || now() - (c.lastChat || 0) < 800) return;
       c.lastChat = now();
-      const msg = { t: 'chat', from: seat.id, name: seat.name, color: seat.color, text };
+      const msg = seat
+        ? { t: 'chat', from: seat.id, name: seat.name, color: seat.color, text }
+        : { t: 'chat', from: `watch-${connId}`, name: c.watchName || 'Watcher', color: null, watching: true, text };
       for (const p of seatsOnline(room)) send(p.connId, msg);
+      for (const w of room.watchers || []) send(w, msg);
     },
   };
 
@@ -411,7 +559,7 @@ export function createHub(opts = {}) {
   // ---------------------------------------------------------------- transport hooks
 
   function connect(connId) {
-    conns.set(connId, { code: null, pid: null, seen: now(), bucket: 40, refill: now(), voiceBucket: 80, voiceRefill: now() });
+    conns.set(connId, { code: null, pid: null, lobby: false, watch: null, seen: now(), bucket: 40, refill: now(), voiceBucket: 80, voiceRefill: now() });
   }
 
   function message(connId, m) {
@@ -451,6 +599,8 @@ export function createHub(opts = {}) {
   }
 
   function disconnect(connId) {
+    leaveLobby(connId);
+    unwatch(connId);
     const c = conns.get(connId);
     conns.delete(connId);
     const room = c && rooms.get(c.code);
@@ -482,7 +632,7 @@ export function createHub(opts = {}) {
   function idleSweep() {
     const t = now();
     for (const [id, c] of conns) {
-      const room = rooms.get(c.code);
+      const room = rooms.get(c.code || c.watch); // someone watching stays while the game moves
       const last = Math.max(c.seen || 0, (room && room.humanAt) || 0);
       if (t - last < idleMs) continue;
       send(id, { t: 'bye' });
@@ -497,7 +647,7 @@ export function createHub(opts = {}) {
       players += r.players.filter((p) => !p.isBot && p.connected).length;
       if (r.state && r.state.status === 'playing') playing++;
     }
-    return { rooms: rooms.size, playing, players, connections: conns.size };
+    return { rooms: rooms.size, playing, players, connections: conns.size, lobby: lobby.members.size };
   }
 
   return { connect, message, disconnect, idleSweep, stats, rooms, conns };

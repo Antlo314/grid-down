@@ -285,4 +285,62 @@ console.log('ok  idle connections get hung up');
   console.log('ok  voice signaling stays in the room and clears when someone leaves');
 }
 
+// ---------------------------------------------------------------- the open lobby and watchers
+{
+  const L1 = 'lob1';
+  const L2 = 'lob2';
+  const H = 'lobHost';
+  const W = 'lobWatch';
+  [L1, L2, H, W].forEach((c) => hub.connect(c));
+  assert.ok(ask(L1, { t: 'lobby', name: 'Ant', avatar: null }).ok);
+  assert.ok(ask(L2, { t: 'lobby', name: 'Bea' }).ok);
+  const first = last(L2, 'lobby');
+  assert.ok(Array.isArray(first.chat), 'a newcomer gets the recent chat');
+  advance(500);
+  const seen = last(L1, 'lobby');
+  assert.deepEqual(seen.people.map((p) => p.name).sort(), ['Ant', 'Bea']);
+  assert.ok(seen.people.every((p) => !('pid' in p) && !('id' in p)), 'no player ids leak into the lobby');
+  hub.message(L1, { t: 'lobbyChat', text: 'anyone up for a game?' });
+  assert.equal(last(L2, 'lobbyChat').text, 'anyone up for a game?');
+  assert.equal(last(L2, 'lobbyChat').name, 'Ant');
+
+  const made = ask(H, { t: 'create', name: 'Host', pid: 'player-lobby-host1' });
+  assert.ok(made.ok);
+  advance(500);
+  const listed = last(L1, 'lobby').rooms.find((r) => r.code === made.code);
+  assert.ok(listed && listed.status === 'waiting' && listed.n === 1, 'a new room shows in the lobby');
+  assert.equal(ask(W, { t: 'watch', code: made.code, name: 'Eye' }).ok, false, "can't watch before the game starts");
+
+  // joining a room from the lobby takes you out of the lobby
+  assert.ok(ask(L2, { t: 'join', code: made.code, name: 'Bea', pid: 'player-lobby-bea1' }).ok);
+  advance(500);
+  assert.deepEqual(last(L1, 'lobby').people.map((p) => p.name), ['Ant']);
+  assert.ok(ask(H, { t: 'start' }).ok);
+  advance(500);
+  assert.equal(last(L1, 'lobby').rooms.find((r) => r.code === made.code).status, 'playing');
+
+  const w = ask(W, { t: 'watch', code: made.code, name: 'Eye' });
+  assert.ok(w.ok);
+  const g = last(W, 'game');
+  assert.ok(g && g.watching && g.state.me === -1, 'the watcher gets a seatless view');
+  assert.ok(g.state.players.every((p) => p.hand === null), "a watcher can't see anyone's hand");
+  assert.equal(last(H, 'room').room.watchers, 1);
+  assert.equal(ask(W, { t: 'act', move: { type: 'ROLL_ORDER' } }).ok, false, "a watcher can't play");
+  advance(1000);
+  hub.message(W, { t: 'chat', text: 'nice' });
+  const said = last(H, 'chat');
+  assert.ok(said && said.watching && said.name === 'Eye');
+
+  // the host can hide the room: it leaves the list and the watchers are sent off
+  assert.ok(ask(H, { t: 'setOpen', open: false }).ok);
+  assert.equal(last(W, 'kicked').closed, true);
+  advance(500);
+  assert.equal(last(L1, 'lobby').rooms.some((r) => r.code === made.code), false);
+  assert.equal(ask(W, { t: 'watch', code: made.code }).ok, false);
+
+  hub.disconnect(L1);
+  assert.equal(hub.stats().lobby, 0);
+  console.log('ok  open lobby: people, chat, room list, watchers, private rooms');
+}
+
 console.log('all hub checks passed');
