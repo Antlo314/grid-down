@@ -62,7 +62,10 @@ export function createHub(opts = {}) {
       rules: room.rules,
       hostId: room.hostId,
       status: room.state ? room.state.status : 'lobby',
-      players: room.players.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar || null, connected: p.isBot || p.connected })),
+      players: room.players.map((p) => ({
+        id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar || null, connected: p.isBot || p.connected,
+        voice: !!(p.voice && !p.isBot), muted: !!(p.voice && p.voiceMuted),
+      })),
     };
   }
 
@@ -203,11 +206,11 @@ export function createHub(opts = {}) {
     if (!room) return;
     const seat = room.players.find((p) => p.id === c.pid);
     if (!seat || seat.connId !== connId) return;
-    const pid = seat.id;
     seat.connId = null;
+    seat.voice = false;
+    seat.voiceMuted = false;
     if (!room.state || room.state.status !== 'playing') room.players = room.players.filter((p) => p !== seat);
     else seat.connected = false;
-    voiceGone(room, pid);
     pickHost(room);
     if (!room.players.some((p) => !p.isBot && p.connected)) closeRoomLater(room);
     broadcastRoom(room);
@@ -265,7 +268,6 @@ export function createHub(opts = {}) {
       if (!room || room.state || m.id === room.hostId) return reply(connId, m.rid, { ok: false });
       const seat = room.players.find((p) => p.id === m.id);
       room.players = room.players.filter((p) => p.id !== m.id);
-      if (seat && !seat.isBot) voiceGone(room, seat.id);
       if (seat && seat.connId) {
         const other = conns.get(seat.connId);
         if (other) other.code = null;
@@ -346,25 +348,14 @@ export function createHub(opts = {}) {
     return { room, seat };
   }
 
-  function voiceToOthers(room, pid, msg) {
-    for (const p of seatsOnline(room)) if (p.id !== pid) send(p.connId, msg);
-  }
-
-  function voiceGone(room, pid) {
-    if (!room || !pid) return;
-    voiceToOthers(room, pid, { t: 'voice', op: 'gone', from: pid });
-  }
-
   function cleanCandidate(c) {
-    if (c == null) return null;
-    if (typeof c !== 'object' || Array.isArray(c)) return undefined;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
     const candidate = typeof c.candidate === 'string' ? c.candidate : '';
-    if (candidate.length > 2000) return undefined;
-    if (candidate && !candidate.startsWith('candidate:')) return undefined;
+    if (!candidate.startsWith('candidate:') || candidate.length > 2000) return null;
     const sdpMid = c.sdpMid == null ? null : String(c.sdpMid).slice(0, 32);
     let sdpMLineIndex = null;
     if (c.sdpMLineIndex != null) {
-      if (!Number.isInteger(c.sdpMLineIndex) || c.sdpMLineIndex < 0 || c.sdpMLineIndex > 16) return undefined;
+      if (!Number.isInteger(c.sdpMLineIndex) || c.sdpMLineIndex < 0 || c.sdpMLineIndex > 16) return null;
       sdpMLineIndex = c.sdpMLineIndex;
     }
     const out = { candidate, sdpMid, sdpMLineIndex };
@@ -372,29 +363,43 @@ export function createHub(opts = {}) {
     return out;
   }
 
-  // WebRTC voice signaling. The audio never touches the server: hello/bye go to
-  // the rest of the room, and offer/answer/ICE go to one other seat in that room.
+  // Same shape as Out Da Hood: the room list says who turned voice on, and
+  // one rtc message carries either a full SDP description or one ICE candidate
+  // to a single other seat. The audio never touches the server.
+  function cleanRtc(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    if (data.sdp && data.ice) return null;
+    if (data.sdp) {
+      const sdp = data.sdp;
+      if (!sdp || (sdp.type !== 'offer' && sdp.type !== 'answer')) return null;
+      if (typeof sdp.sdp !== 'string' || sdp.sdp.length > SDP_MAX || !sdp.sdp.startsWith('v=0')) return null;
+      return { sdp: { type: sdp.type, sdp: sdp.sdp } };
+    }
+    if (data.ice) {
+      const ice = cleanCandidate(data.ice);
+      return ice ? { ice } : null;
+    }
+    return null;
+  }
+
   function voiceSignal(connId, m) {
     const found = voiceSeat(connId);
     if (!found) return;
     const { room, seat } = found;
     const op = m && m.op;
-    if (op === 'hello' || op === 'bye') {
-      voiceToOthers(room, seat.id, { t: 'voice', op, from: seat.id });
+    if (op === 'state') {
+      seat.voice = !!m.on;
+      seat.voiceMuted = seat.voice && !!m.muted;
+      broadcastRoom(room);
       return;
     }
-    if (op !== 'offer' && op !== 'answer' && op !== 'ice') return;
+    if (op !== 'rtc' || !seat.voice) return;
     if (typeof m.to !== 'string' || m.to === seat.id) return;
-    const dest = room.players.find((p) => p.id === m.to && !p.isBot && p.connected && p.connId);
+    const dest = room.players.find((p) => p.id === m.to && !p.isBot && p.connected && p.connId && p.voice);
     if (!dest) return;
-    if (op === 'ice') {
-      const candidate = cleanCandidate(m.candidate);
-      if (candidate === undefined) return;
-      send(dest.connId, { t: 'voice', op, from: seat.id, candidate });
-      return;
-    }
-    if (typeof m.sdp !== 'string' || m.sdp.length > SDP_MAX || !m.sdp.startsWith('v=0')) return;
-    send(dest.connId, { t: 'voice', op, from: seat.id, sdp: m.sdp });
+    const data = cleanRtc(m.data);
+    if (!data) return;
+    send(dest.connId, { t: 'voice', op: 'rtc', from: seat.id, data });
   }
 
   function hostRoom(connId) {
@@ -454,7 +459,8 @@ export function createHub(opts = {}) {
     if (!seat || seat.connId !== connId) return;
     seat.connected = false;
     seat.connId = null;
-    voiceGone(room, seat.id);
+    seat.voice = false;
+    seat.voiceMuted = false;
     if (!room.state || room.state.status !== 'playing') {
       // give a lobby player a moment to refresh before dropping their seat
       T.setTimeout(() => {

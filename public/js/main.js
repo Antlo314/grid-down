@@ -188,10 +188,11 @@ let voiceTapTold = false;
 
 function voiceBtn() {
   const st = voiceSnapshot();
-  const live = st.joined && !st.muted && (!st.ptt || st.pttHeld);
-  const cls = `iconbtn voice${st.joined ? ' on' : ''}${live ? ' live' : ''}${st.joined && st.muted ? ' muted' : ''}`;
-  const label = !st.joined ? 'Join voice chat' : st.muted ? 'Unmute microphone' : (st.ptt && !st.pttHeld ? 'Muted until you hold V' : 'Mute microphone');
-  return `<button class="${cls}" data-act="voice" data-voice-btn data-sig="" aria-label="${label}" title="${label}" aria-pressed="${st.joined && !st.muted ? 'true' : 'false'}">${icon(st.joined && (st.muted || (st.ptt && !st.pttHeld)) ? 'mute' : 'mic')}</button>`;
+  const showMute = st.joined && (st.muted || st.mic === 'busy' || (st.ptt && !st.pttHeld));
+  const live = st.joined && !showMute;
+  const cls = `iconbtn voice${st.joined ? ' on' : ''}${live ? ' live' : ''}${showMute ? ' muted' : ''}${st.mic === 'busy' ? ' busy' : ''}`;
+  const label = !st.joined ? 'Join voice chat' : st.mic === 'busy' ? 'Mic is busy. You can still hear the room' : st.muted ? 'Unmute microphone' : (st.ptt && !st.pttHeld ? 'Muted until you hold V' : 'Mute microphone');
+  return `<button class="${cls}" data-act="voice" data-voice-btn data-sig="" aria-label="${label}" title="${label}" aria-pressed="${live ? 'true' : 'false'}">${icon(showMute ? 'mute' : 'mic')}</button>`;
 }
 
 function voicePeerBtn(p) {
@@ -267,15 +268,16 @@ function applyVoiceChrome() {
     el.classList.toggle('talking', st.speaking.includes(el.dataset.vp));
   });
   document.querySelectorAll('[data-voice-btn]').forEach((btn) => {
-    const live = st.joined && !st.muted && (!st.ptt || st.pttHeld);
-    const showMute = st.joined && (st.muted || (st.ptt && !st.pttHeld));
-    const sig = `${st.joined}|${st.muted}|${st.ptt}|${st.pttHeld}`;
+    const showMute = st.joined && (st.muted || st.mic === 'busy' || (st.ptt && !st.pttHeld));
+    const live = st.joined && !showMute;
+    const sig = `${st.joined}|${st.muted}|${st.ptt}|${st.pttHeld}|${st.mic}`;
     btn.classList.toggle('on', st.joined);
     btn.classList.toggle('live', live);
     btn.classList.toggle('muted', showMute);
+    btn.classList.toggle('busy', st.mic === 'busy');
     if (btn.dataset.sig === sig) return;
     btn.dataset.sig = sig;
-    const label = !st.joined ? 'Join voice chat' : st.muted ? 'Unmute microphone' : (st.ptt && !st.pttHeld ? 'Muted until you hold V' : 'Mute microphone');
+    const label = !st.joined ? 'Join voice chat' : st.mic === 'busy' ? 'Mic is busy. You can still hear the room' : st.muted ? 'Unmute microphone' : (st.ptt && !st.pttHeld ? 'Muted until you hold V' : 'Mute microphone');
     btn.setAttribute('aria-label', label);
     btn.title = label;
     btn.setAttribute('aria-pressed', st.joined && !st.muted ? 'true' : 'false');

@@ -89,7 +89,7 @@ class Browser {
       await this.send('Fetch.continueRequest', { requestId: m.params.requestId }, m.sessionId);
       return;
     }
-    const body = Buffer.from('window.GD_SERVER="";window.GD_TURN=[];\n').toString('base64');
+    const body = Buffer.from('window.GD_SERVER="";\n').toString('base64');
     await this.send('Fetch.fulfillRequest', {
       requestId: m.params.requestId,
       responseCode: 200,

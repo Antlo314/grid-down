@@ -100,7 +100,7 @@ followed; "CPU speed: fast" in the menu speeds it all up.
 | Online client (WebSocket, reconnect) | `public/js/net/online.js` |
 | Practice / pass & play runner | `public/js/net/local.js` |
 | Look and layout | `public/css/style.css` |
-| Which server the page talks to | `public/config.js` (`GD_SERVER`, empty = same site; `GD_TURN` optional) |
+| Which server the page talks to | `public/config.js` (`GD_SERVER`, empty = same site) |
 | Online rooms, timers, CPUs online | `server/hub.js` |
 | HTTP + WebSocket server | `server.js` |
 
@@ -223,14 +223,16 @@ If someone sits on their turn for 2 minutes (`TURN_SECONDS`), the server rolls/e
 someone who disconnects is played by the CPU until they come back. Rooms close 10 minutes
 after the last person leaves.
 
-**Voice chat** is opt-in. The mic button in an online room asks for the microphone,
-then connects that player to the others with WebRTC (a mesh, rooms are small). The
-server only forwards the offer, answer, and ICE to people in that same room, and
-drops it when they leave. Google's public STUN servers are used. `GD_TURN` in
-`config.js` can add a TURN server later for players whose networks block the
-direct connection. Nothing is heard until someone taps the mic. Mute, a voice
-volume, per-player volume, and push-to-talk (hold V) are saved on the device.
-Music ducks a little while someone else is talking; sound effects stay separate.
+**Voice chat** is the same free setup as Out Da Hood. The mic stays off until
+someone taps it, then each pair connects directly (WebRTC). STUN is
+`stun.l.google.com:19302` and `stun.cloudflare.com:3478`. There is no TURN.
+The room list says who is in voice. The player with the lower id places the
+call, and the server only relays that SDP and ICE to the other seat in the
+same room. A phone that steals the mic (a call, Siri) keeps you in the room
+so you can still hear everyone; the mic is opened again when the phone gives
+it back. Mute, a voice volume, per-player volume, and push-to-talk (hold V)
+are saved on the device. Music stays almost full in voice and dips while
+someone is talking. Sound effects stay separate.
 
 The voice signaling lives in the Cloud Run service. Shipping it means redeploying
 `griddown` (`server/hub.js` and `server.js`). The page on Vercel picks up the

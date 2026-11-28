@@ -1144,6 +1144,7 @@ footer { text-align: center; color: #5d6574; font-size: 12px; letter-spacing: .0
 .iconbtn.voice.live { color: var(--amber); }
 .iconbtn.voice.live .ic { filter: drop-shadow(0 0 6px rgba(255, 176, 32, .85)); }
 .iconbtn.voice.muted { color: #ff8a8a; }
+.iconbtn.voice.busy { animation: vtalk 1s ease-in-out infinite; }
 .pchip .vpeer.iconbtn, .vmix .vpeer.iconbtn { width: 28px; height: 28px; }
 .seat .vpeer.iconbtn { width: 36px; height: 36px; }
 .pchip .vpeer .ic, .vmix .vpeer .ic, .seat .vpeer .ic { width: 16px; height: 16px; }
@@ -1155,7 +1156,7 @@ footer { text-align: center; color: #5d6574; font-size: 12px; letter-spacing: .0
 }
 @keyframes vtalk { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {
-  .pchip.talking::after, .seat.talking::after { animation: none; }
+  .pchip.talking::after, .seat.talking::after, .iconbtn.voice.busy { animation: none; }
 }
 .voice-card { background: rgba(16, 18, 24, .92); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; display: grid; gap: 8px; }
 .voice-card h3 { margin: 0; font: 800 13px var(--display); letter-spacing: .16em; color: var(--muted); }
