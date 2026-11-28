@@ -1,0 +1,45 @@
+// The rules packs this build knows about. An expansion = one more file here and
+// one registerRules() line. Everything that knows the rules (engine, CPUs,
+// server, screens) looks the pack up by the id stored in the game state.
+
+import base from './base.js';
+import metro from './metro.js';
+
+const REG = new Map();
+
+// Fills in defaults and works out the lists the engine uses, so a pack only has
+// to spell out what it changes.
+function normalize(def) {
+  const R = { hooks: {}, bot: { weights: {} }, ...def };
+  R.res = Object.keys(R.resources);
+  R.zones = Object.fromEntries(Object.entries(R.zones).map(([id, z]) => {
+    const made = z.makes ? R.resources[z.makes] : null;
+    return [id, { ...z, color: z.color || (made && made.color) || '#888', icon: z.icon || (made && made.icon) || 'box' }];
+  }));
+  R.cards = Object.fromEntries(Object.entries(R.cards).map(([id, c]) => [id, { icon: 'radio', ...c }]));
+  R.zoneCount = Object.values(R.zones).reduce((a, z) => a + z.count, 0);
+  R.numberedCount = Object.values(R.zones).filter((z) => z.makes).reduce((a, z) => a + z.count, 0);
+  R.deckSize = Object.values(R.cards).reduce((a, c) => a + c.count, 0);
+  return Object.freeze(R);
+}
+
+export function registerRules(def) {
+  if (!def || !def.id) throw new Error('A rules pack needs an id');
+  const R = normalize(def);
+  REG.set(R.id, R);
+  return R;
+}
+
+export function getRules(id) {
+  return REG.get(id || 'base') || REG.get('base');
+}
+
+export const hasRules = (id) => REG.has(id);
+
+// Packs people can pick (a pack with hidden: true is left off the menus).
+export function listRules() {
+  return [...REG.values()].filter((r) => !r.hidden);
+}
+
+registerRules(base);
+registerRules(metro);
