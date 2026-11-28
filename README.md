@@ -43,17 +43,28 @@ npm start          # http://localhost:3000
 | Substation | Power | | | | |
 | Dead Zone | nothing (Raiders start here) | | | | |
 
+* **Who goes first**: every crew rolls the dice; the highest roll places first (a tie at the
+  top rolls again). Setup snakes from them (1-2-3-3-2-1) and they take the first turn.
 * Roll 2 dice each turn; every zone with that number pays the crews around it (1 per camp,
   2 per stronghold). A 7 is a **raid**: anyone holding 8+ cards drops half, then the roller
-  moves the Raiders onto a zone (it stops paying) and takes a card from a crew there.
+  moves the Raiders onto a zone (it stops paying) and picks one face-down card from a crew there.
 * Trade with other crews, or with the supply at 4:1 (trading posts on the edge: 3:1 or 2:1).
 * **Radio cards**: Guards (move the Raiders + take a card), Convoy (2 free routes), Supply
   Drop (any 2 resources), Black Market (everyone hands you all of one resource), Restored
-  Block (+1 point, secret).
+  Block (+1 point, secret). The deck is shuffled at the start and you pick your card face
+  down. Like Catan, you can play one per turn, even before you roll, but not the turn you got it.
 * **Bonuses**: Longest Supply Line (5+ routes in a row) +2, Toughest Crew (3+ Guards) +2.
 
 Every number (costs, piece counts, 10 points to win, raid limit, trade rates…) lives in the
 rules pack: `public/js/shared/rules/base.js`.
+
+**On screen, every move plays out like at a table.** The dice tumble onto the board before
+anything changes; each zone that pays sends its cards flying to the crews that earned them
+(your counts tick up as they land); costs go back to the supply; a stolen card flips over in
+the middle of the board; a crew's radio card is held up for everyone; trades and the Black
+Market move the actual cards. The supply (what's left of every resource, and the deck) sits
+on the board. CPUs wait for each move to finish before their next one, so their turns can be
+followed; "CPU speed: fast" in the menu speeds it all up.
 
 | Map | Crews | Zones | Dead Zones | Trading posts | Supply | Radio cards |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -70,6 +81,8 @@ rules pack: `public/js/shared/rules/base.js`.
 | CPU crews | `public/js/shared/bot.js` |
 | Screens, sheets, everything you tap | `public/js/main.js` |
 | Card art and title art | `public/assets/cards/`, `public/js/ui/art.js` |
+| Dice, flying cards, card flips (the on-screen show) | `public/js/ui/fx.js`, `present()` in `main.js` |
+| How long each move takes to show (shared by screen, CPUs, server) | `public/js/shared/pace.js` |
 | The 3D city board (three.js) | `public/js/ui/board3d.js` |
 | The 3D models (shrunk for phones) | `public/assets/models/` |
 | three.js r165 (MIT license, no install needed) | `public/vendor/three/` |
@@ -189,6 +202,10 @@ rematch, host hand-off, map switching, a 6-crew Metro room, junk messages and fl
 The server holds the real game and runs every move through the rules engine, so nobody can
 cheat by editing their page. Each player is only sent what they may see: other crews' hands
 and radio cards are hidden (counts only), and so are the deck order and the dice seed.
+Picks stay honest: the deck is shuffled once from the server's seed and its order is never
+sent, and a stolen card is picked from the victim's hand shuffled on the server, so tapping a
+face-down card is a real blind draw. CPUs wait for every screen to finish showing the last
+move (`shared/pace.js`) before they act.
 If someone sits on their turn for 2 minutes (`TURN_SECONDS`), the server rolls/ends for them;
 someone who disconnects is played by the CPU until they come back. Rooms close 10 minutes
 after the last person leaves.

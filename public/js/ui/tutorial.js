@@ -18,7 +18,10 @@ export function buildTutorial() {
     { id: TOUR_VIEWER, name: 'You', color: 'blue' },
     { id: 'tour-cpu', name: 'Maya', color: 'red', isBot: true },
   ];
-  const setup = createGame(seats, { rules: 'base', seed: 20260 });
+  // The opening roll: you've rolled, Maya is about to (same board as the rest).
+  const opening = act(createGame(seats, { rules: 'base', seed: 20260 }), TOUR_VIEWER, { type: 'ROLL_ORDER' }).state;
+  opening.ev = [];
+  const setup = createGame(seats, { rules: 'base', seed: 20260, order: false });
 
   // Let the CPU logic place both crews' camps and routes to get a finished set-up.
   let s = setup;
@@ -69,7 +72,7 @@ export function buildTutorial() {
   discard.discard = { 0: 6, 1: 5 };
   discard.log.push({ n: discard.seq, text: 'RAID! You drop 6, Maya drops 5.' });
 
-  return { states: { setup: clone(setup), roll, main, raiders, discard }, flash, n, res };
+  return { states: { order: opening, setup: clone(setup), roll, main, raiders, discard }, flash, n, res };
 }
 
 // One entry per step.
@@ -96,6 +99,11 @@ export const TOUR_STEPS = [
     text: () => 'These five cards are everything you build and trade with. Zones hand them out when their number is rolled. Keep an eye on what each build costs.',
   },
   {
+    id: 'order', state: 'order', target: '#g-players', place: 'bottom',
+    title: 'Who goes first? Roll for it',
+    text: () => 'Before anyone builds, <b>every crew rolls the dice</b>. Each roll shows on that crew\'s chip up here. The <b>highest roll places first</b> and takes the first turn of the game; a tie at the top rolls again.',
+  },
+  {
     id: 'setup-1', state: 'setup', target: '#g-board', place: 'top',
     title: 'Setup: a camp, then a route',
     text: () => 'Every game starts the same way. Take your turn to tap a glowing corner for a <b>camp</b>, then a street touching it for a <b>supply route</b>. Camps must sit at least two streets away from any other camp.',
@@ -103,12 +111,12 @@ export const TOUR_STEPS = [
   {
     id: 'setup-2', state: 'setup', target: '#g-players', place: 'bottom',
     title: 'Setup: twice, in snake order',
-    text: () => 'You place <b>two</b> camps. The order snakes: 1-2-2-1 with two crews, or 1-2-3-4-4-3-2-1 with four. Your <b>second camp pays out right away</b> with one card from each zone around it, so pick spots that touch different resources and good numbers. A banner and a label here tell you which setup round you\'re in.',
+    text: () => 'You place <b>two</b> camps. The order snakes from whoever rolled highest: 1-2-2-1 with two crews, or 1-2-3-4-4-3-2-1 with four. Your <b>second camp pays out right away</b> with one card from each zone around it, so pick spots that touch different resources and good numbers. A banner and a label here tell you which setup round you\'re in.',
   },
   {
     id: 'roll', state: 'roll', target: '[data-act="roll"]', place: 'top',
     title: 'Every turn starts with a roll',
-    text: () => 'When it\'s your turn the <b>Roll dice</b> button pulses. You can\'t build or trade until you roll. If you have a Guards card, you can play it before rolling.',
+    text: () => 'When it\'s your turn the <b>Roll dice</b> button pulses. You can\'t build or trade until you roll, but you <b>can play a Radio card first</b> (Guards to chase the Raiders off your zone, say).',
   },
   {
     id: 'production', state: 'main', target: '#g-boardwrap', place: 'bottom', flash: true,
@@ -118,7 +126,7 @@ export const TOUR_STEPS = [
   {
     id: 'raid', state: 'raiders', target: '#g-actions', place: 'top',
     title: 'Roll a 7: the Raiders',
-    text: () => 'A 7 pays nobody. Instead the roller <b>moves the Raiders</b> onto any other zone, which stops paying while they sit there. Then the roller takes one random card from a crew with a camp on that zone.',
+    text: () => 'A 7 pays nobody. Instead the roller <b>moves the Raiders</b> onto any other zone, which stops paying while they sit there. Then the roller <b>picks one face-down card</b> from a crew with a camp on that zone.',
   },
   {
     id: 'discard', state: 'discard', target: '.sheet', place: 'top',
@@ -138,7 +146,7 @@ export const TOUR_STEPS = [
   {
     id: 'cards', state: 'main', sheet: 'cards', target: '.deck', place: 'top',
     title: 'Radio cards',
-    text: () => 'Radio cards give you <b>Guards</b> (move the Raiders and take a card), <b>Convoy</b> (2 free routes), <b>Supply Drop</b> (any 2 resources), <b>Black Market</b> (everyone hands you one resource) and secret <b>Restored Blocks</b> (+1 point). Play one per turn, never on the turn you buy it.',
+    text: () => 'Radio cards give you <b>Guards</b> (move the Raiders and take a card), <b>Convoy</b> (2 free routes), <b>Supply Drop</b> (any 2 resources), <b>Black Market</b> (everyone hands you one resource) and secret <b>Restored Blocks</b> (+1 point). The deck is shuffled: buying one means <b>picking a card face down</b>. Play one per turn, even before you roll, never on the turn you buy it.',
   },
   {
     id: 'bonus', state: 'main', target: '#g-players', place: 'bottom',

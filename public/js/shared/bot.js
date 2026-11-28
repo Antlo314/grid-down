@@ -23,6 +23,8 @@ export function botAction(s, pid) {
     if (m) return m;
   }
   switch (s.phase) {
+    case 'order':
+      return { type: 'ROLL_ORDER' };
     case 'setup':
       return s.setup.need === 'camp'
         ? { type: 'PLACE_CAMP', v: bestSetupCamp(s, i) }
@@ -50,6 +52,7 @@ export function timeoutMove(s, pid) {
   if (s.turn !== i) return null;
   if (s.phase === 'main') return s.trade && s.trade.from === i ? { type: 'CANCEL_OFFER' } : { type: 'END_TURN' };
   if (s.phase === 'roll') return { type: 'ROLL' };
+  if (s.phase === 'order') return { type: 'ROLL_ORDER' };
   return botAction(s, pid);
 }
 

@@ -14,7 +14,7 @@
 import { PLAYER_COLORS, buildTopology } from './board.js';
 import { getRules } from './rules/index.js';
 
-export const STATE_VERSION = 2;
+export const STATE_VERSION = 3;
 
 class Oops extends Error {}
 const no = (msg) => { throw new Oops(msg); };
@@ -90,6 +90,8 @@ export function createGame(seats, opts = {}) {
     turn: 0,
     round: 0,
     dice: null,
+    order: null,      // the opening roll for who places first
+    first: 0,         // who placed first (and so takes the first turn)
     setup: null,
     discard: null,
     stealFrom: null,
@@ -113,12 +115,32 @@ export function createGame(seats, opts = {}) {
   for (const [card, info] of Object.entries(R.cards)) for (let k = 0; k < info.count; k++) deck.push(card);
   s.deck = shuffle(s, deck);
   const n = s.players.length;
-  const order = [...Array(n).keys(), ...[...Array(n).keys()].reverse()];
-  s.setup = { step: 0, order, need: 'camp', last: null };
-  s.turn = order[0];
+  if (opts.order === false) {
+    startSetup(s, 0, []);
+  } else {
+    // Like Catan: every crew rolls; the highest roll places first (ties roll again).
+    s.phase = 'order';
+    s.order = { rolls: s.players.map(() => null), queue: [...Array(n).keys()], round: 1 };
+    s.turn = 0;
+    log(s, 'The grid is down. Every crew rolls: the highest roll places first.');
+  }
   if (R.hooks.afterSetup) R.hooks.afterSetup(s, api(s));
-  log(s, 'The grid is down. Every crew picks 2 spots to start.');
   return s;
+}
+
+// Setup goes around from the first crew and back (1-2-3-3-2-1).
+function startSetup(s, first, ev) {
+  const n = s.players.length;
+  const round = [...Array(n).keys()].map((k) => (first + k) % n);
+  s.phase = 'setup';
+  s.first = first;
+  s.order = s.order ? { ...s.order, queue: [], first } : null;
+  s.setup = { step: 0, order: [...round, ...round.slice().reverse()], need: 'camp', last: null };
+  s.turn = first;
+  s.dice = null; // the opening rolls stay on the crews' chips (s.order), not as a real roll
+  if (ev.length || s.order) log(s, `${nm(s, first)} places first. Every crew picks 2 spots to start.`);
+  else log(s, 'The grid is down. Every crew picks 2 spots to start.');
+  ev.push({ t: 'first', p: first });
 }
 
 function makeBoard(s, R, T) {
@@ -410,11 +432,14 @@ function startRaid(s, ev) {
   ev.push({ t: 'raid', need });
 }
 
-function stealFrom(s, i, j, ev) {
-  const pool = [];
+// pick: which of their face-down cards you grabbed (their hand is shuffled first, so
+// it's as random as reaching into a real hand). Without one, a random card.
+function stealFrom(s, i, j, ev, pick) {
+  let pool = [];
   for (const [r, n] of Object.entries(s.players[j].hand)) for (let k = 0; k < n; k++) pool.push(r);
   if (!pool.length) return;
-  const r = pool[randInt(s, pool.length)];
+  pool = shuffle(s, pool);
+  const r = Number.isInteger(pick) && pick >= 0 ? pool[pick % pool.length] : pool[randInt(s, pool.length)];
   s.players[j].hand[r]--;
   s.players[i].hand[r]++;
   log(s, `${nm(s, i)} took a card from ${nm(s, j)}.`);
@@ -459,6 +484,7 @@ const CARD_EFFECTS = {
     if (Object.entries(want).some(([r, k]) => s.bank[r] < k)) no('The supply is out of that');
     for (const r of picks) gain(s, i, r, 1);
     log(s, `${nm(s, i)} caught a ${card.name}: ${bundleText(R, want)}.`);
+    ev.push({ t: 'plenty', p: i, got: want });
   },
   monopoly(s, i, m, ev, card) {
     const R = rulesOf(s);
@@ -466,14 +492,16 @@ const CARD_EFFECTS = {
     if (!R.res.includes(r)) no('Pick a resource');
     const p = s.players[i];
     let got = 0;
+    const from = {};
     s.players.forEach((o, j) => {
       if (j === i) return;
+      if (o.hand[r]) from[j] = o.hand[r];
       got += o.hand[r];
       p.hand[r] += o.hand[r];
       o.hand[r] = 0;
     });
     log(s, `${nm(s, i)} ran the ${card.name} on ${R.resources[r].name} and collected ${got}.`);
-    ev.push({ t: 'market', p: i, res: r, got });
+    ev.push({ t: 'market', p: i, res: r, got, from });
   },
 };
 
@@ -494,10 +522,13 @@ const HANDLERS = {
         if (t.res) got[t.res] += gain(s, i, t.res, 1);
       }
       log(s, `${nm(s, i)} set up a ${R.pieces.camp.name.toLowerCase()}${total(got) ? ` and got ${bundleText(R, got)}` : ''}.`);
-    } else log(s, `${nm(s, i)} set up a ${R.pieces.camp.name.toLowerCase()}.`);
+      ev.push({ t: 'build', what: 'camp', at: v, p: i, setup: true, got });
+    } else {
+      log(s, `${nm(s, i)} set up a ${R.pieces.camp.name.toLowerCase()}.`);
+      ev.push({ t: 'build', what: 'camp', at: v, p: i, setup: true });
+    }
     s.setup.need = 'route';
     s.setup.last = v;
-    ev.push({ t: 'build', what: 'camp', at: v, p: i });
   },
 
   PLACE_ROUTE(s, i, m, ev) {
@@ -506,20 +537,50 @@ const HANDLERS = {
     if (!canRoute(s, i, m.e, s.setup.last)) no('The route has to touch the camp you just placed');
     s.edges[m.e] = i;
     s.players[i].left.route--;
-    ev.push({ t: 'build', what: 'route', at: m.e, p: i });
+    ev.push({ t: 'build', what: 'route', at: m.e, p: i, setup: true });
     updateLongest(s, ev);
     s.setup.step++;
     if (s.setup.step >= s.setup.order.length) {
       s.setup = null;
       s.phase = 'roll';
-      s.turn = 0;
+      s.turn = s.first || 0;
       s.round = 1;
-      log(s, `Everybody's set. ${nm(s, 0)} rolls first.`);
+      log(s, `Everybody's set. ${nm(s, s.turn)} rolls first.`);
     } else {
       s.turn = s.setup.order[s.setup.step];
       s.setup.need = 'camp';
       s.setup.last = null;
     }
+  },
+
+  ROLL_ORDER(s, i, m, ev) {
+    if (s.phase !== 'order' || !s.order) no('Not right now');
+    if (s.turn !== i) no("It's not your roll");
+    const o = s.order;
+    const d = [1 + randInt(s, 6), 1 + randInt(s, 6)];
+    o.rolls[i] = d;
+    s.dice = d;
+    log(s, `${nm(s, i)} rolled ${d[0] + d[1]}.`);
+    ev.push({ t: 'dice', d, p: i, order: true });
+    const k = o.queue.indexOf(i);
+    if (k < o.queue.length - 1) {
+      s.turn = o.queue[k + 1];
+      return;
+    }
+    const sums = o.queue.map((j) => o.rolls[j][0] + o.rolls[j][1]);
+    const top = Math.max(...sums);
+    const tied = o.queue.filter((j, x) => sums[x] === top);
+    if (tied.length > 1) {
+      o.queue = tied;
+      o.round++;
+      for (const j of tied) o.rolls[j] = null; // they pick the dice up again
+      s.turn = tied[0];
+      log(s, `Tie at ${top}: ${tied.map((j) => nm(s, j)).join(' and ')} roll again.`);
+      ev.push({ t: 'ordertie', who: tied, sum: top });
+      return;
+    }
+    log(s, `${nm(s, tied[0])} rolled highest.`);
+    startSetup(s, tied[0], ev);
   },
 
   ROLL(s, i, m, ev) {
@@ -571,10 +632,6 @@ const HANDLERS = {
       if (b && b.p !== i && total(s.players[b.p].hand) > 0 && !victims.includes(b.p)) victims.push(b.p);
     }
     if (!victims.length) return finishRaiders(s);
-    if (victims.length === 1) {
-      stealFrom(s, i, victims[0], ev);
-      return finishRaiders(s);
-    }
     s.phase = 'steal';
     s.stealFrom = victims;
   },
@@ -582,19 +639,21 @@ const HANDLERS = {
   STEAL(s, i, m, ev) {
     requireTurn(s, i, 'steal');
     if (!s.stealFrom.includes(m.target)) no('Pick someone next to the Raiders');
-    stealFrom(s, i, m.target, ev);
+    stealFrom(s, i, m.target, ev, m.pick);
     finishRaiders(s);
   },
 
   BUILD(s, i, m, ev) {
-    requireTurn(s, i, 'main');
+    if (m.what === 'route' && s.freeRoutes > 0) requireTurn(s, i, 'main', 'roll');
+    else requireTurn(s, i, 'main');
     const R = rulesOf(s);
     const p = s.players[i];
     const piece = R.pieces[m.what];
     if (m.what === 'route') {
       if (!canRoute(s, i, m.at)) no('Routes have to connect to your camps or routes');
       if (p.left.route <= 0) no(`You are out of ${piece.name.toLowerCase()}s`);
-      if (s.freeRoutes > 0) s.freeRoutes--;
+      const free = s.freeRoutes > 0;
+      if (free) s.freeRoutes--;
       else {
         if (!canPay(p.hand, piece.cost)) no(`You need ${costText(R, piece.cost)}`);
         pay(s, i, piece.cost);
@@ -602,7 +661,7 @@ const HANDLERS = {
       s.edges[m.at] = i;
       p.left.route--;
       log(s, `${nm(s, i)} built a ${piece.name.toLowerCase()}.`);
-      ev.push({ t: 'build', what: 'route', at: m.at, p: i });
+      ev.push({ t: 'build', what: 'route', at: m.at, p: i, free });
       updateLongest(s, ev);
     } else if (m.what === 'camp') {
       if (!canCamp(s, i, m.at)) no('Camps go on your routes, 2+ streets from any other camp');
@@ -636,7 +695,8 @@ const HANDLERS = {
     if (!s.deck.length) no(`No ${R.cardName.toLowerCase()}s left`);
     if (!canPay(p.hand, R.cardCost)) no(`You need ${costText(R, R.cardCost)}`);
     pay(s, i, R.cardCost);
-    const card = s.deck.pop();
+    const k = Number.isInteger(m.pick) && m.pick >= 0 && m.pick < s.deck.length ? m.pick : s.deck.length - 1;
+    const card = s.deck.splice(k, 1)[0];
     p.fresh.push(card);
     log(s, `${nm(s, i)} picked up a ${R.cardName.toLowerCase()}.`);
     ev.push({ t: 'buy', p: i, card });
@@ -653,7 +713,7 @@ const HANDLERS = {
     if (card.effect === 'point') no('That card works on its own');
     const fx = (R.hooks.cardEffects && R.hooks.cardEffects[card.effect]) || CARD_EFFECTS[card.effect];
     if (!fx) no('That card does nothing yet');
-    if (card.effect !== 'knight' && s.phase !== 'main') no('Roll the dice first');
+    if (s.phase !== 'main' && s.phase !== 'roll') no('Not right now');
     if (!p.cards.includes(m.card)) no(p.fresh.includes(m.card) ? 'Cards bought this turn are ready next turn' : "You don't have that card");
     // act() works on a copy, so if the effect refuses, the card isn't used up.
     fx(s, i, m, ev, card, api(s));
@@ -709,7 +769,7 @@ const HANDLERS = {
     swap(s, t.from, i, t.give, t.want);
     s.trade = null;
     log(s, `${nm(s, i)} took the deal: ${bundleText(rulesOf(s), t.give)} for ${bundleText(rulesOf(s), t.want)}.`);
-    ev.push({ t: 'traded', a: t.from, b: i });
+    ev.push({ t: 'traded', a: t.from, b: i, give: t.give, want: t.want });
   },
 
   DECLINE(s, i, m, ev) {
@@ -743,7 +803,7 @@ const HANDLERS = {
     if (!canPay(s.players[j].hand, want)) no(`${nm(s, j)} doesn't have that`);
     swap(s, i, j, give, want);
     log(s, `${nm(s, i)} and ${nm(s, j)} made a deal.`);
-    ev.push({ t: 'traded', a: i, b: j });
+    ev.push({ t: 'traded', a: i, b: j, give, want });
     s.turnActs++;
   },
 
@@ -759,7 +819,7 @@ const HANDLERS = {
     s.tradesThisTurn = 0;
     s.turnActs = 0;
     s.turn = (s.turn + 1) % s.players.length;
-    if (s.turn === 0) s.round++;
+    if (s.turn === (s.first || 0)) s.round++;
     s.phase = 'roll';
     log(s, `${nm(s, s.turn)}'s turn.`);
     ev.push({ t: 'turn', p: s.turn });

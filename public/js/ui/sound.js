@@ -62,6 +62,10 @@ export const sfx = {
   raid() { tone(420, 0.5, { type: 'sawtooth', gain: 0.035, slide: 380 }); tone(800, 0.5, { type: 'sawtooth', gain: 0.03, at: 0.5, slide: -380 }); },
   steal() { noise(0.12, { gain: 0.05, freq: 600 }); tone(180, 0.15, { type: 'square', gain: 0.03 }); },
   tap() { tone(1200, 0.03, { gain: 0.02 }); },
+  // cards: dealt out, flipped over, a deck shuffled
+  deal() { for (let k = 0; k < 3; k++) noise(0.04, { at: k * 0.07, gain: 0.035, freq: 3200 }); },
+  flip() { noise(0.07, { gain: 0.05, freq: 2600 }); tone(520, 0.06, { type: 'triangle', gain: 0.025, at: 0.03 }); },
+  shuffle() { for (let k = 0; k < 10; k++) noise(0.03, { at: k * 0.034, gain: 0.03, freq: 2300 + (k % 3) * 500 }); },
   error() { tone(160, 0.16, { type: 'square', gain: 0.04 }); },
   trade() { tone(740, 0.08, { gain: 0.05 }); tone(587, 0.12, { gain: 0.05, at: 0.08 }); },
   win() { [523, 659, 784, 1046, 1318].forEach((n, k) => tone(n, 0.35, { type: 'triangle', gain: 0.06, at: k * 0.12 })); },

@@ -11,6 +11,7 @@
 import crypto from 'node:crypto';
 import { createGame, act, actors, viewFor } from '../public/js/shared/engine.js';
 import { botAction, timeoutMove } from '../public/js/shared/bot.js';
+import { animMs } from '../public/js/shared/pace.js';
 import { PLAYER_COLORS, BOT_NAMES } from '../public/js/shared/board.js';
 import { getRules, hasRules } from '../public/js/shared/rules/index.js';
 
@@ -87,16 +88,7 @@ export function createHub(opts = {}) {
 
   // ---------------------------------------------------------------- timers and CPUs
 
-  // How long clients spend showing the last move, so CPUs don't outrun them.
-  function animMs(ev = []) {
-    let ms = 0;
-    for (const e of ev) {
-      if (e.t === 'dice') ms += 1300;
-      else if (e.t === 'raid') ms += 700;
-      else if (e.t === 'build') ms += 150;
-    }
-    return ms;
-  }
+  // CPUs wait for clients to finish showing the last move (see shared/pace.js).
 
   function schedule(room) {
     T.clearTimeout(room.timer);

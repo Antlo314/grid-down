@@ -3,13 +3,18 @@
 
 import { createGame, act, actors, viewFor, STATE_VERSION } from '../shared/engine.js';
 import { botAction } from '../shared/bot.js';
+import { animMs } from '../shared/pace.js';
 
 const SAVE_KEY = 'gd.local.v1';
 
 export function loadSaved() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
-    if (d && d.state && d.state.status === 'playing' && d.state.v === STATE_VERSION) return d;
+    if (d && d.state && d.state.status === 'playing') {
+      // A save from before the opening roll (v2) plays on unchanged.
+      if (d.state.v === 2) Object.assign(d.state, { v: STATE_VERSION, order: d.state.order ?? null, first: d.state.first ?? 0 });
+      if (d.state.v === STATE_VERSION) return d;
+    }
   } catch { /* ignore */ }
   return null;
 }
@@ -106,14 +111,13 @@ function shuffleSeats(seats) {
   return a;
 }
 
-// CPU pacing: long enough to follow along, short enough not to drag.
+// CPU pacing: the screen finishes showing the last move (dice, flying cards...), then
+// the CPU takes a moment to "think", long enough to follow along without dragging.
 function botDelay(s, move) {
-  const ev = s.ev || [];
-  let ms = 650;
-  if (s.phase === 'setup') ms = 550;
-  if (ev.some((e) => e.t === 'dice')) ms += 1150;
-  if (ev.some((e) => e.t === 'raid')) ms += 500;
-  if (move.type === 'ROLL') ms += 200;
-  if (move.type === 'ACCEPT' || move.type === 'DECLINE') ms = 1100;
-  return ms;
+  let think = 850;
+  if (s.phase === 'setup') think = 750;
+  if (s.phase === 'order') think = 600;
+  if (move.type === 'ROLL' || move.type === 'ROLL_ORDER') think += 150;
+  if (move.type === 'ACCEPT' || move.type === 'DECLINE') think = 1100;
+  return think + animMs(s.ev);
 }

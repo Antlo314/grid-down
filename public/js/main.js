@@ -1,7 +1,8 @@
 // Grid Down: screens (home, lobby, game) and everything you tap.
 
 import { PLAYER_COLORS, colorHex, BOT_NAMES } from './shared/board.js';
-import { rulesOf, campSpotsFor, routeSpotsFor, strongholdSpotsFor, canPay, total, rateFor, emptyHand } from './shared/engine.js';
+import { rulesOf, topoOf, campSpotsFor, routeSpotsFor, strongholdSpotsFor, canPay, total, rateFor, emptyHand } from './shared/engine.js';
+import { PACE } from './shared/pace.js';
 import { getRules, listRules } from './shared/rules/index.js';
 import { boardSVG } from './ui/boardView.js';
 import { icon } from './ui/icons.js';
@@ -11,6 +12,7 @@ import { $, esc, store, toast, vibrate, copyText } from './ui/dom.js';
 import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
+import { rollDice as throwDice, flyCard, revealCard, spotlight, bump, stamp, clearFx } from './ui/fx.js';
 
 const app = $('app');
 const ONLINE_OK = serverConfigured();
@@ -73,7 +75,9 @@ function start3D() {
 function freshG() {
   return {
     mode: null, sheet: null, lastSeq: null, flash: new Set(), newest: null, zoom: false,
-    rolling: false, chat: [], unread: 0, viewerShown: null, coverFor: null,
+    diceUp: false, chat: [], unread: 0, viewerShown: null, coverFor: null,
+    // cards still flying in: the counts on screen wait for them to land
+    lag: { hand: {}, chips: {}, cards: {} }, orderShow: false, bannerText: null, pick: null,
     trade: { give: emptyHand(R), want: emptyHand(R) }, tradeTab: 'supply', bankGive: null, bankGet: null,
     discard: emptyHand(R), drop: [], market: null, logTab: 'log', boardKey: '', sheetKey: '', busy: false,
     skipFree: false, overShown: false,
@@ -97,6 +101,7 @@ const gainText = (g) => R.res.filter((r) => g[r]).map((r) => `${rchip(r, `+${g[r
 const pieceCost = (k) => (k === 'radio' ? R.cardCost : R.pieces[k].cost);
 const pieceName = (k) => (k === 'radio' ? R.cardName : R.pieces[k].name);
 const cardInfo = (k) => R.cards[k] || { name: k, text: '', icon: 'radio', effect: '' };
+const costWords = (cost) => R.res.filter((r) => cost[r]).map((r) => `${cost[r]} ${rname(r)}`).join(' + ');
 
 // ================================================================== HOME
 
@@ -199,7 +204,7 @@ function rulesHTML() {
   <h3>The city</h3><ul class="zones">${zones}</ul>
   <h3>Your turn</h3>
   <ol>
-    <li><b>Roll.</b> Every zone with that number pays the crews around it: ${P.camp.yield} card per ${lower(P.camp.name)}, ${P.stronghold.yield} per ${lower(P.stronghold.name)}.</li>
+    <li><b>Roll.</b> Every zone with that number pays the crews around it: ${P.camp.yield} card per ${lower(P.camp.name)}, ${P.stronghold.yield} per ${lower(P.stronghold.name)}. You can play a ${esc(lower(R.cardName))} first.</li>
     <li><b>Trade.</b> Make deals with other crews, or trade with the supply at ${R.config.bankRate} for 1. Trading posts on the edge of the map get you ${R.config.anyPortRate} for 1, or ${R.config.portRate} for 1 on one resource.</li>
     <li><b>Build.</b> Spend your cards, then end your turn.</li>
   </ol>
@@ -209,13 +214,13 @@ function rulesHTML() {
   <ul>
     <li>${esc(P.route.name)}s run along the streets and have to connect to your ${lower(P.camp.name)}s or routes.</li>
     <li>${esc(P.camp.name)}s go on intersections your routes touch, at least 2 streets away from any other ${lower(P.camp.name)}.</li>
-    <li>To start, everyone places 2 ${lower(P.camp.name)}s, each with a route. Your second one pays out right away.</li>
+    <li>To start, every crew rolls the dice: the highest roll places first (a tie rolls again). Then everyone places 2 ${lower(P.camp.name)}s, each with a route, going around and back so the first crew places last in round two. Your second one pays out right away, and the first crew takes the first turn.</li>
   </ul>
   <h3>Raids</h3>
-  <p>Roll a 7 and it's a raid. Anyone holding ${R.config.raidLimit + 1} or more cards drops half. Then you move the Raiders onto a zone: it stops paying out, and you take a card from a crew there.</p>
+  <p>Roll a 7 and it's a raid. Anyone holding ${R.config.raidLimit + 1} or more cards drops half. Then you move the Raiders onto a zone: it stops paying out, and you pick one face-down card from a crew there.</p>
   <h3>${esc(R.cardName)}s</h3>
   <ul class="cardlist">${Object.entries(R.cards).map(([k, c]) => `<li>${miniCard(cardArt(R, k), 'thumb') || icon(c.icon)}<span><b>${esc(c.name)}</b> ${esc(c.text)}${c.count ? ` <span class="muted">(${c.count} in the deck)</span>` : ''}</span></li>`).join('')}</ul>
-  <p class="muted">You can play one card per turn, and not the turn you get it.</p>
+  <p class="muted">The deck is shuffled at the start; buying a card means picking one face down. You can play one card per turn, even before you roll, but not on the turn you got it.</p>
   <h3>Bonuses</h3>
   <ul class="cardlist">
     <li>${miniCard(bonusArt(R, 'longest'), 'thumb')}<span><b>${esc(R.bonuses.longest.name)}</b> (+${R.bonuses.longest.points}): first to ${R.bonuses.longest.min}+ routes in a row. Someone with a longer line takes it.</span></li>
@@ -336,7 +341,7 @@ function wireOnline(o) {
       G.unread++;
       if (m.from !== o.pid) toast(`<b style="color:${colorHex(m.color)}">${esc(m.name)}:</b> ${esc(m.text)}`);
     }
-    if (S.screen === 'game') { renderTicker(view()); if (G.sheet && G.sheet.type === 'log') renderSheet(view()); }
+    if (S.screen === 'game') { renderTicker(SHOW.shown || view()); if (G.sheet && G.sheet.type === 'log') renderSheet(SHOW.shown || view()); }
   });
   o.on('status', (up) => {
     netBar(!up);
@@ -408,6 +413,7 @@ function leaveSession() {
 }
 
 function exitToHome() {
+  stopPresent();
   leaveSession();
   if (B3.board) B3.board.unmount();
   renderHome();
@@ -416,6 +422,7 @@ function exitToHome() {
 // ================================================================== GAME
 
 function enterGame(s) {
+  stopPresent();
   S.screen = 'game';
   R = rulesOf(s.view());
   G = freshG();
@@ -435,6 +442,7 @@ function enterGame(s) {
     <div class="board-holder" id="g-board"></div>
     <div class="board3d-holder" id="g-board3d"></div>
     <div class="dice" id="g-dice"></div>
+    <button class="supply" id="g-supply" data-act="supply" aria-label="The supply and the ${esc(R.cardName.toLowerCase())} deck"></button>
     <div class="board-tools" id="g-tools"></div>
     <div class="turn-banner" id="g-banner" hidden></div>
   </section>
@@ -455,17 +463,37 @@ function updateGame() {
   const v = s.view();
   if (!v) return;
   R = rulesOf(v);
-  if (s.kind === 'local' && s.hotseat && G.viewerShown !== s.me) {
-    if (G.viewerShown !== null && v.status === 'playing') G.coverFor = s.me;
-    G.viewerShown = s.me;
+  if (G.lastSeq === null) {
+    // First look at this game (or a walkthrough step): just show it.
+    G.lastSeq = v.seq;
+    SHOW.queue = [];
+    showView(v, s.me);
+    return;
+  }
+  if (v.seq !== G.lastSeq) {
+    G.lastSeq = v.seq;
+    SHOW.queue.push({ v, viewer: s.me });
+    pump();
+    return;
+  }
+  // Same move, something else changed (who's connected, a timer): refresh what's on screen.
+  if (SHOW.busy) paint(SHOW.shown);
+  else showView(v, s.me);
+}
+
+// Put a settled view on screen: whose screen it is (pass & play), the board mode and
+// sheets it calls for, the turn banner, then draw.
+function showView(v, viewer) {
+  const s = sess();
+  SHOW.shown = v;
+  if (s && s.kind === 'local' && s.hotseat && G.viewerShown !== viewer) {
+    // Pass & play: hide the screen until the next person has the phone (not needed for
+    // the opening rolls, where nobody's cards are showing yet).
+    if (G.viewerShown !== null && v.status === 'playing' && v.phase !== 'order') G.coverFor = viewer;
+    G.viewerShown = viewer;
     G.mode = null;
     if (G.sheet && G.sheet.type !== 'over') G.sheet = null;
     resetDrafts();
-  }
-  if (G.lastSeq === null) G.lastSeq = v.seq;
-  else if (v.seq !== G.lastSeq) {
-    G.lastSeq = v.seq;
-    onEvents(v, v.ev || []);
   }
   autoMode(v);
   autoSheet(v);
@@ -473,13 +501,14 @@ function updateGame() {
   paint(v);
 }
 
-function paint(v = view()) {
+function paint(v = SHOW.shown || view()) {
   if (!v || S.screen !== 'game') return;
   renderPlayers(v);
   renderStatus(v);
   renderBanner(v);
   renderBoard(v);
   renderDice(v);
+  renderSupply(v);
   renderTicker(v);
   renderHand(v);
   renderActions(v);
@@ -509,9 +538,11 @@ function autoMode(v) {
   if (!myTurn(v)) { G.mode = null; return; }
   if (v.phase === 'setup') G.mode = v.setup.need === 'camp' ? 'camp' : 'route';
   else if (v.phase === 'raiders') G.mode = 'raiders';
-  else if (v.phase === 'main') {
+  else if (v.phase === 'main' || v.phase === 'roll') {
     if (G.mode === 'raiders') G.mode = null;
     if (v.freeRoutes > 0 && !G.mode && !G.skipFree) G.mode = 'route';
+    // before the roll the only thing to place is a free Convoy route
+    if (v.phase === 'roll' && G.mode && !(G.mode === 'route' && v.freeRoutes > 0)) G.mode = null;
     if (G.mode && !spotsFor(v, G.mode).length) G.mode = null;
   } else G.mode = null;
 }
@@ -543,112 +574,491 @@ function autoSheet(v) {
     return;
   }
   if (type === 'offer') G.sheet = null;
-  const mainOnly = ['build', 'trade', 'drop', 'market', 'end'];
+  const mainOnly = ['build', 'trade', 'end', 'deck'];
+  const turnOnly = ['drop', 'market']; // a card's picks: before or after the roll
   if (G.sheet && mainOnly.includes(G.sheet.type) && !(myTurn(v) && v.phase === 'main')) G.sheet = null;
+  if (G.sheet && turnOnly.includes(G.sheet.type) && !(myTurn(v) && (v.phase === 'main' || v.phase === 'roll'))) G.sheet = null;
 }
 
-// ------------------------------------------------------------------ events → feedback
+// ------------------------------------------------------------------ moves → what you see
+//
+// Every move plays out on screen before the next one shows, in three beats:
+//   pre   the screen still shows the moment before while something plays (dice tumbling)
+//   land  the new state appears and cards fly to wherever they went; the counts on
+//         screen wait for each card to land
+//   post  a beat to take it in (RAID!, "Maya goes first", a played card held up)
+// Taps on the game wait until a move has played out. The CPUs and the server wait the
+// same amounts (shared/pace.js), so the screen keeps up with the game.
 
-function onEvents(v, ev) {
+const SHOW = { queue: [], busy: false, shown: null, timers: [], gen: 0 };
+
+function stopPresent() {
+  SHOW.gen++;
+  SHOW.timers.forEach(clearTimeout);
+  SHOW.timers = [];
+  SHOW.queue = [];
+  SHOW.busy = false;
+  SHOW.shown = null;
+  clearFx();
+}
+
+// A timer that dies with the game (or walkthrough step) it was set for.
+function later(ms, fn) {
+  const gen = SHOW.gen;
+  SHOW.timers.push(setTimeout(() => { if (gen === SHOW.gen) fn(); }, Math.max(0, ms)));
+}
+// After the next frame, when the screen has redrawn and the things cards fly between are there.
+function afterPaint(fn) {
+  const gen = SHOW.gen;
+  requestAnimationFrame(() => { if (gen === SHOW.gen) fn(); });
+}
+// "CPU speed: fast" speeds the show up as well.
+function pace(ms) {
+  const s = sess();
+  return s && s.kind === 'local' && s.speed > 1 ? Math.round(ms / s.speed) : ms;
+}
+
+function pump() {
+  if (SHOW.busy) return;
+  const step = SHOW.queue.shift();
+  if (!step) return;
+  const { v, viewer } = step;
+  const prev = SHOW.shown;
+  const s = sess();
+  // Pass & play changing hands: the person who moved still sees their dice land, then the
+  // next person gets the cover before anything of theirs shows.
+  const handOff = s && s.kind === 'local' && s.hotseat && viewer !== G.viewerShown;
+  let plan = prev ? present(prev, v, v.ev || []) : { pre: 0, post: 0 };
+  if (handOff) plan = { pre: plan.pre, before: plan.before, post: 0, land: () => { G.diceUp = false; } };
+  const gen = SHOW.gen;
+  const land = () => {
+    SHOW.shown = v;
+    if (plan.land) plan.land();
+    paint(v);
+  };
+  const finish = () => {
+    if (gen !== SHOW.gen) return;
+    SHOW.busy = false;
+    if (plan.finish) plan.finish();
+    showView(v, viewer);
+    pump();
+  };
+  if (plan.before) plan.before();
+  if (!plan.pre && !plan.post) {
+    if (plan.land) land();
+    finish();
+    return;
+  }
+  SHOW.busy = true;
+  if (plan.pre) {
+    paint(prev);
+    later(plan.pre, () => { land(); later(plan.post, finish); });
+  } else {
+    land();
+    later(plan.post, finish);
+  }
+}
+
+// Where things are on screen, looked up when a card takes off.
+const handTile = (r) => document.querySelector(`#g-hand .rcard[data-r="${r}"]`);
+const chipEl = (j) => document.querySelector(`#g-players .pchip[data-j="${j}"]`);
+const supplyEl = (k) => document.querySelector(`#g-supply [data-sup="${k}"]`) || $('g-supply');
+// Resource cards for crew j: into your own hand tiles, or onto their chip up top.
+const resSpot = (v, j, r) => () => (j === v.me && handTile(r)) || chipEl(j);
+
+// A zone's centre on screen, on either board (kept inside the board's edges).
+function boardPoint(v, h) {
+  const wrap = $('g-boardwrap');
+  if (!wrap) return null;
+  let p = null;
+  if (wrap.classList.contains('three') && B3.board) p = B3.board.hexScreen(h);
+  else {
+    const svg = $('g-board') && $('g-board').querySelector('svg');
+    const m = svg && svg.getScreenCTM && svg.getScreenCTM();
+    const hex = topoOf(v).hexes[h];
+    if (m && hex) {
+      const q = svg.createSVGPoint();
+      q.x = hex.x;
+      q.y = hex.y;
+      const t = q.matrixTransform(m);
+      p = { x: t.x, y: t.y };
+    }
+  }
+  if (!p) return null;
+  const r = wrap.getBoundingClientRect();
+  return { x: Math.min(r.right - 18, Math.max(r.left + 18, p.x)), y: Math.min(r.bottom - 18, Math.max(r.top + 18, p.y)) };
+}
+
+// The middle of the board: where a stolen card turns over for you to see.
+function boardMiddle() {
+  const wrap = $('g-boardwrap');
+  const r = wrap && wrap.getBoundingClientRect();
+  return r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height * 0.45 } : null;
+}
+
+const resFace = (r) => {
+  const art = resArt(R, r);
+  return art ? `<img src="${art}" alt="">` : `<span class="fxic" style="--rc:${rcol(r)}">${ric(r)}</span>`;
+};
+const backFace = (kind = 'resource') => `<img src="${backArt(kind)}" alt="">`;
+const radioFace = (k) => {
+  const art = cardArt(R, k);
+  return art ? `<img src="${art}" alt="">` : `<span class="fxic">${icon(cardInfo(k).icon)}</span>`;
+};
+
+// A card on its way to crew j: the count on screen holds it back until it lands.
+// kind 'chips' = resource cards (and your hand tile for r), 'cards' = radio cards.
+function lagIn(v, j, r, n = 1, kind = 'chips') {
+  if (!n) return;
+  if (kind === 'cards') { G.lag.cards[j] = (G.lag.cards[j] || 0) + n; return; }
+  G.lag.chips[j] = (G.lag.chips[j] || 0) + n;
+  if (r && j === v.me) G.lag.hand[r] = (G.lag.hand[r] || 0) + n;
+}
+function lagOut(v, j, r, kind = 'chips') {
+  const dec = (o, k) => { o[k] = Math.max(0, (o[k] || 0) - 1); };
+  if (kind === 'cards') dec(G.lag.cards, j);
+  else {
+    dec(G.lag.chips, j);
+    if (r && j === v.me) dec(G.lag.hand, r);
+  }
+  const cur = SHOW.shown;
+  if (cur && S.screen === 'game') { renderPlayers(cur); renderHand(cur); }
+}
+
+// One card flying; from/to are looked up as it takes off. land(ok) runs when it arrives.
+function fly(from, to, html, { delay = 0, ms = 620, cls = '', land = null } = {}) {
+  const gen = SHOW.gen;
+  flyCard({ from: from(), to: to(), html, delay: pace(delay), ms: pace(ms), cls }).then((ok) => {
+    if (gen !== SHOW.gen) return;
+    if (land) land(ok);
+    if (ok) bump(to());
+  });
+}
+
+// What a crew paid goes back to the supply.
+function flyCost(v, j, cost) {
+  if (!cost) return;
+  let k = 0;
+  for (const r of R.res) {
+    for (let c = 0; c < (cost[r] || 0); c++) fly(() => (j === v.me ? handTile(r) : chipEl(j)), () => supplyEl(r), resFace(r), { delay: k++ * 70, ms: 560, cls: 'spent' });
+  }
+}
+
+// Which zone pays which crew: one card per camp, two per stronghold, as far as what each
+// crew actually got (the supply can run short).
+function produceFlights(v, e) {
+  const T = topoOf(v);
+  const left = (e.gains || []).map((g) => ({ ...(g || {}) }));
+  const out = [];
+  for (const h of e.hexes || []) {
+    if (h === e.blocked) continue;
+    const t = v.tiles[h];
+    if (!t || !t.res) continue;
+    for (const vid of T.hexes[h].v) {
+      const b = v.verts[vid];
+      if (!b || !left[b.p]) continue;
+      const n = Math.min(b.lvl || 1, left[b.p][t.res] || 0);
+      for (let k = 0; k < n; k++) out.push({ h, j: b.p, r: t.res });
+      left[b.p][t.res] -= n;
+    }
+  }
+  return out;
+}
+
+// Turn one move's events into what plays on screen.
+function present(prev, v, ev) {
   const me = v.me;
+  const same = prev.me === v.me && !!prev.players[me] && !!prev.players[me].hand;
+  const wrap = $('g-boardwrap');
+  const plan = { pre: 0, post: 0, before: null, land: null, finish: null };
+  const lands = [];
+  const after = [];
+  const finish = [];
+  const who = (j) => (j === me ? 'You' : nameOf(v, j));
   for (const e of ev) {
     switch (e.t) {
-      case 'dice':
-        rollDice();
-        sfx.dice();
+      case 'dice': {
+        const sum = e.d[0] + e.d[1];
+        plan.pre = pace(PACE.dice);
+        plan.before = () => {
+          bannerOff();
+          G.diceUp = true;
+          renderDice(prev);
+          sfx.dice();
+          throwDice(wrap, e.d, { ms: plan.pre, seven: !e.order && sum === 7, label: e.order ? `${who(e.p)} rolled` : '' });
+        };
+        lands.push(() => { G.diceUp = false; });
+        if (e.order) plan.post += pace(PACE.orderRoll);
         break;
+      }
       case 'produce': {
-        G.flash = new Set(e.hexes);
-        setTimeout(() => { G.flash = new Set(); G.boardKey = ''; paint(); }, 1500);
-        const g = e.gains[me];
-        if (g && total(g)) {
-          setTimeout(() => { toast(`${gainText(g)}`, 'gain'); sfx.gain(); }, 700);
-        }
+        const flights = produceFlights(v, e);
+        lands.push(() => {
+          G.flash = new Set(e.hexes);
+          later(1500, () => { G.flash = new Set(); G.boardKey = ''; paint(); });
+          flights.forEach((f) => lagIn(v, f.j, f.r));
+        });
+        after.push(() => {
+          flights.forEach((f, k) => fly(() => boardPoint(v, f.h), resSpot(v, f.j, f.r), resFace(f.r), { delay: k * 70, ms: 680, land: () => lagOut(v, f.j, f.r) }));
+          if (flights.length) later(pace(260), () => sfx.deal());
+          const g = e.gains && e.gains[me];
+          if (g && total(g)) later(pace(950), () => { toast(`${gainText(g)}`, 'gain'); sfx.gain(); });
+        });
         break;
       }
       case 'raid':
-        setTimeout(() => {
-          toast(`${icon('dead')} RAID!`, 'big danger');
+        plan.post += pace(PACE.seven);
+        lands.push(() => {
+          stamp(wrap, `${icon('dead')}<b>RAID!</b>`, 'raid', pace(PACE.seven) + 300);
           sfx.raid();
           vibrate([70, 50, 70]);
-        }, 600);
+        });
+        break;
+      case 'ordertie':
+        plan.post += pace(PACE.ordertie);
+        lands.push(() => announce('Tie!', `${e.who.map(who).join(' and ')} rolled ${e.sum}. Roll again.`, pace(PACE.ordertie) + 500));
+        break;
+      case 'first':
+        plan.post += pace(PACE.first);
+        lands.push(() => {
+          G.orderShow = true;
+          const d = v.order && v.order.rolls[e.p];
+          const tiebreak = v.order && v.order.round > 1;
+          const sub = !d ? 'Highest roll goes first' : tiebreak ? `${e.p === me ? 'You' : 'They'} won the tie-break with ${d[0] + d[1]}` : `${e.p === me ? 'You' : 'They'} rolled ${d[0] + d[1]}, the highest`;
+          announce(e.p === me ? 'YOU GO FIRST' : `${nameOf(v, e.p)} goes first`, sub, pace(PACE.first) - 150, e.p === me);
+          sfx.turn();
+        });
+        finish.push(() => { G.orderShow = false; });
         break;
       case 'raiders':
-        G.flash = new Set([e.hex]);
-        setTimeout(() => { G.flash = new Set(); G.boardKey = ''; paint(); }, 1200);
+        plan.post += pace(PACE.raiders);
+        lands.push(() => {
+          G.flash = new Set([e.hex]);
+          later(1200, () => { G.flash = new Set(); G.boardKey = ''; paint(); });
+        });
         break;
-      case 'steal':
-        sfx.steal();
-        if (e.to === me && e.res) toast(`You took ${rchip(e.res, 1)} from ${nameOf(v, e.from)}`);
-        else if (e.from === me && e.res) toast(`${nameOf(v, e.to)} took your ${rchip(e.res, 1)}`, 'error');
+      case 'steal': {
+        const mine = e.to === me || e.from === me;
+        plan.post += pace(mine ? PACE.steal : Math.round(PACE.steal * 0.7));
+        lands.push(() => {
+          if (e.to === me && G.sheet && G.sheet.type === 'steal') G.sheet = null;
+          lagIn(v, e.to, e.res);
+        });
+        after.push(() => {
+          sfx.steal();
+          const landed = () => lagOut(v, e.to, e.res);
+          if (e.to === me && e.res) {
+            const at = G.pick || chipEl(e.from);
+            G.pick = null;
+            revealCard({ at, mid: boardMiddle(), back: backFace(), face: resFace(e.res), to: () => handTile(e.res), ms: pace(PACE.steal) }).then(() => {
+              landed();
+              bump(handTile(e.res));
+              toast(`You took ${rchip(e.res, 1)} from ${nameOf(v, e.from)}`);
+            });
+          } else if (e.from === me && e.res) {
+            fly(() => handTile(e.res), () => chipEl(e.to), resFace(e.res), { ms: 760, land: landed });
+            toast(`${nameOf(v, e.to)} took your ${rchip(e.res, 1)}`, 'error');
+          } else {
+            fly(() => chipEl(e.from), () => chipEl(e.to), backFace(), { ms: 760, land: landed });
+          }
+        });
         break;
-      case 'build':
-        G.newest = e;
-        setTimeout(() => { if (G.newest === e) { G.newest = null; G.boardKey = ''; } }, 1300);
-        if (e.what === 'stronghold') sfx.light(); else sfx.build();
-        break;
+      }
       case 'buy':
+        after.push(() => flyCost(v, e.p, R.cardCost));
         if (e.p === me && e.card) {
-          const c = cardInfo(e.card);
-          toast(`${miniCard(cardArt(R, e.card), 'tcard') || icon(c.icon)} New card: <b>${esc(c.name)}</b>${c.effect === 'point' ? ` (+${c.points || 1} point)` : '. Ready next turn.'}`);
+          lands.push(() => {
+            if (G.sheet && G.sheet.type === 'deck' && Number.isInteger(G.sheet.picking)) {
+              G.sheet.reveal = { card: e.card, slot: G.sheet.picking };
+              G.sheet.flipped = false;
+            } else {
+              const c = cardInfo(e.card);
+              toast(`${miniCard(cardArt(R, e.card), 'tcard') || icon(c.icon)} New card: <b>${esc(c.name)}</b>${c.effect === 'point' ? ` (+${c.points || 1} point)` : '. Ready next turn.'}`);
+            }
+          });
+        } else {
+          plan.post += pace(Math.round(PACE.buy * 0.6));
+          lands.push(() => lagIn(v, e.p, null, 1, 'cards'));
+          after.push(() => fly(() => supplyEl('deck'), () => chipEl(e.p), backFace('radio'), { delay: 200, ms: 720, land: () => lagOut(v, e.p, null, 'cards') }));
         }
         break;
       case 'card':
-        if (e.p !== me) toast(`${miniCard(cardArt(R, e.card), 'tcard') || icon(cardInfo(e.card).icon)} ${nameOf(v, e.p)} played <b>${esc(cardInfo(e.card).name)}</b>`);
+        if (e.p === me) break;
+        plan.post += pace(PACE.card);
+        after.push(() => {
+          const c = cardInfo(e.card);
+          sfx.flip();
+          spotlight({
+            html: `${radioFace(e.card)}<div class="fxspot-txt"><b>${esc(c.name)}</b><small>${esc(c.text)}</small></div>`,
+            caption: `<i class="dot" style="--pc:${colorHex(v.players[e.p].color)}"></i>${nameOf(v, e.p)} played`,
+            from: chipEl(e.p),
+            to: chipEl(e.p),
+            ms: pace(PACE.card),
+          });
+        });
         break;
-      case 'market':
-        if (e.p !== me) toast(`${nameOf(v, e.p)} ran the Black Market on ${rchip(e.res)} and got ${e.got}`, 'error');
+      case 'market': {
+        const from = e.from || {};
+        const n = Object.values(from).reduce((a, b) => a + b, 0);
+        const wait = e.p === me ? 0 : 650;
+        lands.push(() => lagIn(v, e.p, e.res, n));
+        after.push(() => {
+          let k = 0;
+          for (const [key, cnt] of Object.entries(from)) {
+            const j = Number(key);
+            for (let c = 0; c < cnt; c++) fly(() => (j === me ? handTile(e.res) : chipEl(j)), resSpot(v, e.p, e.res), resFace(e.res), { delay: wait + k++ * 80, ms: 700, land: () => lagOut(v, e.p, e.res) });
+          }
+          if (e.p !== me) toast(`${nameOf(v, e.p)} ran the Black Market on ${rchip(e.res)}${from[me] ? ` and took your ${from[me]}` : ` and got ${e.got}`}`, 'error');
+        });
         break;
-      case 'bonus':
-        if (e.p !== null) toast(`${R.bonuses[e.kind] ? miniCard(bonusArt(R, e.kind), 'tcard') : ''} ${nameOf(v, e.p)} has the <b>${esc(R.bonuses[e.kind] ? R.bonuses[e.kind].name : 'bonus')}</b>`);
+      }
+      case 'plenty': {
+        const list = R.res.flatMap((r) => Array((e.got && e.got[r]) || 0).fill(r));
+        const wait = e.p === me ? 0 : 650;
+        lands.push(() => list.forEach((r) => lagIn(v, e.p, r)));
+        after.push(() => list.forEach((r, k) => fly(() => supplyEl(r), resSpot(v, e.p, r), resFace(r), { delay: wait + k * 110, ms: 700, land: () => lagOut(v, e.p, r) })));
         break;
-      case 'traded':
-        if (e.a === me || e.b === me) {
-          sfx.trade();
-          toast(`${icon('trade')} Deal done`);
-          if (e.a === me && G.sheet && G.sheet.type === 'trade') resetDrafts();
+      }
+      case 'build': {
+        lands.push(() => {
+          G.newest = e;
+          later(1300, () => { if (G.newest === e) { G.newest = null; G.boardKey = ''; } });
+          if (e.what === 'stronghold') sfx.light(); else sfx.build();
+        });
+        if (!e.setup && !(e.what === 'route' && e.free)) after.push(() => flyCost(v, e.p, R.pieces[e.what] && R.pieces[e.what].cost));
+        if (e.got && total(e.got)) {
+          // the second camp's starting cards, one from each zone around it
+          const T = topoOf(v);
+          const left = { ...e.got };
+          const list = [];
+          for (const h of (T.verts[e.at] || { hexes: [] }).hexes) {
+            const r = v.tiles[h] && v.tiles[h].res;
+            if (r && left[r] > 0) { list.push({ h, r }); left[r]--; }
+          }
+          lands.push(() => list.forEach((f) => lagIn(v, e.p, f.r)));
+          after.push(() => list.forEach((f, k) => fly(() => boardPoint(v, f.h), resSpot(v, e.p, f.r), resFace(f.r), { delay: 250 + k * 110, ms: 700, land: () => lagOut(v, e.p, f.r) })));
         }
         break;
+      }
+      case 'bank':
+        lands.push(() => lagIn(v, e.p, e.get));
+        after.push(() => {
+          for (let c = 0; c < e.rate; c++) fly(() => (e.p === me ? handTile(e.give) : chipEl(e.p)), () => supplyEl(e.give), resFace(e.give), { delay: c * 60, ms: 520, cls: 'spent' });
+          fly(() => supplyEl(e.get), resSpot(v, e.p, e.get), resFace(e.get), { delay: 320, ms: 600, land: () => lagOut(v, e.p, e.get) });
+        });
+        break;
+      case 'traded': {
+        const give = e.give || {};
+        const want = e.want || {};
+        lands.push(() => {
+          R.res.forEach((r) => {
+            if (give[r]) lagIn(v, e.b, r, give[r]);
+            if (want[r]) lagIn(v, e.a, r, want[r]);
+          });
+          if (e.a === me || e.b === me) {
+            sfx.trade();
+            toast(`${icon('trade')} Deal done`);
+            if (e.a === me && G.sheet && G.sheet.type === 'trade') resetDrafts();
+          }
+        });
+        after.push(() => {
+          let k = 0;
+          const send = (bundle, x, y) => R.res.forEach((r) => {
+            for (let c = 0; c < (bundle[r] || 0); c++) fly(() => (x === me ? handTile(r) : chipEl(x)), resSpot(v, y, r), resFace(r), { delay: k++ * 80, ms: 700, land: () => lagOut(v, y, r) });
+          });
+          send(give, e.a, e.b);
+          send(want, e.b, e.a);
+        });
+        break;
+      }
+      case 'discard':
+        after.push(() => {
+          if (e.p === me && same) {
+            const was = prev.players[me].hand;
+            const now = v.players[me].hand;
+            let k = 0;
+            R.res.forEach((r) => {
+              for (let c = 0; c < (was[r] || 0) - (now[r] || 0); c++) fly(() => handTile(r), () => supplyEl(r), resFace(r), { delay: k++ * 60, ms: 560, cls: 'spent' });
+            });
+          } else {
+            for (let c = 0; c < e.n; c++) fly(() => chipEl(e.p), () => $('g-supply'), backFace(), { delay: c * 60, ms: 600, cls: 'spent' });
+          }
+        });
+        break;
+      case 'bonus':
+        lands.push(() => {
+          if (e.p !== null) toast(`${R.bonuses[e.kind] ? miniCard(bonusArt(R, e.kind), 'tcard') : ''} ${nameOf(v, e.p)} has the <b>${esc(R.bonuses[e.kind] ? R.bonuses[e.kind].name : 'bonus')}</b>`);
+        });
+        break;
       case 'nodeal':
-        if (e.p === me) toast('No takers on that one');
+        if (e.p === me) lands.push(() => toast('No takers on that one'));
         break;
       case 'offer':
-        if (e.p !== me) sfx.tap();
+        if (e.p !== me) lands.push(() => sfx.tap());
         break;
       case 'turn':
         if (e.p === me) {
-          sfx.turn();
-          vibrate(40);
-          if (!(sess().kind === 'local' && sess().hotseat)) toast('Your turn', 'mine');
+          lands.push(() => {
+            sfx.turn();
+            vibrate(40);
+            if (!(sess().kind === 'local' && sess().hotseat)) toast('Your turn', 'mine');
+          });
         }
         break;
       default:
         break;
     }
   }
+  if (lands.length || after.length) {
+    plan.land = () => {
+      lands.forEach((fn) => fn());
+      if (after.length) afterPaint(() => after.forEach((fn) => fn()));
+    };
+  }
+  if (finish.length) plan.finish = () => finish.forEach((fn) => fn());
+  return plan;
 }
 
 function bannerIdent(v) {
   if (!v || v.status !== 'playing') return 'over';
+  if (v.phase === 'order') return 'order';
   if (v.phase === 'setup') return `setup:${v.turn}:${setupRound(v)}`;
   return `turn:${v.round}:${v.turn}`;
 }
 
 function startAnnounce() {
   clearTimeout(G.bannerTimer);
+  G.bannerText = null;
   G.bannerAnnounce = true;
   G.bannerOut = false;
+  G.bannerTimer = setTimeout(bannerOff, 2200);
+}
+
+// A banner with its own words (a tie, who goes first) for `ms`.
+function announce(head, sub = '', ms = 1800, mine = false) {
+  clearTimeout(G.bannerTimer);
+  G.bannerText = { head, sub, mine };
+  G.bannerAnnounce = true;
+  G.bannerOut = false;
+  const cur = SHOW.shown || view();
+  if (cur) renderBanner(cur);
+  G.bannerTimer = setTimeout(bannerOff, ms);
+}
+
+// Fade the banner out (now, if the dice are coming).
+function bannerOff() {
+  if (!G.bannerAnnounce) return;
+  clearTimeout(G.bannerTimer);
+  G.bannerOut = true;
+  const cur = SHOW.shown || view();
+  if (cur) renderBanner(cur);
   G.bannerTimer = setTimeout(() => {
-    G.bannerOut = true;
-    const cur = view();
-    if (cur) renderBanner(cur);
-    G.bannerTimer = setTimeout(() => {
-      G.bannerAnnounce = false;
-      G.bannerOut = false;
-      const later = view();
-      if (later) renderBanner(later);
-    }, 400);
-  }, 2200);
+    G.bannerAnnounce = false;
+    G.bannerOut = false;
+    G.bannerText = null;
+    const now = SHOW.shown || view();
+    if (now) renderBanner(now);
+  }, 400);
 }
 
 function maybeAnnounce(v, fromCover = false) {
@@ -658,6 +1068,7 @@ function maybeAnnounce(v, fromCover = false) {
     G.bannerIdent = null;
     G.bannerAnnounce = false;
     G.bannerOut = false;
+    G.bannerText = null;
     return;
   }
   const ident = bannerIdent(v);
@@ -670,23 +1081,20 @@ function maybeAnnounce(v, fromCover = false) {
 function renderBanner(v) {
   const el = $('g-banner');
   if (!el) return;
-  const show = G.bannerAnnounce && v.status === 'playing' && !G.coverFor && (v.phase === 'setup' || v.phase === 'roll');
+  const custom = G.bannerText;
+  const show = G.bannerAnnounce && v.status === 'playing' && !G.coverFor && (custom || ['order', 'setup', 'roll'].includes(v.phase));
   if (!show) {
     el.hidden = true;
     el.className = 'turn-banner';
     el.innerHTML = '';
     return;
   }
-  const { head, sub } = statusParts(v);
-  const mine = myTurn(v);
+  let parts = custom;
+  if (!parts && v.phase === 'order') parts = { head: 'Who goes first?', sub: 'Every crew rolls the dice. The highest roll places first.', mine: myTurn(v) };
+  if (!parts) parts = { ...statusParts(v), mine: myTurn(v) };
   el.hidden = false;
-  el.className = `turn-banner on${mine ? ' mine' : ''}${G.bannerOut ? ' out' : ''}`;
-  el.innerHTML = `<div class="turn-banner-in"><b>${head}</b>${sub ? `<span>${sub}</span>` : ''}</div>`;
-}
-
-function rollDice() {
-  G.rolling = true;
-  setTimeout(() => { G.rolling = false; renderDice(view()); }, 750);
+  el.className = `turn-banner on${parts.mine ? ' mine' : ''}${G.bannerOut ? ' out' : ''}`;
+  el.innerHTML = `<div class="turn-banner-in"><b>${parts.head}</b>${parts.sub ? `<span>${parts.sub}</span>` : ''}</div>`;
 }
 
 // ------------------------------------------------------------------ regions
@@ -729,6 +1137,11 @@ function statusParts(v) {
     return { head: nameOf(v, v.winner), sub: 'got the grid back on!' };
   }
   switch (v.phase) {
+    case 'order': {
+      const again = v.order && v.order.round > 1;
+      if (mine) return { head: 'YOUR ROLL', sub: again ? 'Tie! Roll again: highest places first' : 'Roll to see who places first' };
+      return { head: `${curName} is rolling`, sub: again ? 'Tie-break: highest places first' : 'Highest roll places first' };
+    }
     case 'setup': {
       const round = setupRound(v);
       const label = `Setup round ${round} of 2`;
@@ -745,13 +1158,14 @@ function statusParts(v) {
       return { head: you, sub: `${label} — place a route touching that camp` };
     }
     case 'roll':
-      return { head: you, sub: mine ? 'Roll the dice' : 'About to roll…' };
+      if (mine && G.mode === 'route' && v.freeRoutes > 0) return { head: you, sub: `Convoy: place ${v.freeRoutes} free route${v.freeRoutes > 1 ? 's' : ''}, then roll` };
+      return { head: you, sub: mine ? 'Roll the dice (or play a card first)' : 'About to roll…' };
     case 'discard':
       return { head: 'RAID!', sub: raidDropLine(v) };
     case 'raiders':
       return { head: you, sub: mine ? 'Move the Raiders — tap a zone' : 'Moving the Raiders…' };
     case 'steal':
-      return { head: you, sub: mine ? 'Pick who to rob' : 'Picking who to rob…' };
+      return { head: you, sub: mine ? 'Pick a card to take' : 'Picking a card to take…' };
     case 'main':
       if (mine) {
         if (G.mode === 'camp') return { head: you, sub: 'Tap a spot for your camp' };
@@ -789,13 +1203,32 @@ function renderPlayers(v) {
   const s = sess();
   const room = s && s.kind === 'online' ? s.room : null;
   const online = (id) => !room || (room.players.find((p) => p.id === id) || {}).connected !== false;
-  $('g-players').classList.toggle('many', v.players.length > 4);
-  $('g-players').innerHTML = v.players.map((p, j) => {
+  const o = v.order;
+  const opening = !!o && v.status === 'playing' && (v.phase === 'order' || G.orderShow);
+  const host = $('g-players');
+  host.classList.toggle('many', v.players.length > 4);
+  host.classList.toggle('opening', opening);
+  host.innerHTML = v.players.map((p, j) => {
     const active = v.status === 'playing' && j === v.turn;
     const won = v.status !== 'playing' && j === v.winner;
-    return `<div class="pchip${active ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}" style="--pc:${colorHex(p.color)}">
+    let stats;
+    let extra = '';
+    if (opening) {
+      // The opening roll: each crew's dice on their chip.
+      const d = o.rolls[j];
+      const first = v.phase !== 'order' && o.first === j;
+      // out of the running: lost the first round of a tie-break, or not the one going first
+      const out = v.phase === 'order' ? o.round > 1 && !o.queue.includes(j) : !first;
+      extra = `${out ? ' out' : ''}${first ? ' first' : ''}`;
+      stats = `<div class="pstats oroll">${d ? `${die(d[0], 'mdie')}${die(d[1], 'mdie')}<b class="pts">${d[0] + d[1]}</b>` : `<span class="owait">${j === v.turn && v.phase === 'order' ? 'rolling…' : 'to roll'}</span>`}${first ? '<span class="ofirst">1st</span>' : ''}</div>`;
+    } else {
+      const hand = Math.max(0, p.handCount - (G.lag.chips[j] || 0));
+      const cards = Math.max(0, p.cardCount - (G.lag.cards[j] || 0));
+      stats = `<div class="pstats"><b class="pts">${p.points}</b><span class="st" title="Resource cards">${icon('cards')}${hand}</span><span class="st" title="${esc(R.cardName)}s">${icon('radio')}${cards}</span>${v.longest === j ? `<span class="bonus" title="${esc(R.bonuses.longest.name)}">${icon('route')}</span>` : ''}${v.army === j ? `<span class="bonus" title="${esc(R.bonuses.army.name)}">${icon('shield')}</span>` : ''}</div>`;
+    }
+    return `<div class="pchip${active ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}${extra}" data-j="${j}" style="--pc:${colorHex(p.color)}">
       <div class="pname"><i class="dot"></i><span>${esc(p.name)}</span>${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>
-      <div class="pstats"><b class="pts">${p.points}</b><span class="st" title="Resource cards">${icon('cards')}${p.handCount}</span><span class="st" title="${esc(R.cardName)}s">${icon('radio')}${p.cardCount}</span>${v.longest === j ? `<span class="bonus" title="${esc(R.bonuses.longest.name)}">${icon('route')}</span>` : ''}${v.army === j ? `<span class="bonus" title="${esc(R.bonuses.army.name)}">${icon('shield')}</span>` : ''}</div>
+      ${stats}
     </div>`;
   }).join('');
 }
@@ -838,17 +1271,30 @@ function renderTools(three, loading) {
 }
 
 const PIP_POS = { 1: [[12, 12]], 2: [[7, 7], [17, 17]], 3: [[7, 7], [12, 12], [17, 17]], 4: [[7, 7], [17, 7], [7, 17], [17, 17]], 5: [[7, 7], [17, 7], [12, 12], [7, 17], [17, 17]], 6: [[7, 6.5], [17, 6.5], [7, 12], [17, 12], [7, 17.5], [17, 17.5]] };
-const die = (n) => `<svg class="die" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5"/>${PIP_POS[n].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.2"/>`).join('')}</svg>`;
+const die = (n, cls = 'die') => `<svg class="${cls}" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5"/>${PIP_POS[n].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.2"/>`).join('')}</svg>`;
 
 function renderDice(v) {
   const el = $('g-dice');
   if (!el || !v) return;
-  if (!v.dice) { el.innerHTML = ''; return; }
-  const d = G.rolling ? [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)] : v.dice;
+  // (the opening rolls show on the crews' chips instead)
+  if (!v.dice || G.diceUp || v.phase === 'order') { el.innerHTML = ''; return; }
   const sum = v.dice[0] + v.dice[1];
-  el.className = `dice${G.rolling ? ' rolling' : ''}${sum === 7 && !G.rolling ? ' seven' : ''}`;
-  el.innerHTML = `${die(d[0])}${die(d[1])}${G.rolling ? '' : `<b>${sum}</b>`}`;
-  if (G.rolling) setTimeout(() => { if (G.rolling) renderDice(view()); }, 90);
+  el.className = `dice${sum === 7 ? ' seven' : ''}`;
+  el.innerHTML = `${die(v.dice[0])}${die(v.dice[1])}<b>${sum}</b>`;
+}
+
+// The supply on the board: what's left of each resource, and the radio deck.
+function renderSupply(v) {
+  const el = $('g-supply');
+  if (!el) return;
+  const key = `${R.id}|${R.res.map((r) => v.bank[r]).join(',')}|${v.deckCount}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.innerHTML = `${R.res.map((r) => {
+    const n = v.bank[r];
+    const art = resArt(R, r);
+    return `<span class="sup${n <= 0 ? ' out' : n <= 3 ? ' low' : ''}" data-sup="${r}" style="--rc:${rcol(r)}">${art ? `<img src="${art}" alt="" decoding="async">` : ric(r)}<b>${n}</b></span>`;
+  }).join('')}<span class="sup deck${v.deckCount ? '' : ' out'}" data-sup="deck">${miniCard(backArt('radio'), '') || icon('radio')}<b>${v.deckCount}</b></span>`;
 }
 
 function renderTicker(v) {
@@ -875,7 +1321,7 @@ function renderHand(v) {
     }).join('');
   }
   for (const tile of el.children) {
-    const n = h[tile.dataset.r] || 0;
+    const n = Math.max(0, (h[tile.dataset.r] || 0) - (G.lag.hand[tile.dataset.r] || 0));
     tile.querySelector('b').textContent = n;
     tile.classList.toggle('zero', !n);
   }
@@ -888,6 +1334,7 @@ function hasPlayableCard(v) {
   return (p.cards || []).some((k) => {
     const c = cardInfo(k);
     if (!c || c.effect === 'point') return false;
+    // Any card can be played before the roll, but only Guards get the nudge there.
     if (c.effect === 'knight') return v.phase === 'roll' || v.phase === 'main';
     return v.phase === 'main';
   });
@@ -932,11 +1379,17 @@ function renderActions(v) {
     html = prompt(`${icon('dead')}<span>${mine ? 'Tap a zone to move the Raiders' : `${nameOf(v, v.turn)} is moving the Raiders…`}</span>`, 'danger');
   } else if (v.phase === 'steal') {
     html = prompt(`<span>${mine ? 'Pick who to rob' : `${nameOf(v, v.turn)} is picking who to rob…`}</span>`, 'danger');
+  } else if (v.phase === 'order') {
+    html = mine
+      ? `<button class="btn primary roll pulse wide" data-act="roll-order">${icon('dice')} Roll for first</button>`
+      : prompt(`<span>${nameOf(v, v.turn)} is rolling for first…</span>`);
   } else if (v.phase === 'setup') {
     const hint = myTurn(v)
       ? (v.setup.need === 'camp' ? 'Tap a glowing spot for your camp' : 'Tap a street touching that camp')
       : `${nameOf(v, v.turn)} is picking a spot…`;
     html = prompt(`<span>${hint}</span>`);
+  } else if (mine && v.phase === 'roll' && G.mode === 'route' && v.freeRoutes > 0) {
+    html = `<button class="btn wide" data-act="cancel-mode">${icon('x')} Later</button><button class="btn primary roll" data-act="roll">${icon('dice')} Roll dice</button>`;
   } else if (mine && v.phase === 'roll') {
     html = `${cardsBtn}<button class="btn primary roll pulse" data-act="roll">${icon('dice')} Roll dice</button>`;
   } else if (G.mode && mine && v.phase === 'main') {
@@ -951,6 +1404,8 @@ function renderActions(v) {
     html = `${cardsBtn}${prompt(`<span>${nameOf(v, v.turn)}'s turn</span>`)}`;
   }
   el.innerHTML = html;
+  // While a move plays out, the buttons wait.
+  el.classList.toggle('held', SHOW.busy);
 }
 
 function renderCover(v) {
@@ -960,6 +1415,7 @@ function renderCover(v) {
   const p = v.players[v.me];
   let why = 'Your turn.';
   if (v.phase === 'setup') why = 'Time to pick your spot.';
+  else if (v.phase === 'order') why = 'Roll to see who goes first.';
   else if (v.phase === 'discard') why = 'Raid! You have to drop some cards.';
   else if (v.trade && v.trade.from !== v.me) why = 'Somebody wants to trade with you.';
   el.className = 'cover on';
@@ -977,6 +1433,8 @@ function renderSheet(v, force = false) {
   const fixed = ['discard', 'steal', 'offer'].includes(sh.type);
   let body = '';
   switch (sh.type) {
+    case 'deck': body = sheetDeck(v); break;
+    case 'supply': body = sheetSupply(v); break;
     case 'build': body = sheetBuild(v); break;
     case 'trade': body = sheetTrade(v); break;
     case 'cards': body = sheetCards(v); break;
@@ -1003,7 +1461,9 @@ function renderSheet(v, force = false) {
   const inner = `${fixed || sh.type === 'over' ? '' : `<button class="iconbtn sheet-x" data-act="close-sheet" aria-label="Close">${icon('x')}</button>`}${body}`;
   const open = host.querySelector('.sheet');
   if (open && G.sheetKey === sh.type) {
-    // Same panel, new numbers: swap the contents only, so it doesn't slide in again.
+    // Same panel: leave it be if nothing in it changed (so card animations aren't
+    // restarted), otherwise swap the contents only, so it doesn't slide in again.
+    if (G.sheetHTML === inner && !force) return;
     const top = open.scrollTop;
     open.innerHTML = inner;
     open.scrollTop = top;
@@ -1011,7 +1471,26 @@ function renderSheet(v, force = false) {
     host.innerHTML = `<div class="sheet-bg" ${fixed ? '' : 'data-act="close-sheet"'}></div><div class="sheet s-${sh.type}">${inner}</div>`;
   }
   G.sheetKey = sh.type;
+  G.sheetHTML = inner;
   if (sh.type === 'log') scrollLog();
+  afterSheet(sh);
+}
+
+// Card moments inside a sheet: the deck deals itself out once, a drawn card flips once.
+function afterSheet(sh) {
+  if (sh.type !== 'deck') return;
+  if (sh.deal) setTimeout(() => { if (G.sheet === sh) sh.deal = false; }, 900);
+  if (sh.reveal && !sh.flipped) {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (G.sheet !== sh) return;
+      const card = document.querySelector('.s-deck .fc.picked');
+      if (card) card.classList.add('flipped');
+      sh.flipped = true;
+      sfx.flip();
+      const c = cardInfo(sh.reveal.card);
+      setTimeout(() => { if (c.effect === 'point') sfx.light(); else sfx.gain(); }, 380);
+    }));
+  }
 }
 
 function sheetBuild(v) {
@@ -1102,16 +1581,17 @@ function sheetCards(v) {
   const canPlay = (k) => {
     const c = cardInfo(k);
     if (!mine || v.cardPlayed || c.effect === 'point' || !ready[k]) return false;
-    if (c.effect === 'knight') return v.phase === 'roll' || v.phase === 'main';
-    return v.phase === 'main';
+    return v.phase === 'roll' || v.phase === 'main';
   };
   const keys = Object.keys(R.cards).filter((k) => ready[k] || fresh[k]);
   const title = `${esc(R.cardName)}s`;
+  const canDraw = mine && v.phase === 'main' && v.deckCount > 0;
+  const draw = canDraw ? `<button class="btn deck-draw" data-act="deck-open">${miniCard(backArt('radio'), 'sback') || icon('radio')}<span>Draw from the deck <small>${v.deckCount} left</small></span>${costChips(R.cardCost, p.hand)}</button>` : '';
   if (!keys.length) {
-    return `<h2>${title}</h2><div class="deck-empty">${miniCard(backArt('radio'), 'back')}<p>None yet. Pick one up for ${costChips(R.cardCost)} from Build.</p></div>`;
+    return `<h2>${title}</h2><div class="deck-empty">${miniCard(backArt('radio'), 'back')}<p>None yet. Pick one from the shuffled deck for ${costChips(R.cardCost)}${mine && v.phase === 'roll' ? ' after you roll' : ''}.</p></div>${draw}`;
   }
   return `<h2>${title}</h2>
-    ${v.cardPlayed && mine ? '<p class="hint">You already played a card this turn.</p>' : ''}
+    ${v.cardPlayed && mine ? '<p class="hint">You already played a card this turn.</p>' : mine && v.phase === 'roll' ? '<p class="hint">You can play one before you roll.</p>' : ''}
     <div class="deck">${keys.map((k) => {
       const c = cardInfo(k);
       const n = (ready[k] || 0) + (fresh[k] || 0);
@@ -1127,7 +1607,51 @@ function sheetCards(v) {
         ${fresh[k] && !point ? `<em class="gnew">${fresh[k]} new · ready next turn</em>` : ''}
         ${point ? `<span class="ctag">+${pts} point${pts > 1 ? 's' : ''} each · kept secret</span>` : `<button class="btn ${canPlay(k) ? 'primary' : ''}" data-act="play" data-card="${esc(k)}" ${canPlay(k) ? '' : 'disabled'}>Play</button>`}
       </div>`;
-    }).join('')}</div>`;
+    }).join('')}</div>${draw}`;
+}
+
+// The radio deck, shuffled and face down: pay, then pick a card. It flips to show what you got.
+const FAN_MAX = 7;
+function sheetDeck(v) {
+  const sh = G.sheet;
+  const p = v.players[v.me];
+  const D = v.deckCount;
+  const can = myTurn(v) && v.phase === 'main' && D > 0 && canPay(p.hand, R.cardCost);
+  const rev = sh.reveal;
+  const n = rev ? (sh.fan || 1) : Math.min(D, FAN_MAX);
+  if (!rev) sh.fan = n;
+  const back = miniCard(backArt('radio'), '') || `<span class="fxic">${icon('radio')}</span>`;
+  const cards = Array.from({ length: n }, (_, k) => {
+    const a = k - (n - 1) / 2;
+    const picked = rev ? rev.slot === k : sh.picking === k;
+    const face = rev && rev.slot === k ? `<span class="fc-side fc-face">${radioFace(rev.card)}</span>` : '';
+    return `<button class="fc${picked ? ' picked' : ''}${rev && !picked ? ' dim' : ''}${rev && picked && sh.flipped ? ' flipped' : ''}" style="--i:${k};--a:${a};--y:${Math.abs(a) * 5}px" data-act="deck-pick" data-k="${k}" ${can && !rev && !Number.isInteger(sh.picking) ? '' : 'disabled'} aria-label="Card ${k + 1}"><span class="fc-in"><span class="fc-side fc-back">${back}</span>${face}</span></button>`;
+  }).join('');
+  if (rev) {
+    const c = cardInfo(rev.card);
+    const pts = c.points || 1;
+    const again = can;
+    return `<h2>${icon('radio')} ${esc(c.name)}</h2>
+      <div class="fan revealed">${cards}</div>
+      <p class="deck-say">${esc(c.text)}</p>
+      <p class="hint">${c.effect === 'point' ? `+${pts} point${pts > 1 ? 's' : ''} right away. It stays secret until the game ends.` : 'Ready to play from your next turn.'}</p>
+      <div class="row2"><button class="btn big" data-act="deck-done">Done</button><button class="btn ${again ? 'primary' : ''} big" data-act="deck-again" ${again ? '' : 'disabled'}>${again ? 'Draw another' : D ? 'Need more cards' : 'Deck empty'}</button></div>`;
+  }
+  return `<h2>${icon('radio')} ${esc(R.cardName)} deck</h2>
+    <p class="deck-sub"><b>${D}</b> card${D === 1 ? '' : 's'} left, shuffled face down. Pay ${costChips(R.cardCost, p.hand)} and pick one.</p>
+    <div class="fan${sh.deal ? ' deal' : ''}">${cards || '<p class="muted">The deck is empty.</p>'}</div>
+    <p class="hint">${!D ? 'Every card has been drawn.' : can ? (Number.isInteger(sh.picking) ? 'Drawing…' : 'Tap a card to draw it.') : `You need ${costWords(R.cardCost)} to draw.`}</p>`;
+}
+
+// The supply: what's left of every resource, and the radio deck.
+function sheetSupply(v) {
+  return `<h2>The supply</h2>
+    <p>Every resource starts with ${R.config.bankEach} cards. If a roll owes more of one than is left, nobody gets that one.</p>
+    <div class="sup-grid" style="--n:${R.res.length + 1}">${R.res.map((r) => {
+      const art = resArt(R, r);
+      return `<div class="sup-big${v.bank[r] <= 0 ? ' out' : ''}" style="--rc:${rcol(r)}">${art ? `<img src="${art}" alt="">` : ric(r)}<b>${v.bank[r]}</b><small>${rname(r)}</small></div>`;
+    }).join('')}<div class="sup-big deck${v.deckCount ? '' : ' out'}">${miniCard(backArt('radio'), '') || icon('radio')}<b>${v.deckCount}</b><small>${esc(R.cardName)}s</small></div></div>
+    <p class="hint">The ${esc(R.cardName.toLowerCase())} deck is shuffled when the game starts. Buying one means picking a card face down.</p>`;
 }
 
 function sheetDiscard(v) {
@@ -1140,11 +1664,21 @@ function sheetDiscard(v) {
     <button class="btn primary big" data-act="discard-go" ${n === need ? '' : 'disabled'}>Drop ${n} / ${need}</button>`;
 }
 
+const STEAL_MAX = 9;
 function sheetSteal(v) {
-  return `<h2>Who are you robbing?</h2>
-    <div class="steal-list">${(v.stealFrom || []).map((j) => {
+  const list = v.stealFrom || [];
+  const pk = G.sheet.picking;
+  const back = miniCard(backArt('resource'), '') || '<span class="fxic"></span>';
+  return `<h2 class="danger">${icon('dead')} Take a card</h2>
+    <p>${list.length > 1 ? 'Pick a crew next to the Raiders, then one of their cards.' : `Pick one of ${nameOf(v, list[0])}'s cards.`} You won't know what it is until you take it.</p>
+    <div class="steal-list">${list.map((j) => {
       const q = v.players[j];
-      return `<button class="btn big" style="--pc:${colorHex(q.color)}" data-act="steal" data-j="${j}"><i class="dot"></i>${esc(q.name)}<span class="steal-hand">${miniCard(backArt('resource'), 'sback')}<small>${q.handCount} card${q.handCount === 1 ? '' : 's'}</small></span></button>`;
+      const n = q.handCount;
+      const shown = Math.min(n, STEAL_MAX);
+      return `<div class="steal-row" style="--pc:${colorHex(q.color)}">
+        <div class="steal-who"><i class="dot"></i><b>${esc(q.name)}</b><small>${n} card${n === 1 ? '' : 's'}</small></div>
+        <div class="sfan" style="--n:${shown}">${Array.from({ length: shown }, (_, k) => `<button class="sc${pk && pk.j === j && pk.k === k ? ' picked' : ''}" style="--a:${k - (shown - 1) / 2}" data-act="steal-pick" data-j="${j}" data-k="${k}" ${pk ? 'disabled' : ''} aria-label="${esc(q.name)}'s card ${k + 1}">${back}</button>`).join('')}</div>
+      </div>`;
     }).join('')}</div>`;
 }
 
@@ -1289,6 +1823,13 @@ function openSheet(type, extra = {}) {
   renderSheet(view(), true);
 }
 
+// The radio deck, freshly fanned out (it's already shuffled: the game shuffles it at the start).
+function openDeck() {
+  G.sheet = { type: 'deck', deal: true, picking: null, reveal: null };
+  renderSheet(view(), true);
+  sfx.shuffle();
+}
+
 function closeSheet() {
   G.sheet = null;
   renderSheet(view());
@@ -1392,6 +1933,24 @@ const ACTIONS = {
     if (G.zoom) requestAnimationFrame(() => { wrap.scrollLeft = (wrap.scrollWidth - wrap.clientWidth) / 2; wrap.scrollTop = (wrap.scrollHeight - wrap.clientHeight) / 2; });
   },
   roll: () => send({ type: 'ROLL' }),
+  'roll-order': () => send({ type: 'ROLL_ORDER' }),
+  supply: () => openSheet('supply'),
+  'deck-open': () => openDeck(),
+  'deck-again': () => openDeck(),
+  'deck-done': () => closeSheet(),
+  'deck-pick': async (el) => {
+    const sh = G.sheet;
+    if (!sh || sh.type !== 'deck' || sh.reveal || Number.isInteger(sh.picking)) return;
+    const v = view();
+    const k = Number(el.dataset.k);
+    const n = sh.fan || Math.min(v.deckCount, FAN_MAX);
+    sh.picking = k;
+    sh.deal = false;
+    sfx.tap();
+    renderSheet(v, true);
+    const r = await send({ type: 'BUY_CARD', pick: Math.min(v.deckCount - 1, Math.floor(((k + 0.5) * v.deckCount) / n)) });
+    if (!r.ok && G.sheet === sh) { sh.picking = null; renderSheet(view(), true); }
+  },
   build: () => openSheet('build'),
   trade: () => { resetDrafts(); openSheet('trade'); },
   cards: () => openSheet('cards'),
@@ -1412,11 +1971,7 @@ const ACTIONS = {
   'cancel-mode': () => { if (view().freeRoutes > 0 && G.mode === 'route') G.skipFree = true; G.mode = null; paint(); },
   'pick-build': async (el) => {
     const k = el.dataset.k;
-    if (k === 'radio') {
-      const r = await send({ type: 'BUY_CARD' });
-      if (r.ok) closeSheet();
-      return;
-    }
+    if (k === 'radio') { openDeck(); return; }
     G.skipFree = false;
     G.mode = k;
     G.sheet = null;
@@ -1486,9 +2041,20 @@ const ACTIONS = {
     const r = await send({ type: 'DISCARD', give: G.discard });
     if (r.ok) { G.discard = emptyHand(R); G.sheet = null; paint(); }
   },
-  steal: async (el) => {
-    const r = await send({ type: 'STEAL', target: Number(el.dataset.j) });
-    if (r.ok) { G.sheet = null; paint(); }
+  'steal-pick': async (el) => {
+    const sh = G.sheet;
+    if (!sh || sh.type !== 'steal' || sh.picking) return;
+    const v = view();
+    const j = Number(el.dataset.j);
+    const k = Number(el.dataset.k);
+    const n = v.players[j].handCount;
+    const shown = Math.min(n, STEAL_MAX);
+    G.pick = el.getBoundingClientRect();
+    sh.picking = { j, k };
+    sfx.tap();
+    renderSheet(v, true);
+    const r = await send({ type: 'STEAL', target: j, pick: Math.min(n - 1, Math.floor(((k + 0.5) * n) / shown)) });
+    if (!r.ok && G.sheet === sh) { sh.picking = null; G.pick = null; renderSheet(view(), true); }
   },
   'cover-ok': () => { G.coverFor = null; maybeAnnounce(view(), true); paint(); },
   results: () => openSheet('over'),
@@ -1512,7 +2078,7 @@ const ACTIONS = {
 // A tap on a glowing spot, from either board. kind: 'v' intersection, 'e' street, 'h' zone.
 function boardAction(kind, id) {
   const v = view();
-  if (!v || !myTurn(v) || S.screen !== 'game') return;
+  if (!v || !myTurn(v) || S.screen !== 'game' || SHOW.busy) return;
   unlock();
   if (kind === 'v') {
     if (v.phase === 'setup') send({ type: 'PLACE_CAMP', v: id });
@@ -1541,6 +2107,9 @@ async function build(what, at) {
   }
 }
 
+// Taps that are fine while a move is still playing out on screen.
+const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sound', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok']);
+
 document.addEventListener('click', (e) => {
   unlock();
   const s = S.session;
@@ -1552,7 +2121,9 @@ document.addEventListener('click', (e) => {
   }
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
-  const fn = ACTIONS[el.dataset.act];
+  const act = el.dataset.act;
+  if (SHOW.busy && S.screen === 'game' && !FREE_ACTS.has(act) && !act.startsWith('tour')) { e.preventDefault(); return; }
+  const fn = ACTIONS[act];
   if (fn) {
     e.preventDefault();
     fn(el, e);
@@ -1597,7 +2168,7 @@ document.addEventListener('visibilitychange', () => {
 // Online turn timers tick once a second.
 setInterval(() => {
   const s = S.session;
-  if (S.screen === 'game' && s && s.kind === 'online' && s.deadlines) renderStatus(s.view());
+  if (S.screen === 'game' && s && s.kind === 'online' && s.deadlines) renderStatus(SHOW.shown || s.view());
 }, 1000);
 
 // ================================================================== WALKTHROUGH
@@ -1661,6 +2232,7 @@ function tourGo(i) {
   const step = TOUR_STEPS[i];
   const s = sess();
   if (!s || !s.tutorial) { endTour(); return; }
+  stopPresent();
   s.state = JSON.parse(JSON.stringify(TOUR.data.states[step.state]));
   s.viewer = TOUR_VIEWER;
   R = rulesOf(s.state);

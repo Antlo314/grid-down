@@ -1028,6 +1028,15 @@ class Board3D {
     return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height, behind: v.z > 1 };
   }
 
+  // Where a zone's centre is on screen right now (cards fly out of it when it pays).
+  hexScreen(id) {
+    const h = this.T && this.T.hexes[id];
+    if (!h || !this.holder) return null;
+    this.camera.updateMatrixWorld();
+    const p = this.screenOf(new THREE.Vector3(h.x * U, TOP + 0.08, h.y * U));
+    return p.behind ? null : p;
+  }
+
   // Pixels per world unit at a point (how big things look there).
   pxPerUnit(p) {
     const d = p.clone().applyMatrix4(this.camera.matrixWorldInverse).z;

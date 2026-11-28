@@ -1,9 +1,11 @@
 // Spot checks of the trickier rules.   node scripts/test-rules.js
 import assert from 'node:assert/strict';
 import { createGame, act, routeLength, viewFor, pointsOf, rateFor, topoOf } from '../public/js/shared/engine.js';
+import { botAction } from '../public/js/shared/bot.js';
 
 const seats = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }];
-const fresh = () => createGame(seats, { seed: 42 });
+// order: false skips the opening roll, so crew 0 places first.
+const fresh = () => createGame(seats, { seed: 42, order: false });
 const TOPO = topoOf(fresh());
 const edgeOf = (x, y) => TOPO.edges.findIndex((e) => (e.a === x && e.b === y) || (e.a === y && e.b === x));
 
@@ -73,6 +75,140 @@ function path(start, len) {
   assert.ok(r.ok);
   assert.ok(['main', 'discard', 'raiders'].includes(r.state.phase));
   console.log('ok  roll');
+}
+
+// The opening roll: every crew rolls in seat order, the highest places first (a tie at the
+// top rolls again), setup goes around from them and back, and they take the first turn.
+{
+  let ties = 0;
+  let notFirstSeat = null;
+  for (let seed = 1; seed <= 300; seed++) {
+    let s = createGame(seats, { seed });
+    assert.equal(s.phase, 'order');
+    assert.equal(act(s, 'b', { type: 'ROLL_ORDER' }).ok, false, 'rolls go in seat order');
+    assert.equal(act(s, 'a', { type: 'ROLL' }).ok, false, 'no real roll yet');
+    let queue = [0, 1, 2];
+    let last = null;
+    for (let k = 0; k < 40 && s.phase === 'order'; k++) {
+      const r = act(s, s.players[s.turn].id, { type: 'ROLL_ORDER' });
+      assert.ok(r.ok, r.error);
+      const tie = r.events.find((e) => e.t === 'ordertie');
+      if (tie) { ties++; queue = tie.who; }
+      last = r;
+      s = r.state;
+    }
+    assert.equal(s.phase, 'setup');
+    const first = s.first;
+    assert.equal(last.events.find((e) => e.t === 'first').p, first);
+    const sum = (j) => s.order.rolls[j][0] + s.order.rolls[j][1];
+    queue.filter((j) => j !== first).forEach((j) => assert.ok(sum(first) > sum(j), 'highest roll goes first'));
+    assert.equal(s.turn, first);
+    assert.deepEqual(s.setup.order, [0, 1, 2, 2, 1, 0].map((k) => (first + k) % 3), 'snake order from the first crew');
+    if (first !== 0 && !notFirstSeat) notFirstSeat = s;
+  }
+  assert.ok(ties > 0, 'some openings tie');
+  console.log(`ok  opening roll: highest goes first, ties roll again (${ties} ties in 300 games)`);
+
+  // Play the set-up out: the first crew rolls first and the round turns over on them.
+  let s = notFirstSeat;
+  const first = s.first;
+  for (let k = 0; k < 40 && s.phase === 'setup'; k++) s = act(s, s.players[s.turn].id, botAction(s, s.players[s.turn].id)).state;
+  assert.equal(s.phase, 'roll');
+  assert.equal(s.turn, first);
+  assert.equal(s.round, 1);
+  const seen = [];
+  for (let k = 0; k < 400 && seen.length < 4; k++) {
+    if (s.phase === 'main' && !s.trade) {
+      const r = act(s, s.players[s.turn].id, { type: 'END_TURN' });
+      assert.ok(r.ok, r.error);
+      s = r.state;
+      seen.push([s.turn, s.round]);
+      continue;
+    }
+    const j = s.phase === 'discard' ? Number(Object.keys(s.discard)[0]) : s.turn;
+    const mv = botAction(s, s.players[j].id);
+    s = act(s, s.players[j].id, mv.type === 'END_TURN' ? { type: 'END_TURN' } : mv).state;
+    if (mv.type === 'END_TURN') seen.push([s.turn, s.round]);
+  }
+  assert.deepEqual(seen.slice(0, 3).map((x) => x[0]), [1, 2, 0].map((k) => (first + k) % 3));
+  assert.deepEqual(seen.slice(0, 3).map((x) => x[1]), [1, 1, 2], 'the round turns over when play gets back to the first crew');
+  console.log('ok  first crew takes the first turn; rounds count from them');
+}
+
+// Radio cards: you pick a face-down card from the shuffled deck (no pick: the top one).
+{
+  const s = fresh();
+  s.phase = 'main';
+  s.setup = null;
+  s.turn = 0;
+  s.players[0].hand = { fuel: 0, parts: 0, water: 3, food: 3, power: 3 };
+  const deck = s.deck.slice();
+  let r = act(s, 'a', { type: 'BUY_CARD', pick: 3 });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.state.players[0].fresh[0], deck[3]);
+  assert.equal(r.state.deck.length, deck.length - 1);
+  const after = r.state.deck.slice();
+  r = act(r.state, 'a', { type: 'BUY_CARD', pick: 999 });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.state.players[0].fresh[1], after[after.length - 1], 'out of range: the top card');
+  assert.equal(viewFor(r.state, 'b').ev.find((e) => e.t === 'buy').card, undefined, 'others never see it');
+  console.log('ok  pick a radio card from the deck');
+}
+
+// Robbing: always your pick of their face-down cards, even with one crew to rob.
+{
+  const s = fresh();
+  s.phase = 'raiders';
+  s.setup = null;
+  s.turn = 0;
+  s.after = 'main';
+  const h = s.tiles.findIndex((t, i) => t.res && i !== s.raiders);
+  s.verts[TOPO.hexes[h].v[0]] = { p: 1, lvl: 1 };
+  s.players[1].hand = { fuel: 2, parts: 0, water: 1, food: 0, power: 0 };
+  let r = act(s, 'a', { type: 'MOVE_RAIDERS', hex: h });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.state.phase, 'steal');
+  assert.deepEqual(r.state.stealFrom, [1]);
+  assert.equal(act(r.state, 'a', { type: 'STEAL', target: 2, pick: 0 }).ok, false, 'only crews on that zone');
+  r = act(r.state, 'a', { type: 'STEAL', target: 1, pick: 2 });
+  assert.ok(r.ok, r.error);
+  const took = r.events.find((e) => e.t === 'steal');
+  assert.ok(['fuel', 'water'].includes(took.res));
+  assert.equal(r.state.players[0].hand[took.res], 1);
+  assert.equal(r.state.phase, 'main');
+  assert.equal(viewFor(r.state, 'c').ev.find((e) => e.t === 'steal').res, undefined, 'only the two crews see the card');
+  console.log('ok  rob: pick a face-down card');
+}
+
+// Like Catan, any radio card can be played before the roll (one per turn).
+{
+  const s = fresh();
+  s.phase = 'roll';
+  s.setup = null;
+  s.turn = 0;
+  const v = TOPO.verts.findIndex((x) => x.hexes.length === 3);
+  s.verts[v] = { p: 0, lvl: 1 };
+  s.players[0].cards = ['convoy', 'drop'];
+  s.players[0].hand = { fuel: 0, parts: 0, water: 0, food: 0, power: 0 };
+  let r = act(s, 'a', { type: 'PLAY_CARD', card: 'convoy' });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.state.phase, 'roll');
+  assert.equal(r.state.freeRoutes, 2);
+  r = act(r.state, 'a', { type: 'BUILD', what: 'route', at: TOPO.verts[v].edges[0] });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.state.freeRoutes, 1);
+  assert.equal(act(r.state, 'a', { type: 'PLAY_CARD', card: 'drop', picks: ['fuel', 'water'] }).ok, false, 'one card per turn');
+  r.state.players[0].hand = { fuel: 1, parts: 1, water: 1, food: 1, power: 0 };
+  assert.equal(act(r.state, 'a', { type: 'BUILD', what: 'camp', at: v }).ok, false, 'paid builds wait for the roll');
+  const rolled = act(r.state, 'a', { type: 'ROLL' });
+  assert.ok(rolled.ok, rolled.error);
+  const s2 = fresh();
+  s2.phase = 'roll'; s2.setup = null; s2.turn = 0;
+  s2.players[0].cards = ['drop'];
+  r = act(s2, 'a', { type: 'PLAY_CARD', card: 'drop', picks: ['fuel', 'water'] });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.state.phase, 'roll');
+  console.log('ok  radio cards before the roll');
 }
 
 // Supply runs short: two players owed, not enough → nobody gets it.
