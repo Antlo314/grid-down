@@ -150,6 +150,7 @@ function renderHome() {
     <div class="home-links">
       <button class="link" data-act="rules">${icon('info')} How to play</button>
       <button class="link tour-link" data-act="tour-start">${icon('dice')} Walkthrough</button>
+      <a class="link" href="GridDown-How-To-Play.pdf" target="_blank" rel="noopener noreferrer" data-pdf>${icon('book')} How to Play (PDF)</a>
       <button class="link" data-act="intro-replay">${icon('rotate')} Replay intro</button>
       <button class="link" data-act="sound-panel">${icon('sound')} Sound</button>
     </div>

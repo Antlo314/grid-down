@@ -1216,3 +1216,6 @@ a.btn { text-decoration: none; }
 .built:hover, .built:focus-visible { color: var(--amber); border-color: var(--amber); outline: none; }
 .sheet > .btn.support { display: flex; width: 100%; margin: 10px 0 0; }
 .sheet > .built { display: table; margin: 12px auto 0; }
+
+a.link { text-decoration: none; }
+a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
