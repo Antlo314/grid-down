@@ -18,8 +18,9 @@ const DIR = 'assets/intro/';
 const reduced = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 const VIDEO_SECS = 5.03; // every clip is ~5s
 // Video only on portrait screens, with motion allowed, and not when the phone asks to save data.
-const videoOk = () => !reduced() && !!(window.matchMedia && window.matchMedia('(max-aspect-ratio: 1/1)').matches)
-  && !(navigator.connection && navigator.connection.saveData);
+// The clips are vertical: phones show them full screen, wide screens show them as a tall
+// panel in the middle with the scene's still, blurred, behind (see .in-vid in style.css).
+const videoOk = () => !reduced() && !(navigator.connection && navigator.connection.saveData);
 
 // Where each frame is cropped on a tall phone screen (object-fit: cover + object-position),
 // and how the camera drifts: x/y are focal points in %, z is zoom. The pan moves the focal

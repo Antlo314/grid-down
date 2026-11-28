@@ -138,6 +138,7 @@ function renderHome() {
     </div>
     ${invite ? `<div class="invite-card">${icon('wifi')}<div><b>You're invited.</b> Room <span class="mono">${esc(INVITE)}</span> is waiting on you.</div></div>` : ''}
     <div class="card">
+      ${store.get('gd.tour') !== 'done' ? `<button class="btn tour-new" data-act="tour-start">${icon('dice')}<span><b>New here? Start with the walkthrough.</b><small>2 minutes on a practice board: rolls, building, trading, the Raiders. Everyone who skips it gets lost.</small></span></button>` : ''}
       <label class="field"><span>Your crew name</span><input id="name" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Eastside" value="${esc(name)}"></label>
       <div class="field"><span>Your face</span><div class="faces" role="radiogroup" aria-label="Your face">${CREWS.map((c) => `<button class="face-pick${myAvatar() === c ? ' on' : ''}" data-act="pick-face" data-c="${c}" role="radio" aria-checked="${myAvatar() === c}" aria-label="${c}" style="background-image:url(${crewUrl(c)})"></button>`).join('')}</div></div>
       ${invite ? `<button class="btn primary big" data-act="join-invite">${icon('wifi')} Join room ${esc(INVITE)}</button>` : ''}
@@ -146,7 +147,6 @@ function renderHome() {
       <button class="btn" data-act="create">${icon('wifi')} Create online room</button>
       <div class="joinrow"><input id="code" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Room code"><button class="btn" data-act="join">Join</button></div>`
     : `<div class="note">${icon('wifi')}<span>Online rooms with a room code work on the live site. Here you can play Practice vs CPU or Pass &amp; play.</span></div>`}
-      ${store.get('gd.tour') !== 'done' ? `<button class="btn tour-new" data-act="tour-start">${icon('dice')}<span><b>New here?</b> Take the 1-minute walkthrough</span></button>` : ''}
       <div class="row2">
         <button class="btn" data-act="practice">${icon('cpu')} Practice vs CPU</button>
         <button class="btn" data-act="pass">${icon('cards')} Pass &amp; play</button>
@@ -612,12 +612,24 @@ function renderStreet() {
   ${keyArt()}
   <header class="bar"><button class="iconbtn" data-act="street-back" aria-label="Back">${icon('back')}</button><span class="bar-title">OPEN LOBBY</span><span class="iconbtn ghosted"></span></header>
   <div class="lobby-inner">
-    <p class="st-intro">Meet up here. Jump into a game that's waiting, start your own, or watch one that's going.</p>
+    ${store.get('gd.lobbyhelp') ? '<p class="st-intro">Meet up here. Jump into a game that&#39;s waiting, start your own, or watch one that&#39;s going.</p>' : `<div class="st-help">
+      <b>How the open lobby works</b>
+      <ul>
+        <li><b>Here now</b>: everyone in the lobby right now.</li>
+        <li><b>Start a game</b>: opens your own room. It shows up in the list below so people here can join. Add CPU crews if you want to start sooner.</li>
+        <li><b>Join</b>: sit down in a game that hasn't started. The host starts it when everyone's in.</li>
+        <li><b>Watch</b>: look in on a game that's already going. You see the board, not anyone's cards, and you can chat.</li>
+        <li><b>Lobby chat</b>: everyone here sees it. Say hi and find people to play with.</li>
+      </ul>
+      <button class="btn" data-act="lobbyhelp-ok">${icon('check')} Got it</button>
+    </div>`}
     <section class="st-people" id="st-people"><p class="waiting"><span class="pulse"></span>Connecting…</p></section>
     <button class="btn primary big" data-act="street-create">${icon('plus')} Start a game</button>
     <p class="label">Games</p>
+    <p class="st-sub">Green = waiting for players, tap <b>Join</b>. Amber = already playing, tap <b>Watch</b>.</p>
     <section class="st-rooms" id="st-rooms"></section>
     <p class="label">Lobby chat</p>
+    <p class="st-sub">Everyone in the lobby sees this. Be cool.</p>
     <div class="st-chat" id="st-chat" aria-live="polite"></div>
     <form class="chat-form" data-form="lobbychat"><input id="st-chat-in" maxlength="140" placeholder="Say hi, find a game…" autocomplete="off" enterkeyhint="send"><button class="btn primary" type="submit">Send</button></form>
   </div>
@@ -719,6 +731,9 @@ function renderLobby() {
         <button class="btn primary" data-act="share">${icon('share')} Send invite</button>
       </div>
     </div>
+    <div class="room-help">${isHost
+    ? `<b>This is your room.</b> Send the link (or the 4-letter code) to friends, or wait for people from the open lobby. Pick a map, add CPU crews to fill seats, then tap <b>Start game</b>.`
+    : `<b>You're in.</b> The host picks the map and starts the game when everyone's here. Tap the mic to talk with the room.`}</div>
     ${isHost ? mapPicker('room-map', R.id) : `<div class="map-now">${icon('map')}<span>Map: <b>${esc(R.short)}</b> · ${esc(R.blurb)}</span></div>`}
     <div class="seats">${seats.join('')}</div>
     ${isHost ? `<button class="btn ghost open-toggle" data-act="room-open" aria-pressed="${room.open !== false}">${icon(room.open !== false ? 'check' : 'x')} ${room.open !== false ? 'Listed in the open lobby (anyone can join or watch)' : 'Private: only people with the link'}</button>`
@@ -771,7 +786,7 @@ function enterGame(s) {
   app.innerHTML = `
 <main class="game" id="game">
   <header class="topbar">
-    <div class="top-side"><button class="iconbtn" data-act="menu" aria-label="Menu">${icon('menu')}</button></div>
+    <div class="top-side"><button class="iconbtn" data-act="menu" aria-label="Menu">${icon('menu')}</button><button class="iconbtn" data-act="rules" aria-label="How to play" title="How to play">${icon('info')}</button></div>
     <div class="title"><b>GRID DOWN</b><span id="g-sub">${label}</span></div>
     <div class="top-side right">${s.kind === 'online' && !s.watching ? voiceBtn() : '<span class="iconbtn ghosted"></span>'}<button class="iconbtn" data-act="log" aria-label="Game log and chat">${icon('chat')}<i class="badge-n" id="g-unread"></i></button></div>
   </header>
@@ -1008,6 +1023,14 @@ function tipFor(v) {
   if (v.phase === 'main' && mine && !G.mode && !G.sheet && (canPay(p.hand, pieceCost('camp')) && campSpotsFor(v, me).length)) list.push(['afford', 'You can afford a <b>camp</b> (1 point). Tap <b>Build</b>.']);
   if (v.phase === 'raiders' && mine) list.push(['raiders', 'A 7! Tap any zone to send the <b>Raiders</b> there. It stops paying out, and you take a card from a crew next to it. Pick a zone that hurts the leader.']);
   if ((v.phase === 'main' || v.phase === 'roll') && mine && hasPlayableCard(v)) list.push(['cards', 'You have a <b>radio card</b> ready. Tap <b>Cards</b> to play it, one per turn, even before you roll.']);
+  const quiet = v.phase === 'main' && mine && !G.mode && !G.sheet;
+  if (quiet && canPay(p.hand, pieceCost('route')) && routeSpotsFor(v, me).length && !canPay(p.hand, pieceCost('camp'))) list.push(['route-afford', 'You can afford a <b>route</b> (Parts + Fuel). Routes reach new corners, and you need a new corner for every new camp. Tap <b>Build</b>.']);
+  if (quiet && canPay(p.hand, pieceCost('stronghold')) && strongholdSpotsFor(v, me).length) list.push(['strong-afford', 'You can turn a camp into a <b>stronghold</b>: worth 2 points and it pays double. Tap <b>Build</b>.']);
+  if (quiet && v.deckCount > 0 && canPay(p.hand, R.cardCost)) list.push(['radio-afford', 'You can buy a <b>radio card</b> (Water + Food + Power). Guards chase the Raiders, some cards are a secret point. Tap <b>Build</b>.']);
+  if (quiet && R.res.some((r) => (p.hand[r] || 0) >= 4) && !canPay(p.hand, pieceCost('route'))) list.push(['trade-stuck', 'Stuck? You have 4 of one card. Tap <b>Trade</b> and swap 4 of them for 1 card you need.']);
+  if (quiet && total(p.hand) >= 7) list.push(['too-many', 'You are holding a lot of cards. If anyone rolls a 7 while you hold <b>8 or more</b>, you lose half. Spend or trade some.']);
+  if (quiet && v.round >= 2) list.push(['end', 'Done for this turn? Tap <b>End turn</b>. Your cards carry over to your next turn.']);
+  if (!mine && v.phase !== 'setup' && v.phase !== 'order' && v.phase !== 'layout' && v.phase !== 'discard') list.push(['waiting', 'Another crew is up. Keep an eye on the dice: when they roll a number on a zone your camp touches, <b>you get paid too</b>.']);
   const seen = tipsSeen();
   const hit = list.find(([id]) => !seen.has(id));
   return hit ? { id: hit[0], text: hit[1] } : null;
@@ -2545,10 +2568,10 @@ function closeSheet() {
 
 const ACTIONS = {
   // home
-  create: () => goOnline('create'),
-  join: () => goOnline('join', ($('code')?.value || '').toUpperCase().trim()),
-  'join-invite': () => goOnline('join', INVITE),
-  practice: () => { readName(); S.panel = 'practice'; renderHomePanel(); },
+  create: () => tourFirst(() => goOnline('create')),
+  join: () => { const code = ($('code')?.value || '').toUpperCase().trim(); tourFirst(() => goOnline('join', code)); },
+  'join-invite': () => tourFirst(() => goOnline('join', INVITE)),
+  practice: () => tourFirst(() => { readName(); S.panel = 'practice'; renderHomePanel(); }),
   pass: () => {
     const n = readName();
     if (n && !S.pass[0]) S.pass[0] = n;
@@ -2562,7 +2585,7 @@ const ACTIONS = {
   'close-panel': () => { S.panel = null; renderHomePanel(); },
   'intro-replay': () => { playIntro(); },
   'tour-start': () => startTour(),
-  'tour-later': () => closeTourOffer(),
+  'tour-later': () => { closeTourOffer(); const next = TOUR.after; TOUR.after = null; if (next) { store.set(TOUR_KEY, 'skipped'); next(); } },
   'tour-next': () => tourGo(TOUR.i + 1),
   'tour-back': () => tourGo(TOUR.i - 1),
   'tour-skip': () => endTour(),
@@ -2807,12 +2830,17 @@ const ACTIONS = {
   'voice-pop-close': () => closeVoicePop(),
   'sound-panel': () => { S.panel = 'sound'; renderHomePanel(); },
   'awards-panel': () => { S.panel = 'awards'; renderHomePanel(); },
-  street: () => enterStreet(),
+  street: () => { if (needName()) tourFirst(() => enterStreet()); },
   'street-back': () => { leaveStreet(); renderHome(); },
   'street-create': () => goOnline('create'),
   'street-join': (el) => goOnline('join', el.dataset.code),
   'street-watch': (el) => watchGame(el.dataset.code),
   'watch-leave': () => exitToStreet(),
+  'lobbyhelp-ok': () => {
+    store.set('gd.lobbyhelp', '1');
+    const el = document.querySelector('.st-help');
+    if (el) el.outerHTML = '<p class="st-intro">Meet up here. Jump into a game that&#39;s waiting, start your own, or watch one that&#39;s going.</p>';
+  },
   'room-open': async () => {
     const s = sess();
     if (!s || s.kind !== 'online' || !s.room) return;
@@ -2956,16 +2984,25 @@ const TOUR_KEY = 'gd.tour';
 
 const tourButton = () => `<button class="btn primary big tour-cta" data-act="tour-start">${icon('dice')} Take the walkthrough</button>`;
 
+// First time someone heads into a game (practice, the lobby, a room), offer the walkthrough
+// first; "Skip" carries on to where they were going.
+function tourFirst(next) {
+  const k = store.get(TOUR_KEY);
+  if (k === 'done' || k === 'skipped' || TOUR.on) { next(); return; }
+  TOUR.after = next;
+  tourOffer();
+}
+
 function tourOffer() {
-  if (store.get(TOUR_KEY) || INVITE || TOUR.on || document.getElementById('tour-offer')) return;
-  store.set(TOUR_KEY, 'offered');
+  if (TOUR.on || document.getElementById('tour-offer')) return;
   const host = document.createElement('div');
   host.id = 'tour-offer';
   host.innerHTML = `<div class="sheet-bg" data-act="tour-later"></div>
     <div class="sheet s-tour">
-      <h2>${icon('dice')} New to Grid Down?</h2>
-      <p>Take a 1-minute walkthrough on a practice board: how turns, rolls, raids, trades and building work. You can skip it any time.</p>
-      <div class="row2"><button class="btn big" data-act="tour-later">Maybe later</button><button class="btn primary big" data-act="tour-start">Show me</button></div>
+      <h2>${icon('dice')} First time playing?</h2>
+      <p>Grid Down is simple once you've seen one turn. The walkthrough shows you on a practice board: rolling, collecting, building, trading and the Raiders. <b>About 2 minutes.</b> You can leave it any time.</p>
+      <button class="btn primary big" data-act="tour-start">${icon('dice')} Show me how to play</button>
+      <button class="btn ghost" data-act="tour-later">Skip, I know how to play</button>
     </div>`;
   document.body.appendChild(host);
 }
@@ -3117,10 +3154,12 @@ function endTour(then = null) {
   const host = document.getElementById('tour');
   if (host) host.remove();
   exitToHome();
+  const next = TOUR.after; // where they were headed before the walkthrough
+  TOUR.after = null;
   if (then === 'practice') {
     S.panel = 'practice';
     renderHomePanel();
-  }
+  } else if (next) next();
 }
 
 window.addEventListener('resize', () => { if (TOUR.on) tourLayout(); });
@@ -3149,8 +3188,10 @@ function thanksToast() {
 function boot() {
   renderHome();
   // First visit (invite links too): the opening cutscene, then the walkthrough offer. ?intro=0 skips it for dev.
-  if (shouldAutoPlay()) playIntro().then(() => { thanksToast(); setTimeout(tourOffer, 400); });
-  else { thanksToast(); setTimeout(tourOffer, 600); }
+  // a first visit gets the walkthrough offer once on the home screen (and again before their first game)
+  const firstOffer = () => { if (!store.get(TOUR_KEY) && !INVITE && S.screen === 'home') { store.set(TOUR_KEY, 'offered'); tourOffer(); } };
+  if (shouldAutoPlay()) playIntro().then(() => { thanksToast(); setTimeout(firstOffer, 400); });
+  else { thanksToast(); setTimeout(firstOffer, 600); }
   // Start fetching the 3D city now, so it's there by the time a game starts.
   if (want3D()) setTimeout(() => ensure3D(), 250);
   if (ONLINE_OK && INVITE && store.get('gd.room') === INVITE && store.get('gd.name')) {

@@ -1340,3 +1340,25 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .street .chat-form { margin-top: 0; }
 .open-toggle { justify-content: flex-start; text-align: left; font-size: 13px; }
 .watch-bar { display: flex; align-items: center; gap: 6px; flex: 1; font-size: 13px; }
+
+/* intro clips on wide screens: a tall panel over the blurred still */
+@media (min-aspect-ratio: 1/1) {
+  .in-vid { object-fit: contain; filter: drop-shadow(0 0 40px rgba(0,0,0,.8)); }
+  .in-img:has(+ .in-vid.on) { filter: blur(14px) brightness(.45); transform: scale(1.08); }
+}
+
+/* the walkthrough, up front for new players */
+.btn.tour-new { align-items: flex-start; padding: 12px 14px; animation: tour-glow 2.4s ease-in-out infinite; }
+.btn.tour-new > svg { width: 28px; height: 28px; flex: none; margin-top: 2px; }
+.btn.tour-new span { display: flex; flex-direction: column; gap: 3px; text-align: left; text-transform: none; letter-spacing: 0; }
+.btn.tour-new b { font-size: 15px; }
+.btn.tour-new small { font-size: 12px; font-weight: 500; color: #d9cfb8; line-height: 1.35; }
+@keyframes tour-glow { 0%, 100% { box-shadow: 0 0 0 rgba(255,176,32,0); } 50% { box-shadow: 0 0 22px rgba(255,176,32,.35); } }
+@media (prefers-reduced-motion: reduce) { .btn.tour-new { animation: none; } }
+.s-tour .btn + .btn { margin-top: 8px; }
+
+.st-help, .room-help { background: rgba(255, 176, 32, .08); border: 1px solid rgba(255, 176, 32, .45); border-radius: 14px; padding: 12px 14px; font-size: 13px; line-height: 1.45; color: #e8e2d4; }
+.st-help b, .room-help b { color: #ffd27a; }
+.st-help ul { margin: 6px 0 10px; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.st-help .btn { width: 100%; }
+.st-sub { margin: -6px 0 2px; font-size: 12px; color: var(--muted); }
