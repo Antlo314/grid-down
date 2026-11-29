@@ -11,6 +11,7 @@ import { WebSocketServer } from 'ws';
 import { createHub } from './server/hub.js';
 import { cleanAvatar } from './public/js/shared/board.js';
 import { createProfiles, memoryStore, neonStore } from './server/profiles.js';
+import { createAdminApi } from './server/admin.js';
 import { createGoogleVerifier } from './server/google.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -43,7 +44,11 @@ let profiles = null;
 const googleAuth = createGoogleVerifier({ clientId: (process.env.GOOGLE_CLIENT_ID || '').trim() || null });
 try {
   if (!process.env.DATABASE_URL && process.env.K_SERVICE && !process.env.PROFILES_MEMORY) throw new Error('no DATABASE_URL set');
-  profiles = createProfiles({ store: process.env.DATABASE_URL ? await neonStore(process.env.DATABASE_URL) : memoryStore() });
+  // ADMIN_EMAILS: Google accounts that get the admin screen (comma-separated).
+  profiles = createProfiles({
+    store: process.env.DATABASE_URL ? await neonStore(process.env.DATABASE_URL) : memoryStore(),
+    adminEmails: (process.env.ADMIN_EMAILS || '').split(','),
+  });
   if (!process.env.DATABASE_URL) console.log('profiles: no DATABASE_URL, keeping them in memory only');
 } catch (err) {
   console.error(`profiles: could not reach the database, profiles are off: ${err && err.message ? err.message : err}`);
@@ -63,6 +68,8 @@ const hub = createHub({
   turnSeconds: Number(process.env.TURN_SECONDS) || 120,
   idleMs: (Number(process.env.IDLE_MINUTES) || 15) * 60_000,
 });
+
+const adminApi = createAdminApi({ profiles, hub });
 
 const server = http.createServer((req, res) => {
   let url;
@@ -183,6 +190,10 @@ async function profileApi(req, res, url) {
       return out(200, await profiles.saveBadges(token, b.badges));
     }
     if (!post && route === 'me') return out(200, await profiles.me(token));
+    if (route.startsWith('admin/')) {
+      const body = post ? await readJson(req) : null;
+      return out(200, await adminApi(route.slice(6), { post, body, query: url.searchParams, token }));
+    }
     if (!post && route === 'leaders') return out(200, await profiles.leaders(Number(url.searchParams.get('n')) || 50));
     if (!post && route === 'player') return out(200, await profiles.view(url.searchParams.get('name') || ''));
     return out(404, { ok: false, error: 'Not found' });

@@ -40,7 +40,7 @@ async function call(path, { body, auth = false } = {}) {
 }
 
 function signedIn(r) {
-  if (r.ok) keep({ id: r.profile.id, name: r.profile.name, token: r.token, rating: r.profile.rating, rank: r.profile.rank });
+  if (r.ok) keep({ id: r.profile.id, name: r.profile.name, token: r.token, rating: r.profile.rating, rank: r.profile.rank, admin: !!r.admin });
   return r;
 }
 
@@ -60,9 +60,17 @@ export async function me() {
   if (!account()) return { ok: false, error: 'Signed out' };
   const r = await call('me', { auth: true });
   const a = account();
-  if (r.ok && a) keep({ ...a, name: r.profile.name, rating: r.profile.rating, rank: r.profile.rank });
+  if (r.ok && a) keep({ ...a, name: r.profile.name, rating: r.profile.rating, rank: r.profile.rank, admin: !!r.admin });
   return r;
 }
+
+// Signed in with an admin Google account (ADMIN_EMAILS on the server). This only shows the
+// admin screen; the server checks again on every admin call.
+export const isAdmin = () => !!(account() && account().admin);
+export const adminLive = () => call('admin/live', { auth: true });
+export const adminPlayers = (q = '') => call(`admin/players?q=${encodeURIComponent(q)}`, { auth: true });
+// action: kick | mute | unmute | ban | unban | close. id = profile id, conn = a connection, code = a room.
+export const adminAct = (action, target = {}) => call('admin/act', { body: { action, ...target }, auth: true });
 
 export const leaders = () => call('leaders?n=50');
 // Whether this game server keeps profiles (it doesn't until it has a database).

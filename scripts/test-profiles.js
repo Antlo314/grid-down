@@ -5,6 +5,7 @@ import { createProfiles, memoryStore, mergeBadges } from '../server/profiles.js'
 import { createHub } from '../server/hub.js';
 import { botAction } from '../public/js/shared/bot.js';
 import { createGoogleVerifier } from '../server/google.js';
+import { createAdminApi } from '../server/admin.js';
 import crypto from 'node:crypto';
 
 let clock = 1_000_000;
@@ -192,6 +193,73 @@ const P = createProfiles({ store: memoryStore(), now, log: () => {} });
   assert.ok((await P.signin('Pinner', '5555')).ok, 'the PIN still works');
   assert.match((await P.google({ sub: '3003' }, { token: pinUser.token })).error, /already linked/);
   console.log('ok  profiles: Continue with Google (token checks, new profile, sign back in, link to a PIN profile)');
+}
+
+// ---------------------------------------------------------------- admin
+{
+  const A = createProfiles({ store: memoryStore(), now, log: () => {}, adminEmails: [' Boss@Example.com ', ''] });
+  const boss = await A.google({ sub: '9001', name: 'Boss', email: 'boss@example.com' }, { name: 'Bossman' });
+  assert.equal(boss.admin, true, 'a listed Google email is an admin, any case');
+  assert.equal((await A.me(boss.token)).admin, true);
+  assert.equal((await A.google({ sub: '9001' }, {})).admin, true, 'and stays one when signing back in');
+  const fake = await A.signup('boss@example.com', '1234');
+  assert.equal(fake.ok ? fake.admin : false, false, 'a PIN profile named like the email is not');
+  const noMail = await A.google({ sub: '9002', name: 'Nomail', email: '' }, { name: 'Nomail' });
+  assert.equal(noMail.admin, false, 'no verified email, no admin');
+  const kid = await A.signup('Loudmouth', '1111');
+  assert.equal(kid.admin, false);
+  assert.equal(await A.adminFor(kid.token), null, 'a player is not an admin');
+  assert.equal(await A.adminFor('nope'), null);
+  const me = await A.adminFor(boss.token);
+  assert.equal(me.name, 'Bossman');
+
+  const list = await A.adminList('');
+  assert.ok(list.ok && list.total === 4 && list.players.some((p) => p.email === 'boss@example.com'), 'the admin sees every player, with emails');
+  assert.equal((await A.adminList('loud')).players.length, 1, 'and can search');
+  assert.equal((await A.adminList('BOSS@example.com')).players[0].name, 'Bossman', 'by a whole email too');
+
+  assert.equal((await A.adminSet(me, boss.profile.id, { banned: true })).ok, false, "admins can't be blocked");
+  const m = await A.adminSet(me, kid.profile.id, { muted: true });
+  assert.ok(m.ok && m.muted === true && m.banned === false);
+  assert.deepEqual(await A.flagsFor(kid.profile.id), { muted: true, banned: false, name: 'Loudmouth' });
+  await A.adminSet(me, kid.profile.id, { banned: true });
+  assert.deepEqual(await A.flagsFor(kid.profile.id), { muted: true, banned: true, name: 'Loudmouth' }, 'each flag changes on its own');
+  const out = await A.me(kid.token);
+  assert.ok(!out.ok && out.blocked && out.signedOut, 'a blocked profile is signed out');
+  assert.match((await A.signin('Loudmouth', '1111')).error, /blocked/, 'and cannot sign back in');
+  await A.signup('Loudmouth', '2222').then((r) => assert.equal(r.ok, false, 'or take the name again'));
+  await A.adminSet(me, kid.profile.id, { banned: false, muted: false });
+  assert.ok((await A.signin('Loudmouth', '1111')).ok, 'unblocking lets them back in');
+
+  // the admin API on top: a hub with two connections, one of them Loudmouth's
+  const box = {};
+  const shut = new Set();
+  const hub = createHub({ profiles: A, send: (id, m) => (box[id] ||= []).push(m), close: (id) => shut.add(id), log: () => {} });
+  const api = createAdminApi({ profiles: A, hub, log: () => {} });
+  const kidTok = (await A.signin('Loudmouth', '1111')).token;
+  hub.connect('k1');
+  hub.message('k1', { t: 'auth', token: kidTok, rid: -2 });
+  hub.message('k1', { t: 'lobby', name: 'Loudmouth', rid: 1 });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal((await api('live', { token: kidTok })).error, 'Admins only', 'players get nothing');
+  assert.equal((await api('live', {})).error, 'Admins only');
+  const live = await api('live', { token: boss.token });
+  assert.ok(live.ok && live.lobby.length === 1 && live.lobby[0].profile === kid.profile.id && live.stats.lobby === 1);
+  const pl = await api('players', { token: boss.token, query: new URLSearchParams('q=loud') });
+  assert.equal(pl.players[0].online, true, 'the list shows who is online');
+  const mu = await api('act', { post: true, token: boss.token, body: { action: 'mute', id: kid.profile.id } });
+  assert.ok(mu.ok && mu.muted);
+  assert.equal(box.k1.at(-1).t, 'mod', 'muting reaches them live');
+  assert.equal((await api('act', { post: true, token: boss.token, body: { action: 'kick', id: me.id } })).ok, false, "can't kick yourself");
+  assert.equal((await api('act', { post: true, token: boss.token, body: { action: 'nuke', id: kid.profile.id } })).ok, false);
+  assert.equal((await api('act', { post: true, token: kidTok, body: { action: 'ban', id: boss.profile.id } })).error, 'Admins only');
+  const bn = await api('act', { post: true, token: boss.token, body: { action: 'ban', id: kid.profile.id } });
+  assert.ok(bn.ok && bn.banned);
+  assert.ok(shut.has('k1') && box.k1.some((m) => m.t === 'bye' && m.blocked), 'blocking hangs up on them');
+  await api('act', { post: true, token: boss.token, body: { action: 'unban', id: kid.profile.id } });
+  await api('act', { post: true, token: boss.token, body: { action: 'unmute', id: kid.profile.id } });
+  assert.deepEqual(await A.flagsFor(kid.profile.id), { muted: false, banned: false, name: 'Loudmouth' });
+  console.log('ok  profiles: admin by Google email, player list, mute, block, unblock, admin API');
 }
 
 console.log('all profile checks passed');

@@ -1,0 +1,46 @@
+// The admin screen's API: /api/p/admin/<what>. Only a signed-in profile whose verified Google
+// email is in ADMIN_EMAILS gets past the first line (profiles.adminFor).
+//   GET  live              everyone on right now: the lobby and every room
+//   GET  players?q=        every profile (newest seen first), with emails, flags and who's online
+//   POST act { action, id | conn | code }   kick, mute, unmute, ban, unban, close (a room)
+
+export function createAdminApi({ profiles, hub, log = (...a) => console.log(...a) }) {
+  return async function adminApi(what, { post = false, body = null, query = new URLSearchParams(), token = null } = {}) {
+    const admin = profiles && await profiles.adminFor(token);
+    if (!admin) return { ok: false, error: 'Admins only' };
+    if (!post && what === 'live') return { ...hub.admin.live(), stats: hub.stats() };
+    if (!post && what === 'players') {
+      const r = await profiles.adminList(query.get('q') || '', 100);
+      const on = new Set([...hub.conns.values()].map((c) => c.profile).filter(Boolean));
+      if (r.ok) r.players = r.players.map((p) => ({ ...p, online: on.has(p.id) }));
+      return r;
+    }
+    if (post && what === 'act') {
+      if (!body || typeof body.action !== 'string') return { ok: false, error: 'Bad request' };
+      const id = typeof body.id === 'string' ? body.id : null;
+      const conn = typeof body.conn === 'string' ? body.conn : null;
+      switch (body.action) {
+        case 'kick': {
+          if (id && id === admin.id) return { ok: false, error: "That's you" };
+          if (!id && !conn) return { ok: false, error: 'Kick who?' };
+          const r = hub.admin.kick({ profile: id, conn });
+          log(`admin: ${admin.name} kicked ${id || conn} (${r.kicked} connection${r.kicked === 1 ? '' : 's'})`);
+          return r;
+        }
+        case 'mute': case 'unmute': case 'ban': case 'unban': {
+          const flags = body.action.endsWith('mute') ? { muted: body.action === 'mute' } : { banned: body.action === 'ban' };
+          const r = await profiles.adminSet(admin, id, flags);
+          if (r.ok) hub.admin.setMod(r.id, { muted: r.muted, banned: r.banned });
+          return r;
+        }
+        case 'close': {
+          const r = hub.admin.closeRoom(body.code);
+          if (r.ok) log(`admin: ${admin.name} closed room ${body.code}`);
+          return r;
+        }
+        default: return { ok: false, error: 'Unknown action' };
+      }
+    }
+    return { ok: false, error: 'Not found' };
+  };
+}

@@ -36,6 +36,11 @@ export function createHub(opts = {}) {
 
   const rooms = new Map();
   const conns = new Map(); // connId → { code, pid, seen, bucket, lastChat, lobby, watch }
+  // Admin moderation, by profile id: muted (no chat, no voice) or banned (blocked from playing).
+  // Filled in when a connection signs in (auth) and when the admin changes it.
+  const mod = new Map();
+  const isMuted = (connId) => { const c = conns.get(connId); return !!(c && c.profile && mod.get(c.profile)?.muted); };
+  const MUTED_NOTE = { t: 'mod', muted: true };
 
   // The open lobby: everyone who's in it, its chat, and the list of open rooms.
   // People here are known by a number, never their player id (that id is their seat key).
@@ -314,6 +319,7 @@ export function createHub(opts = {}) {
     const c = conns.get(connId);
     if (!c) return;
     const id = validPid(pid) ? pid : crypto.randomUUID();
+    if (room.kicked && (room.kicked.has(id) || (c.profile && room.kicked.has(c.profile)))) return reply(connId, rid, { ok: false, error: 'You were removed from that room' });
     let seat = room.players.find((p) => p.id === id);
     if (!seat) {
       if (room.state && room.state.status === 'playing') return reply(connId, rid, { ok: false, error: 'That game already started' });
@@ -370,10 +376,13 @@ export function createHub(opts = {}) {
     // Links this connection (and its seat) to a signed-in profile, so finished games count.
     auth(connId, m) {
       if (!profiles) return reply(connId, m.rid, { ok: false, error: 'Profiles are off' });
-      profiles.idFor(m.token).then((id) => {
+      profiles.idFor(m.token).then(async (id) => {
         const c = conns.get(connId);
         if (!c) return;
         c.profile = id || null;
+        const flags = id && profiles.flagsFor ? await profiles.flagsFor(id) : null;
+        if (flags) mod.set(id, { muted: flags.muted, banned: flags.banned });
+        if (flags && flags.banned) { hangUp(connId, { blocked: true }); return; }
         const room = rooms.get(c.code);
         const seat = room && room.players.find((p) => p.id === c.pid && p.connId === connId);
         if (seat && id && (!room.state || room.state.status !== 'playing' || !seat.profile)) { seat.profile = id; broadcastRoom(room); }
@@ -422,6 +431,7 @@ export function createHub(opts = {}) {
       const c = conns.get(connId);
       const who = lobby.members.get(connId);
       const text = String(m.text || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140);
+      if (who && text && isMuted(connId)) { send(connId, MUTED_NOTE); return; }
       if (!who || !text || now() - (c.lastChat || 0) < 800) return;
       c.lastChat = now();
       const msg = { t: 'lobbyChat', n: who.n, name: who.name, avatar: who.avatar, text, at: now() };
@@ -563,6 +573,7 @@ export function createHub(opts = {}) {
       if (!room) return;
       const seat = c.code ? room.players.find((p) => p.id === c.pid) : null;
       const text = String(m.text || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140);
+      if (text && isMuted(connId)) { send(connId, MUTED_NOTE); return; }
       if ((!seat && !c.watch) || !text || now() - (c.lastChat || 0) < 800) return;
       c.lastChat = now();
       const msg = seat
@@ -619,6 +630,7 @@ export function createHub(opts = {}) {
   }
 
   function voiceSignal(connId, m) {
+    if (isMuted(connId)) { if (m && m.op === 'state' && m.on) send(connId, MUTED_NOTE); return; }
     if (lobby.members.has(connId)) { lobbyVoice(connId, m); return; }
     const found = voiceSeat(connId);
     if (!found) return;
@@ -729,6 +741,103 @@ export function createHub(opts = {}) {
     }
   }
 
+  // ---------------------------------------------------------------- admin tools (server.js checks who's asking)
+
+  // Tell the page why, then hang up. 'bye' stops the page from reconnecting by itself.
+  function hangUp(connId, why) {
+    send(connId, { t: 'bye', ...why });
+    close(connId);
+  }
+
+  const connsOf = (profile) => [...conns].filter(([, c]) => c.profile === profile).map(([id]) => id);
+
+  // Everyone on right now: the lobby and every room.
+  function live() {
+    const nameOf = (c) => (c && c.profile && mod.get(c.profile)) || {};
+    return {
+      ok: true,
+      connections: conns.size,
+      signedIn: [...conns.values()].filter((c) => c.profile).length,
+      lobby: [...lobby.members].map(([id, m]) => {
+        const c = conns.get(id);
+        return { conn: id, name: m.name, profile: (c && c.profile) || null, voice: !!m.voice, muted: !!nameOf(c).muted };
+      }),
+      rooms: [...rooms.values()].map((r) => ({
+        code: r.code, open: r.open !== false, rules: r.rules,
+        status: !r.state ? 'waiting' : r.state.status === 'playing' ? 'playing' : 'over',
+        round: r.state ? r.state.round : 0, watchers: r.watchers ? r.watchers.size : 0,
+        players: r.players.map((p) => ({
+          name: p.name, bot: !!p.isBot, connected: !!p.connected, profile: p.profile || null, conn: p.connId || null,
+          host: p.id === r.hostId, voice: !!p.voice, muted: !!(p.profile && mod.get(p.profile)?.muted),
+        })),
+      })),
+    };
+  }
+
+  // Take a player out: off the lobby and out of their room (they can't rejoin that room),
+  // connection closed. A game in progress carries on; their seat plays itself like anyone away.
+  function kick({ profile = null, conn = null } = {}) {
+    const ids = new Set(conn ? [conn] : []);
+    if (profile) for (const id of connsOf(profile)) ids.add(id);
+    let n = 0;
+    for (const id of ids) {
+      const c = conns.get(id);
+      if (!c) continue;
+      const room = rooms.get(c.code);
+      if (room) {
+        room.kicked = room.kicked || new Set();
+        if (c.pid) room.kicked.add(c.pid);
+        if (c.profile) room.kicked.add(c.profile);
+        if (!room.state || room.state.status !== 'playing') {
+          room.players = room.players.filter((p) => p.id !== c.pid);
+          pickHost(room);
+          if (!room.players.some((p) => !p.isBot && p.connected && p.connId !== id)) closeRoomLater(room);
+          broadcastRoom(room);
+          lobbyDirty();
+        }
+        send(id, { t: 'kicked', admin: true });
+      }
+      hangUp(id, { kicked: true });
+      n++;
+    }
+    return { ok: true, kicked: n };
+  }
+
+  // The admin muted, unmuted, blocked or unblocked a profile.
+  function setMod(profile, flags) {
+    const cur = { ...(mod.get(profile) || { muted: false, banned: false }), ...flags };
+    mod.set(profile, cur);
+    if (cur.banned) { for (const id of connsOf(profile)) hangUp(id, { blocked: true }); return; }
+    for (const id of connsOf(profile)) {
+      send(id, { t: 'mod', muted: !!cur.muted });
+      if (!cur.muted) continue;
+      // off the open mic, and out of voice in their room
+      const me = lobby.members.get(id);
+      if (me && me.voice) { me.voice = false; me.muted = false; lobbyNow(); }
+      const found = voiceSeat(id);
+      if (found && found.seat.voice) { found.seat.voice = false; found.seat.voiceMuted = false; broadcastRoom(found.room); }
+    }
+  }
+
+  // Close a room for everyone in it.
+  function closeRoom(code) {
+    const room = rooms.get(String(code || '').toUpperCase());
+    if (!room) return { ok: false, error: 'No such room' };
+    for (const p of room.players) {
+      if (!p.connId) continue;
+      const c = conns.get(p.connId);
+      if (c) { c.code = null; c.pid = null; }
+      send(p.connId, { t: 'kicked', admin: true, closed: true });
+    }
+    for (const w of room.watchers || []) { const wc = conns.get(w); if (wc) wc.watch = null; send(w, { t: 'kicked', closed: true }); }
+    T.clearTimeout(room.timer);
+    T.clearTimeout(room.closeTimer);
+    rooms.delete(room.code);
+    lobbyDirty();
+    log(`room ${room.code} closed by an admin`);
+    return { ok: true };
+  }
+
   function stats() {
     let players = 0;
     let playing = 0;
@@ -739,5 +848,5 @@ export function createHub(opts = {}) {
     return { rooms: rooms.size, playing, players, connections: conns.size, lobby: lobby.members.size };
   }
 
-  return { connect, message, disconnect, idleSweep, stats, rooms, conns };
+  return { connect, message, disconnect, idleSweep, stats, rooms, conns, admin: { live, kick, setMod, closeRoom } };
 }

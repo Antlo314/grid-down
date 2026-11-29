@@ -380,4 +380,65 @@ console.log('ok  idle connections get hung up');
   console.log('ok  open mic in the lobby: who is on, cap, signals by lobby number');
 }
 
+// ---------------------------------------------------------------- admin: mute, kick, block, close
+{
+  const box = {};
+  const shut = new Set();
+  const flags = { pa: { muted: false, banned: false }, pb: { muted: false, banned: false }, pc: { muted: false, banned: true } };
+  const profiles = { idFor: async (t) => t || null, flagsFor: async (id) => flags[id] || null };
+  const h = createHub({ profiles, send: (id, m) => (box[id] ||= []).push(m), close: (id) => shut.add(id), now: () => clock, timers, log: () => {} });
+  const lastOf = (id, t) => [...(box[id] || [])].reverse().find((m) => m.t === t);
+  let r = 0;
+  const askH = (id, msg) => { const n = ++r; h.message(id, { ...msg, rid: n }); return (box[id] || []).find((m) => m.t === 'reply' && m.rid === n); };
+  const tick = () => new Promise((res) => setImmediate(res));
+  ['m1', 'm2', 'm3'].forEach((id) => h.connect(id));
+  h.message('m1', { t: 'auth', token: 'pa', rid: -2 });
+  h.message('m2', { t: 'auth', token: 'pb', rid: -2 });
+  h.message('m3', { t: 'auth', token: 'pc', rid: -2 });
+  await tick(); await tick();
+  assert.equal(lastOf('m3', 'bye').blocked, true, 'a blocked profile is told why');
+  assert.ok(shut.has('m3') && !shut.has('m1'), 'and hung up on');
+
+  const room = askH('m1', { t: 'create', name: 'Host', pid: 'player-admin-0001' }).code;
+  assert.ok(askH('m2', { t: 'join', code: room, name: 'Loud', pid: 'player-loud-0002' }).ok);
+  h.message('m2', { t: 'chat', text: 'hello' });
+  assert.equal(lastOf('m1', 'chat').text, 'hello');
+  box.m1 = [];
+  h.message('m2', { t: 'voice', op: 'state', on: true });
+  assert.equal(h.rooms.get(room).players[1].voice, true);
+
+  h.admin.setMod('pb', { muted: true });
+  assert.equal(lastOf('m2', 'mod').muted, true, 'the muted player is told');
+  assert.equal(h.rooms.get(room).players[1].voice, false, 'and taken off voice');
+  clock += 2000;
+  h.message('m2', { t: 'chat', text: 'spam' });
+  assert.equal(lastOf('m1', 'chat'), undefined, 'a muted player cannot chat');
+  h.message('m2', { t: 'voice', op: 'state', on: true });
+  assert.equal(h.rooms.get(room).players[1].voice, false, 'or get back on voice');
+
+  const live = h.admin.live();
+  assert.equal(live.rooms.length, 1);
+  assert.deepEqual(live.rooms[0].players.map((p) => [p.profile, p.host, p.muted]), [['pa', true, false], ['pb', false, true]]);
+
+  assert.equal(h.admin.kick({ profile: 'pb' }).kicked, 1);
+  assert.equal(lastOf('m2', 'kicked').admin, true);
+  assert.ok(shut.has('m2'), 'kicked player is hung up on');
+  h.disconnect('m2');
+  assert.equal(h.rooms.get(room).players.length, 1, 'and off the seat list');
+  h.connect('m2b');
+  h.message('m2b', { t: 'auth', token: 'pb', rid: -2 });
+  await tick(); await tick();
+  const back = askH('m2b', { t: 'join', code: room, name: 'Loud', pid: 'player-new-0003' });
+  assert.equal(back.ok, false, 'a kicked profile cannot rejoin that room, even with a new player id');
+
+  assert.ok(h.admin.closeRoom(room).ok);
+  assert.equal(lastOf('m1', 'kicked').closed, true);
+  assert.equal(h.rooms.has(room), false, 'closing a room removes it');
+
+  h.admin.setMod('pa', { banned: true });
+  assert.equal(lastOf('m1', 'bye').blocked, true);
+  assert.ok(shut.has('m1'), 'blocking hangs up on them right away');
+  console.log('ok  admin: mute stops chat and voice, kick sticks to the room, block hangs up, close room');
+}
+
 console.log('all hub checks passed');

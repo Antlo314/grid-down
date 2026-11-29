@@ -86,3 +86,11 @@ Pass & play seats have no face picker yet; they show initials.
 - Online builds: nobody plays until they sign in (Google or name + PIN). `walled()` in main.js; play buttons are swapped for the sign-in card and `NEED_SIGNIN` actions are blocked.
 - While /api/p/status is loading the card says "Connecting to the city…" (Cloud Run cold start). If the server keeps no profiles (S.pro false), there's no wall.
 - Privacy page (lumenlabsatl.com/privacy, Lumen repo app/privacy/page.js) has a Grid Down section.
+
+## Admin tools and Download button (Nov 29)
+- Admin = a Google sign-in whose verified email is in `ADMIN_EMAILS` (comma-separated env var on Cloud Run; set to Ant's Lumen Labs Gmail). PIN-only profiles are never admin. The server checks on every admin call (`profiles.adminFor`); the `admin` flag kept in the browser only shows the button.
+- Home → **Admin tools**: "Online now" (lobby + every room, who's host/away/on mic) and "All players" (search by name or email, games, rating, last seen). Buttons: Mute/Unmute, Kick, Block/Unblock, Close room. Kick, Block and Close take two taps.
+- Mute: no chat (room or lobby) and no voice; they're told. Kick: out of their room or the lobby, connection closed, and they can't rejoin that room. Block: signed out everywhere, can't sign in until unblocked. Admins can't be muted or blocked. Flags are `muted`/`banned` columns on gd_profiles (added on start-up).
+- Code: server/admin.js (API at /api/p/admin/live|players|act), hub.admin (live, kick, setMod, closeRoom), public/js/ui/admin.js (the screen). Tests in test-hub.js and test-profiles.js.
+- Download the app: button under the home card. Greyed out "Coming soon" for everyone else. For the admin it installs the game as an app (manifest.webmanifest + sw.js, added to the page only for the admin), or shows Add to Home Screen steps (iPhone has no install prompt). sw.js is network-first, so new versions show right away. To open it to everyone later: drop the `isAdmin()` checks in `downloadBtn`, `installOn` and `installApp`.
+- The Neon queries for mute/block/player list only run live; memory-store tests cover the logic.

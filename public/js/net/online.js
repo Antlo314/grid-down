@@ -207,6 +207,11 @@ export class Online {
         break;
       case 'bye':
         this.idle = true;
+        // an admin took this player out or blocked them: don't reconnect by itself
+        if (msg.blocked || msg.kicked) { this.closed = true; this.emit('removed', msg); }
+        break;
+      case 'mod':
+        this.emit('mod', msg);
         break;
       default:
         break;

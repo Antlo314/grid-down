@@ -1,0 +1,16 @@
+{
+  "name": "Grid Down",
+  "short_name": "Grid Down",
+  "description": "The power's out across the city. Build routes and camps, trade, survive the Raiders, and get the grid back on.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07080b",
+  "theme_color": "#07080b",
+  "icons": [
+    { "src": "assets/ui/app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/ui/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

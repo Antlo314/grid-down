@@ -57,7 +57,15 @@ export function memoryStore() {
       byId.set(p.id, copy(p));
       return true;
     },
-    async save(p) { if (byId.has(p.id)) byId.set(p.id, copy(p)); },
+    // save() never touches the moderation flags; only setMod() does (so a game finishing at the
+    // same moment can't undo a mute or a block).
+    async save(p) { const old = byId.get(p.id); if (old) byId.set(p.id, { ...copy(p), muted: !!old.muted, banned: !!old.banned }); },
+    async setMod(id, { muted, banned }) { const p = byId.get(id); if (!p) return false; if (muted !== undefined) p.muted = !!muted; if (banned !== undefined) p.banned = !!banned; return true; },
+    async list({ q = '', limit = 100 } = {}) {
+      const k = q.toLowerCase();
+      return [...byId.values()].filter((p) => !k || p.key.includes(k) || String(p.email || '').toLowerCase().includes(k))
+        .sort((a, b) => b.seen - a.seen).slice(0, limit).map(copy);
+    },
     async top(limit) {
       return [...byId.values()].filter((p) => p.games > 0)
         .sort((a, b) => b.rating - a.rating || b.wins - a.wins || a.created - b.created)
@@ -88,6 +96,8 @@ export async function neonStore(url, { log = console.log } = {}) {
   await sql.query('alter table gd_profiles add column if not exists google text');
   await sql.query('alter table gd_profiles add column if not exists email text');
   await sql.query('alter table gd_profiles add column if not exists news boolean not null default false');
+  await sql.query('alter table gd_profiles add column if not exists muted boolean not null default false');
+  await sql.query('alter table gd_profiles add column if not exists banned boolean not null default false');
   await sql.query('create unique index if not exists gd_profiles_google on gd_profiles (google) where google is not null');
   await sql.query('create index if not exists gd_profiles_rank on gd_profiles (rating desc, wins desc, created)');
   await sql.query('create table if not exists gd_sessions (token text primary key, profile text not null, created bigint not null)');
@@ -96,6 +106,7 @@ export async function neonStore(url, { log = console.log } = {}) {
   log('profiles: using Neon');
   const row = (r) => (r ? {
     id: r.id, name: r.name, key: r.name_key, pin: r.pin, google: r.google || null, email: r.email || null, news: !!r.news, avatar: r.avatar ? JSON.parse(r.avatar) : null,
+    muted: !!r.muted, banned: !!r.banned,
     created: Number(r.created), seen: Number(r.seen), rating: r.rating, games: r.games, wins: r.wins, data: r.data || {},
   } : null);
   return {
@@ -120,6 +131,15 @@ export async function neonStore(url, { log = console.log } = {}) {
     async top(limit) {
       return (await sql.query('select * from gd_profiles where games > 0 order by rating desc, wins desc, created asc limit $1', [limit])).map(row);
     },
+    async setMod(id, { muted, banned }) {
+      const r = await sql.query('update gd_profiles set muted = coalesce($2, muted), banned = coalesce($3, banned) where id = $1 returning id',
+        [id, muted === undefined ? null : !!muted, banned === undefined ? null : !!banned]);
+      return r.length > 0;
+    },
+    async list({ q = '', limit = 100 } = {}) {
+      const k = `%${q.toLowerCase().replace(/[%_\\]/g, '')}%`;
+      return (await sql.query('select * from gd_profiles where name_key like $1 or lower(coalesce(email, \'\')) like $1 order by seen desc limit $2', [k, limit])).map(row);
+    },
     async rankOf(p) {
       if (!p.games) return null;
       const r = await sql.query(
@@ -141,7 +161,12 @@ export async function neonStore(url, { log = console.log } = {}) {
 
 // ---------------------------------------------------------------- service
 
-export function createProfiles({ store = memoryStore(), now = () => Date.now(), log = console.log } = {}) {
+// adminEmails: Google emails (verified by Google) whose profiles get the admin tools. Set with the
+// ADMIN_EMAILS env var on the server, never in the code.
+export function createProfiles({ store = memoryStore(), now = () => Date.now(), log = console.log, adminEmails = [] } = {}) {
+  const ADMINS = new Set([].concat(adminEmails).map((e) => String(e || '').trim().toLowerCase()).filter(Boolean));
+  const isAdmin = (p) => !!(p && p.google && p.email && ADMINS.has(String(p.email).toLowerCase()));
+  const BLOCKED = 'This profile has been blocked';
   const fails = new Map(); // name key → { n, until }
   const cache = new Map(); // token hash → profile id (saves a lookup per reconnect)
 
@@ -183,7 +208,7 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     if (badges) p.data.badges = mergeBadges(p.data.badges, badges);
     if (!(await store.insert(p))) return fail('That name is taken. Sign in, or pick another name.');
     log(`profiles: new profile ${clean}`);
-    return { ok: true, token: await session(p), profile: await card(p) };
+    return { ok: true, token: await session(p), profile: await card(p), admin: isAdmin(p) };
   }
 
   async function signin(name, pin) {
@@ -198,9 +223,10 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
       return fail(p ? 'Wrong PIN' : 'No profile with that name');
     }
     fails.delete(key);
+    if (p.banned) return fail(BLOCKED);
     p.seen = now();
     await store.save(p);
-    return { ok: true, token: await session(p), profile: await card(p) };
+    return { ok: true, token: await session(p), profile: await card(p), admin: isAdmin(p) };
   }
 
   async function idFor(token) {
@@ -216,7 +242,8 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     const id = await idFor(token);
     const p = id && await store.byId(id);
     if (!p) return fail('Signed out', { signedOut: true });
-    return { ok: true, profile: { ...(await card(p)), google: !!p.google, pin: !!p.pin, email: p.email || null, news: !!p.news } };
+    if (p.banned) return fail(BLOCKED, { signedOut: true, blocked: true });
+    return { ok: true, admin: isAdmin(p), profile: { ...(await card(p)), google: !!p.google, pin: !!p.pin, email: p.email || null, news: !!p.news } };
   }
 
   // "Continue with Google", after server/google.js has checked the token (g = { sub, name }).
@@ -229,19 +256,21 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     const touch = (p) => { if (g.email) p.email = g.email; if (news) p.news = true; p.seen = now(); };
     const known = await store.byGoogle(g.sub);
     if (known) {
+      if (known.banned) return fail(BLOCKED);
       touch(known);
       await store.save(known);
-      return { ok: true, token: await session(known), profile: await card(known) };
+      return { ok: true, token: await session(known), profile: await card(known), admin: isAdmin(known) };
     }
     const id = token ? await idFor(token) : null;
     const mine = id && await store.byId(id);
     if (mine) {
+      if (mine.banned) return fail(BLOCKED);
       if (mine.google) return fail('This profile is already linked to another Google account');
       mine.google = g.sub;
       touch(mine);
       await store.save(mine);
       log(`profiles: ${mine.name} linked Google`);
-      return { ok: true, linked: true, token: await session(mine), profile: await card(mine) };
+      return { ok: true, linked: true, token: await session(mine), profile: await card(mine), admin: isAdmin(mine) };
     }
     if (!cleanProfileName(name)) return { ok: false, needName: true, suggest: cleanProfileName(g.name).split(' ')[0] || '' };
     return signup(name, '', { avatar, badges, google: g.sub, email: g.email || null, news });
@@ -330,7 +359,49 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     return out;
   }
 
-  return { kind: store.kind, signup, signin, signout, me, google, idFor, view, leaders, saveBadges, recordGame };
+  // ---- admin tools (only for a profile whose verified Google email is in ADMIN_EMAILS)
+
+  async function adminFor(token) {
+    const id = await idFor(token);
+    const p = id && await store.byId(id);
+    return isAdmin(p) ? p : null;
+  }
+
+  // What the hub needs to know about a player: muted (no chat or voice) or blocked (can't play).
+  async function flagsFor(id) {
+    const p = id && await store.byId(id);
+    return p ? { muted: !!p.muted, banned: !!p.banned, name: p.name } : null;
+  }
+
+  // Players, most recently seen first. The admin sees emails; nobody else ever does.
+  async function adminList(q = '', limit = 100) {
+    const find = String(q || '').replace(/[ -<>]/g, '').trim().slice(0, 60).toLowerCase(); // a name or an email
+    const list = await store.list({ q: find, limit: Math.min(300, Math.max(1, limit | 0)) });
+    return {
+      ok: true,
+      total: await store.count(),
+      players: list.map((p) => ({
+        id: p.id, name: p.name, avatar: p.avatar || null, email: p.email || null, google: !!p.google, news: !!p.news,
+        created: p.created, seen: p.seen, rating: p.rating, games: p.games, wins: p.wins,
+        muted: !!p.muted, banned: !!p.banned, admin: isAdmin(p),
+      })),
+    };
+  }
+
+  // flags: { muted?, banned? }. An admin can't mute or block themselves or another admin.
+  async function adminSet(admin, id, flags) {
+    const p = id && await store.byId(id);
+    if (!p) return fail('No such player');
+    if (isAdmin(p)) return fail("Admins can't be muted or blocked");
+    const f = {};
+    if (flags.muted !== undefined) f.muted = !!flags.muted;
+    if (flags.banned !== undefined) f.banned = !!flags.banned;
+    await store.setMod(p.id, f);
+    log(`profiles: ${admin.name} set ${p.name} ${JSON.stringify(f)}`);
+    return { ok: true, id: p.id, name: p.name, muted: f.muted ?? !!p.muted, banned: f.banned ?? !!p.banned };
+  }
+
+  return { kind: store.kind, signup, signin, signout, me, google, idFor, view, leaders, saveBadges, recordGame, adminFor, flagsFor, adminList, adminSet, isAdmin };
 }
 
 export function mergeBadges(a, b) {

@@ -16,7 +16,8 @@ import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
 import { playIntro, shouldAutoPlay } from './ui/intro.js';
 import { gameAwards, recordGame, record, BADGES, GAME_AWARDS, mergeRecord, badgeSummary } from './ui/awards.js';
-import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profileStatus, googleSignIn } from './net/account.js';
+import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profileStatus, googleSignIn, isAdmin, adminLive, adminPlayers, adminAct } from './net/account.js';
+import { adminPanelHTML } from './ui/admin.js';
 import { mountGoogleButton } from './net/google-button.js';
 import {
   attachVoice, detachVoice, onVoice, joinVoice, leaveVoice, setVoiceMuted, setVoiceVolume,
@@ -150,6 +151,7 @@ function renderHome() {
     </div>` : `<div class="card">
       ${store.get('gd.tour') !== 'done' ? `<button class="btn tour-new" data-act="tour-start">${icon('dice')}<span><b>New here? Start with the walkthrough.</b><small>2 minutes on a practice board: rolls, building, trading, the Raiders. Everyone who skips it gets lost.</small></span></button>` : ''}
       ${acctStrip()}
+      ${isAdmin() ? `<button class="btn admin-btn" data-act="admin">${icon('shield', 'line')} Admin tools<small>Players, kick, mute, block</small></button>` : ''}
       ${account() && S.pro ? `<input id="name" type="hidden" value="${esc(account().name)}">` : `<label class="field"><span>Your crew name</span><input id="name" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Eastside" value="${esc(name)}"></label>`}
       <div class="field"><span>Your face</span><div class="faces" role="radiogroup" aria-label="Your face">${CREWS.map((c) => `<button class="face-pick${myAvatar() === c ? ' on' : ''}" data-act="pick-face" data-c="${c}" role="radio" aria-checked="${myAvatar() === c}" aria-label="${c}" style="background-image:url(${crewUrl(c)})"></button>`).join('')}</div></div>
       ${invite ? `<button class="btn primary big" data-act="join-invite">${icon('wifi')} Join room ${esc(INVITE)}</button>` : ''}
@@ -165,6 +167,7 @@ function renderHome() {
       </div>
       ${saved ? `<button class="btn ghost" data-act="resume">${icon('back')} Resume your ${saved.hotseat ? 'pass &amp; play' : 'practice'} game${saved.state.rules && saved.state.rules !== 'base' ? ` (${esc(getRules(saved.state.rules).short)})` : ''} · round ${saved.state.round || 1}</button>` : ''}
     </div>`}
+    ${downloadBtn()}
     <div class="home-links">
       <button class="link" data-act="rules">${icon('info')} How to play</button>
       <button class="link tour-link" data-act="tour-start">${icon('dice')} Walkthrough</button>
@@ -367,6 +370,10 @@ function renderHomePanel() {
     body = profilePanel();
   } else if (S.panel === 'leaders') {
     body = leadersPanel();
+  } else if (S.panel === 'admin') {
+    body = adminPanelHTML(S.adm || {}, account() && account().id, (p) => faceHTML(p));
+  } else if (S.panel === 'install') {
+    body = installPanel();
   } else if (S.panel === 'sound') {
     body = `<h2>Sound &amp; music</h2><p class="muted">Saved on this device.</p>${soundControls()}${voiceSettingsBlock()}`;
   }
@@ -543,10 +550,12 @@ function wireOnline(o) {
     o.on('reset', () => { if (S.session === o) { toast('That table is setting up a new game'); exitToStreet(); } });
     o.on('chat', (m) => onGameChat(o, m));
     o.on('status', (up) => netBar(!up));
-    o.on('kicked', () => { if (S.session === o) { toast('That game closed or went private'); exitToStreet(); } });
+    o.on('kicked', (m) => { if (S.session === o) { toast(m && m.admin ? 'An admin closed that game' : 'That game closed or went private'); exitToStreet(); } });
     o.on('lost', () => { if (S.session === o) { toast('That game is over', 'error'); exitToStreet(); } });
+    wireMod(o);
     return;
   }
+  wireMod(o);
   attachVoice(o);
   watchVoice(() => S.session === o);
   o.on('room', () => {
@@ -565,7 +574,11 @@ function wireOnline(o) {
     netBar(!up);
     if (up) toast('Back online');
   });
-  o.on('kicked', () => { toast('The host took you out of the room', 'error'); exitToHome(); });
+  o.on('kicked', (m) => {
+    if (S.session !== o) return;
+    toast(!(m && m.admin) ? 'The host took you out of the room' : m.closed ? 'An admin closed that room' : 'An admin took you out of the room', 'error');
+    exitToHome();
+  });
   o.on('lost', () => { toast('That room closed', 'error'); exitToHome(); });
 }
 
@@ -603,6 +616,146 @@ function onGameChat(o, m) {
   if (S.screen === 'game') { renderTicker(SHOW.shown || view()); if (G.sheet && G.sheet.type === 'log') renderSheet(SHOW.shown || view()); }
 }
 
+// ================================================================== ADMIN
+// Messages the server sends when an admin acts on this player.
+let modToldAt = 0;
+function wireMod(o) {
+  o.on('mod', (m) => {
+    if (S.session !== o && S.street !== o) return;
+    if (m.muted && voiceSnapshot().joined) leaveVoice();
+    if (Date.now() - modToldAt < 4000) return;
+    modToldAt = Date.now();
+    toast(m.muted ? 'An admin muted you. Chat and voice are off for now.' : 'An admin unmuted you. You can chat and talk again.', m.muted ? 'error' : '');
+  });
+  o.on('removed', (m) => {
+    if (m.blocked) { blockedOut(); return; }
+    if (S.street === o) { toast('An admin took you out of the lobby', 'error'); leaveStreet(); renderHome(); }
+    else if (S.session === o && S.screen !== 'home') exitToHome();
+  });
+}
+
+// An admin blocked this profile: off every connection, signed out, back to the sign-in wall.
+let blockedAt = 0;
+function blockedOut() {
+  if (Date.now() - blockedAt < 3000) return;
+  blockedAt = Date.now();
+  stopPresent();
+  leaveStreet();
+  leaveSession();
+  if (B3.board) B3.board.unmount();
+  signout().finally(() => { renderHome(); toast('This profile has been blocked', 'error'); });
+}
+
+// Redraw the admin sheet in place (keeps its scroll spot; no slide-in again).
+function adminRender() {
+  const sheet = document.querySelector('#home-sheet .sheet');
+  if (S.panel !== 'admin' || !sheet || !sheet.querySelector('.adm-tabs')) { renderHomePanel(); return; }
+  const top = sheet.scrollTop;
+  sheet.innerHTML = `<button class="iconbtn sheet-x" data-act="close-panel" aria-label="Close">${icon('x')}</button>${adminPanelHTML(S.adm || {}, account() && account().id, (p) => faceHTML(p))}`;
+  sheet.scrollTop = top;
+}
+
+// The admin screen's data. Each tab loads when it opens; Refresh loads it again.
+async function adminLoad() {
+  const st = S.adm;
+  if (!st) return;
+  st.error = '';
+  const tab = st.tab;
+  const r = tab === 'players' ? await adminPlayers(st.q || '') : await adminLive();
+  if (S.adm !== st || st.tab !== tab || S.panel !== 'admin') return;
+  if (!r.ok) st.error = r.error || "Couldn't load that";
+  else if (tab === 'players') st.players = r;
+  else st.live = r;
+  adminRender();
+}
+
+const ADM_DONE = { kick: 'Kicked', mute: 'Muted', unmute: 'Unmuted', ban: 'Blocked', unban: 'Unblocked', close: 'Room closed' };
+const ADM_TWO_TAP = new Set(['kick', 'ban', 'close']);
+let admArmTimer = null;
+async function adminDo(el) {
+  const st = S.adm;
+  if (!st || st.busy) return;
+  const a = el.dataset.a;
+  const target = { id: el.dataset.id || undefined, conn: el.dataset.conn || undefined, code: el.dataset.code || undefined };
+  const key = `${a}:${target.id || target.conn || target.code || ''}`;
+  clearTimeout(admArmTimer);
+  if (ADM_TWO_TAP.has(a) && st.arm !== key) {
+    st.arm = key;
+    adminRender();
+    toast(`Tap again to ${{ kick: 'kick them', ban: 'block them', close: 'close the room' }[a]}`);
+    admArmTimer = setTimeout(() => { if (S.adm === st && st.arm === key) { st.arm = null; adminRender(); } }, 4000);
+    return;
+  }
+  st.arm = null;
+  st.busy = true;
+  adminRender();
+  const r = await adminAct(a, target);
+  st.busy = false;
+  if (S.adm !== st) return;
+  if (!r.ok) toast(esc(r.error || "That didn't work"), 'error');
+  else toast(a === 'kick' && !r.kicked ? 'They had already left' : `${ADM_DONE[a] || 'Done'}${r.name ? `: ${esc(r.name)}` : ''}`);
+  await adminLoad();
+}
+
+// ================================================================== DOWNLOAD THE APP
+// The game installs as an app (manifest.webmanifest + sw.js). Only the admin can install it
+// for now: everyone else sees the button greyed out, and their page has no manifest or worker.
+const INSTALL = { prompt: null, on: false };
+const inApp = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); INSTALL.prompt = e; });
+window.addEventListener('appinstalled', () => { INSTALL.prompt = null; toast('Grid Down is on your home screen'); });
+
+function installOn() {
+  if (INSTALL.on || !isAdmin()) return;
+  INSTALL.on = true;
+  if (!document.querySelector('link[rel="manifest"]')) {
+    const l = document.createElement('link');
+    l.rel = 'manifest';
+    l.href = 'manifest.webmanifest';
+    document.head.appendChild(l);
+  }
+  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+function downloadBtn() {
+  const on = isAdmin();
+  if (on && inApp()) return '';
+  return `<button class="btn dl${on ? '' : ' soon'}" data-act="download" ${on ? '' : 'disabled aria-disabled="true"'}>${icon('download')}<span><b>Download the app</b><small>${on ? 'Put Grid Down on your home screen' : 'Coming soon'}</small></span></button>`;
+}
+
+async function installApp() {
+  if (!isAdmin()) return;
+  installOn();
+  if (inApp()) { toast("You're already in the app"); return; }
+  if (INSTALL.prompt) {
+    const p = INSTALL.prompt;
+    INSTALL.prompt = null;
+    try {
+      await p.prompt();
+      const c = await p.userChoice;
+      if (c && c.outcome === 'accepted') toast('Installing Grid Down…');
+    } catch { /* closed */ }
+    return;
+  }
+  S.panel = 'install';
+  renderHomePanel();
+}
+
+function installPanel() {
+  const ios = isIOS();
+  const steps = [
+    ['On iPhone or iPad (Safari)', 'Tap the <b>Share</b> button (the square with an arrow), then <b>Add to Home Screen</b>.'],
+    ['On Android (Chrome)', 'Tap <b>⋮</b> at the top right, then <b>Install app</b> or <b>Add to Home screen</b>.'],
+    ['On a computer (Chrome or Edge)', 'Click the install icon at the right end of the address bar, or <b>⋮</b> then <b>Install Grid Down</b>.'],
+  ];
+  if (!ios) steps.push(steps.shift());
+  return `<h2>Download the app</h2>
+    <p class="muted">Grid Down goes on your home screen like any app: full screen, its own icon, no browser bar.</p>
+    <ol class="dl-steps">${steps.map(([t, d]) => `<li><b>${t}</b><span>${d}</span></li>`).join('')}</ol>
+    <p class="muted small">If your browser doesn't show Install yet, wait a few seconds after the page loads and try again.</p>`;
+}
+
 // From watching a game back to the open lobby.
 function exitToStreet() {
   stopPresent();
@@ -628,6 +781,7 @@ async function enterStreet() {
   S.street = o;
   attachVoice(o, { lobby: true });
   watchVoice(() => S.street === o);
+  wireMod(o);
   renderStreet();
   o.on('lobby', () => { if (S.street === o && S.screen === 'street') updateStreet(); });
   o.on('lobbychat', (m) => {
@@ -2729,6 +2883,7 @@ function acctDone(r, msg) {
   sfx.bonus && sfx.bonus(1);
   toast(msg);
   S.prof = { data: r.profile, own: true };
+  installOn();
   renderHome();
   if (wall) {
     // A player who has never finished an online game gets the walkthrough straight away, once per
@@ -3233,6 +3388,12 @@ const ACTIONS = {
   'voice-pop': (el) => openVoicePop(el.dataset.id),
   'voice-pop-close': () => closeVoicePop(),
   'sound-panel': () => { S.panel = 'sound'; renderHomePanel(); },
+  admin: () => { if (!isAdmin()) return; S.adm = { tab: 'live' }; S.panel = 'admin'; renderHomePanel(); adminLoad(); },
+  'adm-tab': (el) => { if (!S.adm) return; S.adm.tab = el.dataset.t; S.adm.arm = null; adminRender(); adminLoad(); },
+  'adm-refresh': () => adminLoad(),
+  'adm-search': () => { if (!S.adm) return; S.adm.q = ($('adm-q')?.value || '').trim(); S.adm.players = null; adminRender(); adminLoad(); },
+  'adm-act': (el) => adminDo(el),
+  download: () => installApp(),
   'awards-panel': () => { S.panel = 'awards'; renderHomePanel(); },
   'acct-open': (el) => { S.acct = { mode: el.dataset.m || 'signup', busy: false, error: '' }; S.panel = 'account'; renderHomePanel(); setTimeout(() => $('acct-name')?.focus(), 50); },
   'acct-mode': (el) => { S.acct = { mode: el.dataset.m, busy: false, error: '' }; acctRender(); },
@@ -3341,6 +3502,11 @@ document.addEventListener('submit', (e) => {
   if (e.target.closest('[data-form="acct"]')) {
     e.preventDefault();
     acctSubmit();
+    return;
+  }
+  if (e.target.closest('[data-form="adm-search"]')) {
+    e.preventDefault();
+    ACTIONS['adm-search']();
     return;
   }
   if (e.target.closest('[data-form="lobbychat"]')) {
@@ -3705,7 +3871,7 @@ window.addEventListener('resize', () => { if (TOUR.on) tourLayout(); });
 
 // The walkthrough's pictures are taken by scripts/tour-shots.js, which drives the game from
 // outside. Nothing else uses this, and it's only there with ?shots in the address.
-if (params.has('shots')) window.__gd = { B3, S, TOUR, SHOW, sess, paint, tourGo, openSheet, get G() { return G; } };
+if (params.has('shots')) window.__gd = { B3, S, TOUR, SHOW, sess, paint, tourGo, openSheet, renderHome, get G() { return G; } };
 
 // ================================================================== start
 
@@ -3727,7 +3893,21 @@ function thanksToast() {
 function boot() {
   renderHome();
   // Profiles show once the game server says it keeps them.
-  if (ONLINE_OK) profileStatus().then((st) => { S.pro = !!st.ok; S.google = (st.ok && st.google) || null; if (S.screen === 'home' && !S.panel) renderHome(); });
+  if (ONLINE_OK) profileStatus().then((st) => {
+    S.pro = !!st.ok;
+    S.google = (st.ok && st.google) || null;
+    if (S.screen === 'home' && !S.panel) renderHome();
+    // signed in already: check the profile is still good (and whether it's the admin's)
+    if (S.pro && account()) {
+      const was = isAdmin();
+      myProfile().then((r) => {
+        if (r.blocked) toast('This profile has been blocked', 'error');
+        if ((r.signedOut || isAdmin() !== was) && S.screen === 'home' && !S.panel) renderHome();
+        installOn();
+      });
+    }
+  });
+  installOn();
   // First visit (invite links too): the opening cutscene, then the walkthrough offer. ?intro=0 skips it for dev.
   // a first visit gets the walkthrough offer once on the home screen (and again before their first game)
   const firstOffer = () => { if (!store.get(TOUR_KEY) && !INVITE && S.screen === 'home' && !walled()) { store.set(TOUR_KEY, 'offered'); tourOffer(); } };

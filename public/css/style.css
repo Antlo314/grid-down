@@ -1536,3 +1536,50 @@ body:not(.tour-on) .game.big-board .rcard b { font-size: 19px; background: none;
   .actions { grid-area: actions; padding: 4px 0 6px; gap: 4px; }
   .btn.act, .btn.roll { min-height: 44px; }
 }
+
+/* ---- admin tools (home → Admin, admin Google account only) ---- */
+.btn.admin-btn { width: 100%; justify-content: flex-start; border-color: rgba(120, 190, 255, .45); background: rgba(80, 150, 255, .1); color: #cfe6ff; }
+.btn.admin-btn small { margin-left: auto; font-size: 12px; font-weight: 600; color: #9fb8d6; }
+.adm-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.adm-tabs .ic { width: 18px; height: 18px; }
+.adm-body { display: flex; flex-direction: column; gap: 6px; }
+.adm-body .label { margin-bottom: 2px; }
+.adm-row, .adm-player { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); min-height: 48px; }
+.adm-who { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 120px; flex: 1; }
+.adm-who b, .adm-info b { overflow-wrap: break-word; min-width: 0; }
+.adm-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
+.adm-btn { min-height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .05); color: var(--text); font-weight: 700; font-size: 13px; cursor: pointer; }
+.adm-btn.danger { border-color: rgba(255, 110, 110, .45); color: #ffb3b3; }
+.adm-btn.armed { background: #c93a3a; border-color: #ff7a7a; color: #fff; }
+.adm-btn:disabled { opacity: .5; }
+.adm-tag { display: inline-block; padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 700; background: rgba(255, 255, 255, .08); color: #c5ccd6; }
+.adm-tag.warn { background: rgba(255, 176, 32, .18); color: var(--amber); }
+.adm-tag.bad { background: rgba(255, 90, 90, .2); color: #ff9a9a; }
+.adm-tag.on { background: rgba(80, 220, 140, .18); color: #8ff0b8; }
+.adm-tag.you { background: rgba(80, 150, 255, .18); color: #a9d0ff; }
+.adm-room { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(0, 0, 0, .18); }
+.adm-room-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 2px 4px; }
+.adm-room-head .mono { font-size: 16px; letter-spacing: .08em; color: var(--amber); }
+.adm-room-head .adm-btn { margin-left: auto; }
+.adm-player { align-items: flex-start; flex-wrap: wrap; }
+.adm-player.banned { opacity: .75; border-color: rgba(255, 90, 90, .35); }
+.adm-player .face-av { flex: none; }
+.adm-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 160px; }
+.adm-line { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.adm-info small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.adm-player .adm-btns { width: 100%; justify-content: flex-start; padding-left: 46px; }
+.adm-search { display: flex; gap: 6px; }
+.adm-search input { flex: 1; min-width: 0; height: 46px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(0, 0, 0, .25); color: var(--text); padding: 0 12px; font-size: 16px; }
+.adm-search .btn { flex: none; width: 46px; padding: 0; }
+.adm-help { margin-top: 10px; }
+
+/* ---- Download the app (on for the admin, greyed out for everyone else) ---- */
+.btn.dl { width: 100%; justify-content: flex-start; gap: 12px; padding: 10px 14px; text-align: left; border-color: rgba(80, 220, 140, .45); background: rgba(80, 220, 140, .09); color: #d6ffe8; }
+.btn.dl > .ic { width: 24px; height: 24px; flex: none; color: #8ff0b8; }
+.btn.dl span { display: flex; flex-direction: column; gap: 2px; }
+.btn.dl b { font-size: 15px; }
+.btn.dl small { font-size: 12px; font-weight: 600; color: #a8cdb8; }
+.btn.dl.soon, .btn.dl:disabled { opacity: .55; filter: grayscale(1); cursor: not-allowed; }
+.dl-steps { margin: 6px 0 10px; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+.dl-steps li > b { display: block; margin-bottom: 2px; }
+.dl-steps li span { color: #d9dee6; font-size: 14px; line-height: 1.45; }
