@@ -73,6 +73,8 @@ export function noteSupporter(on) {
   const a = account();
   if (a) keep({ ...a, supporter: !!on });
 }
+export const adminStats = () => call('admin/stats', { auth: true });
+export const adminExport = () => call('admin/export', { auth: true });
 export const adminLive = () => call('admin/live', { auth: true });
 export const adminPlayers = (q = '') => call(`admin/players?q=${encodeURIComponent(q)}`, { auth: true });
 // action: kick | mute | unmute | ban | unban | supporter | unsupporter | close.
@@ -87,6 +89,8 @@ let statusP = null;
 export const profileStatus = () => (statusP ||= call('status'));
 export const player = (name) => call(`player?name=${encodeURIComponent(name)}`);
 export const pushBadges = (badges) => (account() ? call('badges', { body: { badges }, auth: true }) : Promise.resolve({ ok: false }));
+// A minute played (main.js sends it once a minute while the game is open and in use).
+export const pingPlay = () => (account() ? call('ping', { body: {}, auth: true }) : Promise.resolve({ ok: false }));
 
 // After an online game: the server's new numbers.
 export function noteRecord(r) {

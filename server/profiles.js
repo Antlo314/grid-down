@@ -46,6 +46,8 @@ export function memoryStore() {
   const byId = new Map();
   const sessions = new Map();
   const games = [];
+  let gamesTotal = 0;
+  const days = new Map(); // 'YYYY-MM-DD|profile id' → seconds played that day
   const copy = (p) => (p ? JSON.parse(JSON.stringify(p)) : null);
   return {
     kind: 'memory',
@@ -57,9 +59,9 @@ export function memoryStore() {
       byId.set(p.id, copy(p));
       return true;
     },
-    // save() never touches the moderation flags; only setMod() does (so a game finishing at the
-    // same moment can't undo a mute or a block).
-    async save(p) { const old = byId.get(p.id); if (old) byId.set(p.id, { ...copy(p), muted: !!old.muted, banned: !!old.banned, supporter: !!old.supporter }); },
+    // save() never touches the moderation flags or the playtime; only setMod() and play() do (so a
+    // game finishing at the same moment can't undo a mute or a block, or lose minutes played).
+    async save(p) { const old = byId.get(p.id); if (old) byId.set(p.id, { ...copy(p), muted: !!old.muted, banned: !!old.banned, supporter: !!old.supporter, played: old.played || 0 }); },
     async setMod(id, { muted, banned, supporter }) {
       const p = byId.get(id);
       if (!p) return false;
@@ -88,7 +90,45 @@ export function memoryStore() {
     async addSession(hash, id, t) { sessions.set(hash, { id, t }); },
     async session(hash) { const s = sessions.get(hash); return s ? s.id : null; },
     async dropSession(hash) { sessions.delete(hash); },
-    async addGame(g) { games.push(g); if (games.length > 500) games.shift(); },
+    async addGame(g) { games.push(g); gamesTotal++; if (games.length > 500) games.shift(); },
+    // rows: [{ id, day, secs, t }], one per profile per day (createProfiles adds them up between saves)
+    async play(rows) {
+      for (const r of rows) {
+        const p = byId.get(r.id);
+        if (!p) continue;
+        p.played = (p.played || 0) + r.secs;
+        p.seen = Math.max(p.seen, r.t);
+        const k = `${r.day}|${r.id}`;
+        days.set(k, (days.get(k) || 0) + r.secs);
+      }
+    },
+    async stats({ since, fromDay, weekDay }) {
+      const all = [...byId.values()];
+      const n = (f) => all.filter(f).length;
+      const perDay = new Map();
+      const week = new Set();
+      for (const [k, secs] of days) {
+        const [day, id] = k.split('|');
+        if (day >= weekDay) week.add(id);
+        if (day < fromDay) continue;
+        const d = perDay.get(day) || { day, players: 0, secs: 0 };
+        d.players++;
+        d.secs += secs;
+        perDay.set(day, d);
+      }
+      return {
+        totals: {
+          total: all.length, google: n((p) => p.google), pin: n((p) => p.pin), emails: n((p) => p.email), news: n((p) => p.news && p.email),
+          supporters: n((p) => p.supporter), blocked: n((p) => p.banned), muted: n((p) => p.muted),
+          playedBy: n((p) => p.played > 0), played: all.reduce((s, p) => s + (p.played || 0), 0),
+        },
+        created: all.filter((p) => p.created >= since).map((p) => p.created),
+        games: { total: gamesTotal, ts: games.filter((g) => g.ts >= since).map((g) => g.ts) },
+        days: [...perDay.values()],
+        week: week.size,
+      };
+    },
+    async exportAll(limit) { return [...byId.values()].sort((a, b) => a.created - b.created).slice(0, limit).map(copy); },
   };
 }
 
@@ -106,16 +146,20 @@ export async function neonStore(url, { log = console.log } = {}) {
   await sql.query('alter table gd_profiles add column if not exists muted boolean not null default false');
   await sql.query('alter table gd_profiles add column if not exists banned boolean not null default false');
   await sql.query('alter table gd_profiles add column if not exists supporter boolean not null default false');
+  await sql.query('alter table gd_profiles add column if not exists played bigint not null default 0'); // seconds
   await sql.query('create unique index if not exists gd_profiles_google on gd_profiles (google) where google is not null');
   await sql.query('create index if not exists gd_profiles_rank on gd_profiles (rating desc, wins desc, created)');
   await sql.query('create table if not exists gd_sessions (token text primary key, profile text not null, created bigint not null)');
   await sql.query(`create table if not exists gd_games (
     id bigserial primary key, ts bigint not null, room text, rules text, rounds integer, players jsonb not null)`);
+  // seconds each profile played each day (the admin's Stats); day = 'YYYY-MM-DD' where the admin is
+  await sql.query('create table if not exists gd_play_days (day text not null, profile text not null, secs integer not null default 0, primary key (day, profile))');
   log('profiles: using Neon');
   const row = (r) => (r ? {
     id: r.id, name: r.name, key: r.name_key, pin: r.pin, google: r.google || null, email: r.email || null, news: !!r.news, avatar: r.avatar ? JSON.parse(r.avatar) : null,
     muted: !!r.muted, banned: !!r.banned, supporter: !!r.supporter,
     created: Number(r.created), seen: Number(r.seen), rating: r.rating, games: r.games, wins: r.wins, data: r.data || {},
+    played: Number(r.played) || 0,
   } : null);
   return {
     kind: 'neon',
@@ -165,6 +209,59 @@ export async function neonStore(url, { log = console.log } = {}) {
     async addGame(g) {
       await sql.query('insert into gd_games (ts, room, rules, rounds, players) values ($1,$2,$3,$4,$5)', [g.ts, g.room, g.rules, g.rounds, JSON.stringify(g.players)]);
     },
+    // Two statements for everyone's minutes, however many players (see memoryStore.play).
+    async play(rows) {
+      if (!rows.length) return;
+      const per = new Map(); // a profile can have two rows (either side of midnight): one update each
+      for (const r of rows) {
+        const x = per.get(r.id) || { secs: 0, t: 0 };
+        x.secs += r.secs;
+        x.t = Math.max(x.t, r.t);
+        per.set(r.id, x);
+      }
+      const ids = [...per.keys()];
+      await sql.query(
+        `update gd_profiles p set played = p.played + u.secs, seen = greatest(p.seen, u.t)
+         from unnest($1::text[], $2::bigint[], $3::bigint[]) as u(id, secs, t) where p.id = u.id`,
+        [ids, ids.map((i) => per.get(i).secs), ids.map((i) => per.get(i).t)],
+      );
+      await sql.query(
+        `insert into gd_play_days (day, profile, secs)
+         select u.day, u.id, u.secs from unnest($1::text[], $2::text[], $3::int[]) as u(day, id, secs)
+         where exists (select 1 from gd_profiles p where p.id = u.id)
+         on conflict (day, profile) do update set secs = gd_play_days.secs + excluded.secs`,
+        [rows.map((r) => r.day), rows.map((r) => r.id), rows.map((r) => r.secs)],
+      );
+    },
+    async stats({ since, fromDay, weekDay }) {
+      const t = (await sql.query(`select count(*)::int as total,
+          count(*) filter (where google is not null)::int as google,
+          count(*) filter (where pin <> '')::int as pin,
+          count(*) filter (where email is not null)::int as emails,
+          count(*) filter (where news and email is not null)::int as news,
+          count(*) filter (where supporter)::int as supporters,
+          count(*) filter (where banned)::int as blocked,
+          count(*) filter (where muted)::int as muted,
+          count(*) filter (where played > 0)::int as played_by,
+          coalesce(sum(played), 0)::bigint as played
+        from gd_profiles`))[0];
+      const created = (await sql.query('select created from gd_profiles where created >= $1', [since])).map((r) => Number(r.created));
+      const total = (await sql.query('select count(*)::int as n from gd_games'))[0].n;
+      const ts = (await sql.query('select ts from gd_games where ts >= $1', [since])).map((r) => Number(r.ts));
+      const days = await sql.query('select day, count(*)::int as players, sum(secs)::int as secs from gd_play_days where day >= $1 group by day', [fromDay]);
+      const week = (await sql.query('select count(distinct profile)::int as n from gd_play_days where day >= $1', [weekDay]))[0].n;
+      return {
+        totals: {
+          total: t.total, google: t.google, pin: t.pin, emails: t.emails, news: t.news, supporters: t.supporters, blocked: t.blocked, muted: t.muted,
+          playedBy: t.played_by, played: Number(t.played),
+        },
+        created,
+        games: { total, ts },
+        days: days.map((d) => ({ day: d.day, players: d.players, secs: d.secs })),
+        week,
+      };
+    },
+    async exportAll(limit) { return (await sql.query('select * from gd_profiles order by created asc limit $1', [limit])).map(row); },
   };
 }
 
@@ -172,7 +269,8 @@ export async function neonStore(url, { log = console.log } = {}) {
 
 // adminEmails: Google emails (verified by Google) whose profiles get the admin tools. Set with the
 // ADMIN_EMAILS env var on the server, never in the code.
-export function createProfiles({ store = memoryStore(), now = () => Date.now(), log = console.log, adminEmails = [] } = {}) {
+// tz: where the admin is, so the Stats' days run midnight to midnight there.
+export function createProfiles({ store = memoryStore(), now = () => Date.now(), log = console.log, adminEmails = [], tz = 'America/New_York' } = {}) {
   const ADMINS = new Set([].concat(adminEmails).map((e) => String(e || '').trim().toLowerCase()).filter(Boolean));
   const isAdmin = (p) => !!(p && p.google && p.email && ADMINS.has(String(p.email).toLowerCase()));
   const BLOCKED = 'This profile has been blocked';
@@ -391,8 +489,95 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
       total: await store.count(),
       players: list.map((p) => ({
         id: p.id, name: p.name, avatar: p.avatar || null, email: p.email || null, google: !!p.google, news: !!p.news,
-        created: p.created, seen: p.seen, rating: p.rating, games: p.games, wins: p.wins,
+        created: p.created, seen: p.seen, rating: p.rating, games: p.games, wins: p.wins, played: p.played || 0,
         muted: !!p.muted, banned: !!p.banned, supporter: !!p.supporter, admin: isAdmin(p),
+      })),
+    };
+  }
+
+  // ---- playtime: a signed-in page that's open and in use pings once a minute (POST /api/p/ping),
+  // and each counted ping is a minute played. The minutes add up here and go to the database
+  // every few minutes (flushPlay), not once a minute per player, so the free database can sleep.
+  const PLAY_SECS = 60;
+  const PING_GAP = 50_000; // two tabs, or a ping that comes early, still count a minute a minute
+  const lastPing = new Map(); // profile id → its last counted ping
+  const pending = new Map(); // 'day|id' → { id, day, secs, t }, not saved yet
+  let flushing = null;
+  const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const dayKey = (t) => dayFmt.format(new Date(t)); // '2026-11-29'
+  const back = (day, n) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+
+  async function ping(token) {
+    const id = await idFor(token);
+    if (!id) return fail('Signed out', { signedOut: true });
+    const t = now();
+    if (t - (lastPing.get(id) || 0) < PING_GAP) return { ok: true, counted: false };
+    lastPing.set(id, t);
+    if (lastPing.size > 5000) for (const [k, v] of lastPing) if (t - v > 10 * 60_000) lastPing.delete(k);
+    const day = dayKey(t);
+    const k = `${day}|${id}`;
+    const x = pending.get(k) || { id, day, secs: 0, t };
+    x.secs += PLAY_SECS;
+    x.t = t;
+    pending.set(k, x);
+    return { ok: true, counted: true };
+  }
+
+  // Save the minutes counted so far. If the database is down, they wait for the next try.
+  async function flushPlay() {
+    while (flushing) await flushing;
+    if (!pending.size) return;
+    const rows = [...pending.values()];
+    pending.clear();
+    flushing = Promise.resolve().then(() => store.play(rows)).catch((err) => {
+      log(`profiles: could not save playtime: ${err}`);
+      for (const r of rows) {
+        const k = `${r.day}|${r.id}`;
+        const x = pending.get(k);
+        if (x) { x.secs += r.secs; x.t = Math.max(x.t, r.t); } else pending.set(k, r);
+      }
+    }).finally(() => { flushing = null; });
+    await flushing;
+  }
+
+  // The admin's numbers: players, emails, sign-ups, playtime and games, today, this week and per day.
+  async function adminStats(nDays = 14) {
+    await flushPlay();
+    const t = now();
+    const today = dayKey(t);
+    const keys = Array.from({ length: nDays }, (_, i) => back(today, nDays - 1 - i));
+    const s = await store.stats({ since: t - (nDays + 1) * 86_400_000, fromDay: keys[0], weekDay: back(today, 6) });
+    const by = new Map(keys.map((day) => [day, { day, signups: 0, players: 0, secs: 0, games: 0 }]));
+    for (const c of s.created) { const d = by.get(dayKey(c)); if (d) d.signups++; }
+    for (const g of s.games.ts) { const d = by.get(dayKey(g)); if (d) d.games++; }
+    for (const p of s.days) { const d = by.get(p.day); if (d) { d.players = p.players; d.secs = p.secs; } }
+    const days = [...by.values()];
+    const week = days.slice(-7);
+    const sum = (f) => week.reduce((n, d) => n + d[f], 0);
+    const T = s.totals;
+    const d0 = days[days.length - 1];
+    return {
+      ok: true, tz, today,
+      players: { total: T.total, google: T.google, pin: T.pin, emails: T.emails, news: T.news, supporters: T.supporters, blocked: T.blocked, muted: T.muted },
+      signups: { today: d0.signups, week: sum('signups') },
+      active: { today: d0.players, week: s.week },
+      play: { total: T.played, players: T.playedBy, avg: T.playedBy ? Math.round(T.played / T.playedBy) : 0, today: d0.secs, week: sum('secs') },
+      games: { online: s.games.total, today: d0.games, week: sum('games') },
+      days,
+    };
+  }
+
+  // Every player, oldest first: the admin's spreadsheet and the news email list.
+  async function adminExport() {
+    await flushPlay();
+    const list = await store.exportAll(5000);
+    return {
+      ok: true,
+      players: list.map((p) => ({
+        name: p.name, email: p.email || null, google: !!p.google, news: !!p.news, created: p.created, seen: p.seen,
+        played: p.played || 0, games: p.games, wins: p.wins, rating: p.rating,
+        all: Math.floor(Number(p.data && p.data.badges && p.data.badges.games)) || 0, // practice too, as their phone counted it
+        supporter: !!p.supporter, banned: !!p.banned,
       })),
     };
   }
@@ -411,7 +596,7 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     return { ok: true, id: p.id, name: p.name, muted: f.muted ?? !!p.muted, banned: f.banned ?? !!p.banned, supporter: f.supporter ?? !!p.supporter };
   }
 
-  return { kind: store.kind, signup, signin, signout, me, google, idFor, view, leaders, saveBadges, recordGame, adminFor, flagsFor, adminList, adminSet, isAdmin };
+  return { kind: store.kind, signup, signin, signout, me, google, idFor, view, leaders, saveBadges, recordGame, adminFor, flagsFor, adminList, adminSet, isAdmin, ping, flushPlay, adminStats, adminExport };
 }
 
 export function mergeBadges(a, b) {

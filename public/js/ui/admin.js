@@ -15,6 +15,18 @@ export function ago(ms, now = Date.now()) {
   return `${Math.round(h / 24)} days ago`;
 }
 
+// 3 min, 1 hr 5 min
+export function dur(secs) {
+  const m = Math.round((Number(secs) || 0) / 60);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
+}
+// 13h 15m: the big number on a Stats tile (fits on one line)
+const durShort = (secs) => { const m = Math.round((Number(secs) || 0) / 60); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`; };
+const dayName = (key) => new Date(`${key}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const joined = (ms) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 const tag = (text, cls = '') => `<span class="adm-tag ${cls}">${text}</span>`;
 const sup = (on) => (on ? tag('supporter', 'adm-gold') : '');
 
@@ -78,7 +90,8 @@ function playersTab(st, me, face) {
       ${face(p)}
       <div class="adm-info"><span class="adm-line"><b>${esc(p.name)}</b>${tags}</span>
         <small>${p.email ? esc(p.email) : p.google ? 'Google, no email' : 'Name + PIN'}</small>
-        <small>${p.games} games · ${p.wins} wins · rating ${p.rating} · seen ${ago(p.seen)}</small></div>
+        <small>${p.games} games · ${p.wins} wins · rating ${p.rating} · seen ${ago(p.seen)}</small>
+        <small>Played ${dur(p.played)} · joined ${joined(p.created)}</small></div>
       ${btns ? `<div class="adm-btns">${btns}</div>` : ''}
     </div>`;
   }).join('');
@@ -86,15 +99,43 @@ function playersTab(st, me, face) {
     ${rows || '<p class="muted">Nobody matches that.</p>'}`;
 }
 
-// st = { tab, live, players, q, busy, arm, error }, me = the admin's own profile id.
-export function adminPanelHTML(st, me, face) {
-  const players = st.tab === 'players';
-  return `<h2>Admin</h2>
-    <div class="seg adm-tabs" style="--n:2">
-      <button class="${players ? '' : 'on'}" data-act="adm-tab" data-t="live">${icon('wifi')} Online now</button>
-      <button class="${players ? 'on' : ''}" data-act="adm-tab" data-t="players">${icon('people')} All players</button>
+const tile = (label, big, sub = '') => `<div class="adm-tile"><span>${label}</span><b>${big}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+
+// The numbers: players, emails, sign-ups, playtime and games, and the last 14 days.
+function statsTab(st) {
+  const s = st.stats;
+  if (!s) return st.error ? `<p class="acct-err">${esc(st.error)}</p>` : '<p class="muted"><span class="pulse"></span> Loading…</p>';
+  const P = s.players;
+  const on = s.online || {};
+  const rows = s.days.slice().reverse().map((d) => `<tr><td>${esc(dayName(d.day))}</td><td>${d.signups}</td><td>${d.players}</td><td>${d.secs ? dur(d.secs) : '–'}</td><td>${d.games}</td></tr>`).join('');
+  return `<p class="muted small">Right now: ${on.connections ?? 0} connected · ${on.lobby ?? 0} in the lobby · ${plural(on.playing ?? 0, 'online game')} going</p>
+    <div class="adm-tiles">
+      ${tile('Players', P.total, `${P.google} Google · ${P.pin} name + PIN`)}
+      ${tile('New players', s.signups.today, `today · ${s.signups.week} this week`)}
+      ${tile('Players today', s.active.today, `${dur(s.play.today)} played`)}
+      ${tile('Players this week', s.active.week, `${dur(s.play.week)} played`)}
+      ${tile('Time played', durShort(s.play.total), s.play.players ? `${plural(s.play.players, 'player')} · about ${dur(s.play.avg)} each` : 'nobody yet')}
+      ${tile('Online games', s.games.online, `${s.games.today} today · ${s.games.week} this week`)}
+      ${tile('Emails', P.emails, `${P.news} said yes to news`)}
+      ${tile('Supporters', P.supporters, P.blocked || P.muted ? `${P.blocked} blocked · ${P.muted} muted` : 'nobody blocked')}
     </div>
-    <div class="adm-body">${players ? playersTab(st, me, face) : liveTab(st, me)}</div>
-    <p class="muted small adm-help">Supporter: a gold heart by their name and the app download unlocked (find them by the email or crew name from their donation). Mute: no chat or voice. Kick: out of their room or the lobby, and they can't rejoin that room. Block: signed out and can't sign back in until you unblock them.</p>
+    <div class="adm-mail">
+      <button class="btn" data-act="adm-news" ${st.busy || !P.news ? 'disabled' : ''}>${icon('copy')} Copy the news emails (${P.news})</button>
+      <button class="btn" data-act="adm-csv" ${st.busy || !P.total ? 'disabled' : ''}>${icon('download')} Download every player (spreadsheet)</button>
+      <p class="muted small">Only email the players who said yes to news. The spreadsheet has every player: email, playtime, games, joined and last seen.</p>
+    </div>
+    <p class="label">Last 14 days</p>
+    <table class="adm-days"><thead><tr><th>Day</th><th>New</th><th>Played</th><th>Time</th><th>Online games</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="muted small adm-help">Days run midnight to midnight, Atlanta time. Played: signed-in players who had the game open and were using it, counted a minute at a time. A game left open untouched stops counting after 5 minutes (15 in a game).</p>`;
+}
+
+// st = { tab, stats, live, players, q, busy, arm, error }, me = the admin's own profile id.
+export function adminPanelHTML(st, me, face) {
+  const tab = st.tab || 'stats';
+  const seg = (t, ic, label) => `<button class="${tab === t ? 'on' : ''}" data-act="adm-tab" data-t="${t}">${icon(ic)} ${label}</button>`;
+  return `<h2>Admin</h2>
+    <div class="seg adm-tabs" style="--n:3">${seg('stats', 'crown', 'Stats')}${seg('live', 'wifi', 'Online')}${seg('players', 'people', 'Players')}</div>
+    <div class="adm-body">${tab === 'players' ? playersTab(st, me, face) : tab === 'live' ? liveTab(st, me) : statsTab(st)}</div>
+    ${tab === 'stats' ? '' : '<p class="muted small adm-help">Supporter: a gold heart by their name and the app download unlocked (find them by the email or crew name from their donation). Mute: no chat or voice. Kick: out of their room or the lobby, and they can\'t rejoin that room. Block: signed out and can\'t sign back in until you unblock them.</p>'}
     <button class="btn ghost" data-act="adm-refresh" ${st.busy ? 'disabled' : ''}>${icon('rotate')} Refresh</button>`;
 }

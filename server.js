@@ -189,6 +189,7 @@ async function profileApi(req, res, url) {
       if (!b) return out(400, { ok: false, error: 'Bad request' });
       return out(200, await profiles.saveBadges(token, b.badges));
     }
+    if (post && route === 'ping') return out(200, await profiles.ping(token)); // a minute played
     if (!post && route === 'me') return out(200, await profiles.me(token));
     if (route.startsWith('admin/')) {
       const body = post ? await readJson(req) : null;
@@ -237,6 +238,16 @@ setInterval(() => {
   }
 }, 30_000).unref();
 setInterval(() => hub.idleSweep(), 60_000).unref();
+
+// Minutes played (pings) go to the database every 10 minutes, and when Cloud Run stops this
+// instance: it sends SIGTERM first (no one on for a while, or a new deploy).
+setInterval(() => { if (profiles) profiles.flushPlay(); }, 10 * 60_000).unref();
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.once(sig, async () => {
+    if (profiles) await Promise.race([profiles.flushPlay(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
+    process.exit(0);
+  });
+}
 
 // Use PORT if set; otherwise start at 3000 and step past ports already in use.
 function listen(port) {

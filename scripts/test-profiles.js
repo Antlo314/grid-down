@@ -284,4 +284,69 @@ const P = createProfiles({ store: memoryStore(), now, log: () => {} });
   console.log('ok  profiles: admin by Google email, player list, mute, block, unblock, supporter, admin API');
 }
 
+// ---------------------------------------------------------------- playtime and the admin's Stats
+{
+  let t = Date.UTC(2026, 10, 29, 17, 0, 0); // noon in Atlanta
+  const S = createProfiles({ store: memoryStore(), now: () => t, log: () => {}, adminEmails: ['boss@example.com'] });
+  const boss = await S.google({ sub: 'b1', name: 'Boss', email: 'boss@example.com' }, { name: 'Boss', news: true });
+  const a = await S.signup('Alpha', '1234');
+  const b = await S.google({ sub: 'g2', email: 'b@example.com' }, { name: 'Bravo', news: true });
+  await S.google({ sub: 'g3', email: 'c@example.com' }, { name: 'Charlie' });
+  const c = await S.google({ sub: 'g3' }, {});
+  assert.equal((await S.ping('x'.repeat(30))).signedOut, true, 'a ping needs a profile');
+  assert.equal((await S.ping(a.token)).counted, true);
+  assert.equal((await S.ping(a.token)).counted, false, 'two pings in a row count one minute');
+  t += 61_000;
+  assert.equal((await S.ping(a.token)).counted, true);
+  await S.ping(b.token);
+  assert.equal((await S.adminList('alpha')).players[0].played, 0, 'minutes wait until they are saved');
+  const st = await S.adminStats();
+  assert.ok(st.ok && st.today === '2026-11-29' && st.days.length === 14 && st.days.at(-1).day === '2026-11-29');
+  assert.deepEqual(st.players, { total: 4, google: 3, pin: 1, emails: 3, news: 2, supporters: 0, blocked: 0, muted: 0 });
+  assert.deepEqual(st.days.at(-1), { day: '2026-11-29', signups: 4, players: 2, secs: 180, games: 0 });
+  assert.deepEqual(st.play, { total: 180, players: 2, avg: 90, today: 180, week: 180 });
+  assert.deepEqual(st.active, { today: 2, week: 2 });
+  assert.equal((await S.adminList('alpha')).players[0].played, 120, 'the player list shows minutes played');
+  await S.signin('Alpha', '1234');
+  assert.equal((await S.adminList('alpha')).players[0].played, 120, 'signing in again keeps them');
+
+  t += 24 * 3600_000; // the next day
+  await S.ping(c.token);
+  const st2 = await S.adminStats();
+  assert.deepEqual(st2.days.at(-1), { day: '2026-11-30', signups: 0, players: 1, secs: 60, games: 0 });
+  assert.equal(st2.days.at(-2).secs, 180, 'yesterday stays');
+  assert.deepEqual(st2.active, { today: 1, week: 3 });
+  assert.equal(st2.signups.week, 4);
+  t += 20 * 24 * 3600_000;
+  const st3 = await S.adminStats();
+  assert.ok(st3.days.every((d) => !d.signups && !d.secs) && st3.active.week === 0 && st3.play.total === 240, 'old days drop off the table, totals stay');
+
+  const ex = await S.adminExport();
+  assert.equal(ex.players.length, 4);
+  assert.deepEqual(ex.players.filter((p) => p.news).map((p) => p.email), ['boss@example.com', 'b@example.com'], 'the news list');
+  assert.equal(ex.players.find((p) => p.name === 'Alpha').email, null);
+
+  const hub = createHub({ profiles: S, send: () => {}, close: () => {}, log: () => {} });
+  const api = createAdminApi({ profiles: S, hub, log: () => {} });
+  assert.equal((await api('stats', { token: a.token })).error, 'Admins only');
+  assert.equal((await api('export', { token: b.token })).error, 'Admins only');
+  const s4 = await api('stats', { token: boss.token });
+  assert.ok(s4.ok && s4.players.total === 4 && s4.online && s4.online.connections === 0, 'stats with who is on right now');
+  assert.equal((await api('export', { token: boss.token })).players.length, 4);
+
+  // the database being down doesn't lose minutes: they wait for the next save
+  const store = memoryStore();
+  let down = true;
+  const play = store.play;
+  store.play = async (rows) => { if (down) throw new Error('down'); return play(rows); };
+  const F = createProfiles({ store, now: () => t, log: () => {} });
+  const f = await F.signup('Foxtrot', '1234');
+  await F.ping(f.token);
+  await F.flushPlay();
+  down = false;
+  await F.flushPlay();
+  assert.equal((await F.adminList('fox')).players[0].played, 60, 'saved on the next try');
+  console.log('ok  profiles: playtime pings, Stats per day and this week, export, saving later when the database is down');
+}
+
 console.log('all profile checks passed');

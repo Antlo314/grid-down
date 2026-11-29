@@ -17,7 +17,7 @@ import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
 import { playIntro, shouldAutoPlay } from './ui/intro.js';
 import { gameAwards, recordGame, record, BADGES, GAME_AWARDS, mergeRecord, badgeSummary } from './ui/awards.js';
-import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profileStatus, googleSignIn, isAdmin, isSupporter, noteSupporter, adminLive, adminPlayers, adminAct } from './net/account.js';
+import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profileStatus, googleSignIn, isAdmin, isSupporter, noteSupporter, adminLive, adminPlayers, adminAct, adminStats, adminExport, pingPlay } from './net/account.js';
 import { adminPanelHTML } from './ui/admin.js';
 import { mountGoogleButton } from './net/google-button.js';
 import {
@@ -716,12 +716,48 @@ async function adminLoad() {
   if (!st) return;
   st.error = '';
   const tab = st.tab;
-  const r = tab === 'players' ? await adminPlayers(st.q || '') : await adminLive();
+  const r = tab === 'players' ? await adminPlayers(st.q || '') : tab === 'live' ? await adminLive() : await adminStats();
   if (S.adm !== st || st.tab !== tab || S.panel !== 'admin') return;
   if (!r.ok) st.error = r.error || "Couldn't load that";
   else if (tab === 'players') st.players = r;
-  else st.live = r;
+  else if (tab === 'live') st.live = r;
+  else st.stats = r;
   adminRender();
+}
+
+// Stats: the news emails on the clipboard, or every player as a spreadsheet (CSV, opens in Excel,
+// Numbers or Google Sheets).
+async function adminEmails(how) {
+  const st = S.adm;
+  if (!st || st.busy) return;
+  st.busy = true;
+  adminRender();
+  const r = await adminExport();
+  st.busy = false;
+  if (S.adm === st) adminRender();
+  if (!r.ok) { toast(esc(r.error || "Couldn't get the players"), 'error'); return; }
+  if (how === 'news') {
+    const mails = [...new Set(r.players.filter((p) => p.news && p.email).map((p) => p.email))];
+    if (!mails.length) { toast('Nobody has said yes to news yet'); return; }
+    const ok = await copyText(mails.join(', '));
+    toast(ok ? `Copied ${mails.length} email${mails.length === 1 ? '' : 's'}. Paste them into Bcc.` : "Couldn't copy. Download the spreadsheet instead.", ok ? '' : 'error');
+    return;
+  }
+  const cell = (v) => { const s = String(v ?? ''); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const safe = (s) => (/^[=+\-@]/.test(s) ? `'${s}` : s); // a crew name like =SUM(...) stays text in Excel
+  const iso = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+  const rows = [
+    ['Crew name', 'Email', 'Signs in with', 'Said yes to news', 'Joined', 'Last seen', 'Minutes played', 'Online games', 'Online wins', 'Rating', 'All games (with practice)', 'Supporter', 'Blocked'],
+    ...r.players.map((p) => [safe(p.name), p.email || '', p.google ? 'Google' : 'Name + PIN', p.news ? 'yes' : 'no', iso(p.created), iso(p.seen), Math.round(p.played / 60), p.games, p.wins, p.rating, p.all, p.supporter ? 'yes' : '', p.banned ? 'yes' : '']),
+  ];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿', rows.map((l) => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `griddown-players-${iso(Date.now())}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  toast(`Downloaded ${r.players.length} player${r.players.length === 1 ? '' : 's'}`);
 }
 
 const ADM_DONE = { kick: 'Kicked', mute: 'Muted', unmute: 'Unmuted', ban: 'Blocked', unban: 'Unblocked', supporter: 'Now a supporter', unsupporter: 'No longer a supporter', close: 'Room closed' };
@@ -3847,7 +3883,9 @@ const ACTIONS = {
   'voice-pop': (el) => openVoicePop(el.dataset.id),
   'voice-pop-close': () => closeVoicePop(),
   'sound-panel': () => { S.panel = 'sound'; renderHomePanel(); },
-  admin: () => { if (!isAdmin()) return; S.adm = { tab: 'live' }; S.panel = 'admin'; renderHomePanel(); adminLoad(); },
+  admin: () => { if (!isAdmin()) return; S.adm = { tab: 'stats' }; S.panel = 'admin'; renderHomePanel(); adminLoad(); },
+  'adm-news': () => adminEmails('news'),
+  'adm-csv': () => adminEmails('csv'),
   'adm-tab': (el) => { if (!S.adm) return; S.adm.tab = el.dataset.t; S.adm.arm = null; adminRender(); adminLoad(); },
   'adm-refresh': () => adminLoad(),
   'adm-search': () => { if (!S.adm) return; S.adm.q = ($('adm-q')?.value || '').trim(); S.adm.players = null; adminRender(); adminLoad(); },
@@ -3941,6 +3979,17 @@ async function build(what, at) {
 
 // Taps that are fine while a move is still playing out on screen.
 const FREE_ACTS = new Set(['autoend-toggle', 'bigboard', 'narrator-toggle', 'rules-say', 'menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
+
+// ---- playtime (the admin's Stats): a signed-in player with the game open and in use counts a
+// minute played, once a minute. A hidden tab never counts, and neither does a game left open
+// untouched for 5 minutes (15 in a game, where you may be waiting on the others).
+let lastInput = Date.now();
+for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, () => { lastInput = Date.now(); }, { capture: true, passive: true });
+setInterval(() => {
+  if (!account() || document.visibilityState !== 'visible') return;
+  if (Date.now() - lastInput > (S.screen === 'game' ? 15 : 5) * 60_000) return;
+  pingPlay().then((r) => { if (r && r.signedOut && S.screen === 'home' && !S.panel) renderHome(); });
+}, 60_000);
 
 const NO_CLICK = new Set(['end-confirm', 'decline', 'bank-go', 'roll']); // these have their own sounds
 const NEED_SIGNIN = new Set(['create', 'join', 'join-invite', 'practice', 'pass', 'street', 'resume', 'tour-start']);

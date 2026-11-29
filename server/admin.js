@@ -1,5 +1,7 @@
 // The admin screen's API: /api/p/admin/<what>. Only a signed-in profile whose verified Google
 // email is in ADMIN_EMAILS gets past the first line (profiles.adminFor).
+//   GET  stats             players, emails, sign-ups, playtime and games: today, this week, per day
+//   GET  export            every player with email and playtime (the spreadsheet, the news list)
 //   GET  live              everyone on right now: the lobby and every room
 //   GET  players?q=        every profile (newest seen first), with emails, flags and who's online
 //   POST act { action, id | conn | code }   kick, mute, unmute, ban, unban, supporter, unsupporter, close (a room)
@@ -8,6 +10,8 @@ export function createAdminApi({ profiles, hub, log = (...a) => console.log(...a
   return async function adminApi(what, { post = false, body = null, query = new URLSearchParams(), token = null } = {}) {
     const admin = profiles && await profiles.adminFor(token);
     if (!admin) return { ok: false, error: 'Admins only' };
+    if (!post && what === 'stats') return { ...(await profiles.adminStats()), online: hub.stats() };
+    if (!post && what === 'export') return profiles.adminExport();
     if (!post && what === 'live') return { ...hub.admin.live(), stats: hub.stats() };
     if (!post && what === 'players') {
       const r = await profiles.adminList(query.get('q') || '', 100);
