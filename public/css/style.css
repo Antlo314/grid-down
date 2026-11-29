@@ -1436,3 +1436,18 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .seg.lens button b { font-size: 15px; }
 .seg.lens button small { font-size: 11px; font-weight: 600; color: var(--muted); }
 .seg.lens button.on small { color: inherit; opacity: .8; }
+
+/* ---- open lobby: chat docked at the bottom, open mic ---- */
+.street .lobby-inner { padding-bottom: calc(36vh + 96px); }
+.lobby > .st-dock, .st-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); background: rgba(9, 11, 15, .97); border-top: 1px solid rgba(255, 176, 32, .35); border-radius: 16px 16px 0 0; box-shadow: 0 -10px 30px rgba(0, 0, 0, .55); }
+.st-dock-top { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.st-dock-top > b { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--amber); }
+.st-mic { flex: 1; display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: 12px; color: var(--muted); }
+.st-mic svg { width: 14px; height: 14px; color: #7ee08a; }
+.st-dock .st-chat { max-height: 26vh; min-height: 64px; }
+.st-dock .chat-form { margin-top: 0; }
+.st-face { position: relative; }
+.st-face.onmic .face-av { box-shadow: 0 0 0 2px rgba(126, 224, 138, .6); }
+.st-face.talking .face-av { box-shadow: 0 0 0 3px #7ee08a, 0 0 14px rgba(126, 224, 138, .7); }
+.st-micdot { position: absolute; top: 24px; right: 4px; width: 18px; height: 18px; border-radius: 50%; background: #10301a; border: 1px solid #7ee08a; display: grid; place-items: center; }
+.st-micdot svg { width: 11px; height: 11px; color: #7ee08a; }

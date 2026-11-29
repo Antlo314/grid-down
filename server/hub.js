@@ -30,6 +30,7 @@ export function createHub(opts = {}) {
   const lobbyGraceMs = opts.lobbyGraceMs ?? 15000;
   const idleMs = opts.idleMs ?? 15 * 60 * 1000;
   const maxRooms = opts.maxRooms ?? 500;
+  const lobbyVoiceMax = opts.lobbyVoiceMax ?? 8; // voice is phone-to-phone, so the open mic has a cap
   const log = opts.log || ((...a) => console.log(...a));
   const profiles = opts.profiles || null; // server/profiles.js: records finished games for signed-in players
 
@@ -136,7 +137,8 @@ export function createHub(opts = {}) {
     for (const r of rooms.values()) playing += r.players.filter((p) => !p.isBot && p.connected).length;
     return {
       t: 'lobby',
-      people: [...lobby.members.values()].map((m) => ({ n: m.n, name: m.name, avatar: m.avatar })),
+      people: [...lobby.members.values()].map((m) => ({ n: m.n, name: m.name, avatar: m.avatar, voice: !!m.voice, muted: !!(m.voice && m.muted) })),
+      voiceMax: lobbyVoiceMax,
       rooms: openRooms(),
       playing,
     };
@@ -153,10 +155,47 @@ export function createHub(opts = {}) {
   }
 
   function leaveLobby(connId) {
+    const was = lobby.members.get(connId);
     if (!lobby.members.delete(connId)) return;
     const c = conns.get(connId);
     if (c) c.lobby = false;
-    lobbyDirty();
+    if (was && was.voice) lobbyNow();
+    else lobbyDirty();
+  }
+
+  // Voice changes should be heard right away, not 400 ms later.
+  function lobbyNow() {
+    T.clearTimeout(lobby.timer);
+    lobby.timer = null;
+    const msg = lobbyState();
+    for (const id of lobby.members.keys()) send(id, msg);
+  }
+
+  // The open mic in the lobby: people are 'L<n>' (their lobby number, never their player id).
+  function lobbyVoice(connId, m) {
+    const me = lobby.members.get(connId);
+    if (!me) return;
+    const op = m && m.op;
+    if (op === 'state') {
+      const on = !!m.on;
+      if (on && !me.voice && [...lobby.members.values()].filter((x) => x.voice).length >= lobbyVoiceMax) {
+        send(connId, { t: 'voice', op: 'full', max: lobbyVoiceMax });
+        return;
+      }
+      me.voice = on;
+      me.muted = on && !!m.muted;
+      lobbyNow();
+      return;
+    }
+    if (op !== 'rtc' || !me.voice || typeof m.to !== 'string') return;
+    const n = Number((/^L(\d{1,9})$/.exec(m.to) || [])[1]);
+    if (!n || n === me.n) return;
+    let destId = null;
+    for (const [id, x] of lobby.members) if (x.n === n && x.voice) { destId = id; break; }
+    if (!destId) return;
+    const data = cleanRtc(m.data);
+    if (!data) return;
+    send(destId, { t: 'voice', op: 'rtc', from: `L${me.n}`, data });
   }
 
   function unwatch(connId) {
@@ -580,6 +619,7 @@ export function createHub(opts = {}) {
   }
 
   function voiceSignal(connId, m) {
+    if (lobby.members.has(connId)) { lobbyVoice(connId, m); return; }
     const found = voiceSeat(connId);
     if (!found) return;
     const { room, seat } = found;

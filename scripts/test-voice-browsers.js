@@ -1,6 +1,7 @@
 // Two headless Chromes, each with a fake microphone, join one local room and
 // open voice. The mesh should reach "connected" and audio bytes should flow.
 //   node scripts/test-voice-browsers.js
+//   VOICE_MODE=lobby node scripts/test-voice-browsers.js   (the open mic in the lobby instead)
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.VOICE_PORT) || 3977;
 const CHROME = process.env.CHROME || '/opt/google/chrome/chrome';
+const LOBBY = process.env.VOICE_MODE === 'lobby';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function waitHttp(url, ms = 8000) {
@@ -137,10 +139,11 @@ class Browser {
 }
 
 const CLIENT = `(async () => {
+  localStorage.setItem('gd.tour', 'done'); // the walkthrough gate would sit in front of Create
   const { Online } = await import('/js/net/online.js');
   const voice = await import('/js/ui/voice.js');
   const o = new Online();
-  voice.attachVoice(o);
+  if (!${LOBBY}) voice.attachVoice(o);
   window.__gdVoice = voice;
   window.__gdOnline = o;
   return { pid: o.pid };
@@ -150,8 +153,9 @@ async function joinVoice(browser, session, kind, code) {
   return browser.eval(session, `(async () => {
     const o = window.__gdOnline;
     const voice = window.__gdVoice;
-    const r = ${kind === 'create' ? "await o.create('Alpha', 'base')" : `await o.join(${JSON.stringify(code)}, 'Bravo')`};
+    const r = ${LOBBY ? `await o.enterLobby(${JSON.stringify(kind === 'create' ? 'Alpha' : 'Bravo')})` : kind === 'create' ? "await o.create('Alpha', 'base')" : `await o.join(${JSON.stringify(code)}, 'Bravo')`};
     if (!r.ok) return { ok: false, step: 'room', error: r.error };
+    if (${LOBBY}) { voice.attachVoice(o, { lobby: true }); await new Promise((res) => setTimeout(res, 300)); }
     const j = await voice.joinVoice();
     return { ok: !!j.ok, step: 'voice', error: j.error || null, code: r.code || o.code, debug: voice.voiceDebug() };
   })()`);
@@ -207,7 +211,8 @@ try {
     console.error('FAIL voice mesh did not connect', JSON.stringify(last));
   }
 
-  // The real lobby and an in-game top bar, desktop and phone.
+  // The real lobby and an in-game top bar, desktop and phone (room mode only).
+  if (LOBBY) throw Object.assign(new Error('lobby mode: audio checked'), { done: true });
   await a.eval(sa, `document.querySelector('[data-act="tour-later"]')?.click()`);
   await sleep(150);
   const uiEnd = Date.now() + 8000;
@@ -272,9 +277,11 @@ try {
     console.log('ok  lobby and game screenshots saved');
   }
 } catch (err) {
+  if (!(err && err.done)) {
   failed++;
   console.error('FAIL', err && err.stack ? err.stack : err);
   if (serverLog) console.error(serverLog.slice(-2000));
+  }
 } finally {
   for (const b of browsers) b.kill();
   server.kill('SIGKILL');

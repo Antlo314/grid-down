@@ -314,6 +314,7 @@ function refreshVoiceSurfaces(why) {
     if (G.sheet && G.sheet.type === 'menu') renderSheet(v, true);
     applyVoiceChrome();
   } else if (S.screen === 'home' && S.panel === 'sound') renderHomePanel();
+  else if (S.screen === 'street') updateStreet();
   else applyVoiceChrome();
 }
 
@@ -532,21 +533,7 @@ function wireOnline(o) {
     return;
   }
   attachVoice(o);
-  voiceErrorShown = null;
-  voiceTapTold = false;
-  voiceUnsub = onVoice((snap, why) => {
-    if (S.session !== o) return;
-    if (snap.error && snap.error !== voiceErrorShown) {
-      voiceErrorShown = snap.error;
-      toast(snap.error, 'error');
-    }
-    if (!snap.error) voiceErrorShown = null;
-    if (snap.needsTap && !voiceTapTold) {
-      voiceTapTold = true;
-      toast('Tap the screen once so you can hear the room');
-    }
-    refreshVoiceSurfaces(why);
-  });
+  watchVoice(() => S.session === o);
   o.on('room', () => {
     if (S.session !== o) return;
     if (!o.state) renderLobby();
@@ -565,6 +552,26 @@ function wireOnline(o) {
   });
   o.on('kicked', () => { toast('The host took you out of the room', 'error'); exitToHome(); });
   o.on('lost', () => { toast('That room closed', 'error'); exitToHome(); });
+}
+
+// Toasts for mic trouble, and redraws when someone starts or stops talking.
+function watchVoice(mine) {
+  if (voiceUnsub) voiceUnsub();
+  voiceErrorShown = null;
+  voiceTapTold = false;
+  voiceUnsub = onVoice((snap, why) => {
+    if (!mine()) return;
+    if (snap.error && snap.error !== voiceErrorShown) {
+      voiceErrorShown = snap.error;
+      toast(snap.error, 'error');
+    }
+    if (!snap.error) voiceErrorShown = null;
+    if (snap.needsTap && !voiceTapTold) {
+      voiceTapTold = true;
+      toast('Tap the screen once so you can hear the room');
+    }
+    refreshVoiceSurfaces(why);
+  });
 }
 
 const chatColor = (m) => (m.watching || !m.color ? '#8b94a4' : colorHex(m.color));
@@ -604,6 +611,8 @@ async function enterStreet() {
   leaveStreet();
   const o = new Online();
   S.street = o;
+  attachVoice(o, { lobby: true });
+  watchVoice(() => S.street === o);
   renderStreet();
   o.on('lobby', () => { if (S.street === o && S.screen === 'street') updateStreet(); });
   o.on('lobbychat', (m) => {
@@ -623,7 +632,12 @@ async function enterStreet() {
 }
 
 function leaveStreet() {
-  if (S.street) { S.street.leave(); S.street = null; }
+  if (S.street) {
+    detachVoice();
+    if (voiceUnsub) { voiceUnsub(); voiceUnsub = null; }
+    S.street.leave();
+    S.street = null;
+  }
 }
 
 function renderStreet() {
@@ -641,7 +655,8 @@ function renderStreet() {
         <li><b>Start a game</b>: opens your own room. It shows up in the list below so people here can join. Add CPU crews if you want to start sooner.</li>
         <li><b>Join</b>: sit down in a game that hasn't started. The host starts it when everyone's in.</li>
         <li><b>Watch</b>: look in on a game that's already going. You see the board, not anyone's cards, and you can chat.</li>
-        <li><b>Lobby chat</b>: everyone here sees it. Say hi and find people to play with.</li>
+        <li><b>Lobby chat</b> (at the bottom): everyone here sees it. Say hi and find people to play with.</li>
+        <li><b>Open mic</b>: tap the mic by the chat to talk with everyone else on it. Up to 8 people at a time.</li>
       </ul>
       <button class="btn" data-act="lobbyhelp-ok">${icon('check')} Got it</button>
     </div>`}
@@ -650,11 +665,12 @@ function renderStreet() {
     <p class="label">Games</p>
     <p class="st-sub">Green = waiting for players, tap <b>Join</b>. Amber = already playing, tap <b>Watch</b>.</p>
     <section class="st-rooms" id="st-rooms"></section>
-    <p class="label">Lobby chat</p>
-    <p class="st-sub">Everyone in the lobby sees this. Be cool.</p>
+  </div>
+  <section class="st-dock">
+    <div class="st-dock-top"><b>Lobby chat</b><span class="st-mic" id="st-mic"></span>${voiceBtn()}</div>
     <div class="st-chat" id="st-chat" aria-live="polite"></div>
     <form class="chat-form" data-form="lobbychat"><input id="st-chat-in" maxlength="140" placeholder="Say hi, find a game…" autocomplete="off" enterkeyhint="send"><button class="btn primary" type="submit">Send</button></form>
-  </div>
+  </section>
 </main>`;
 }
 
@@ -664,7 +680,11 @@ function updateStreet() {
   const L = o.lobby;
   const people = L.people || [];
   $('st-people').innerHTML = `<div class="st-count"><b>${people.length}</b> here now${L.playing ? ` · <b>${L.playing}</b> in games` : ''}</div>
-    <div class="st-faces">${people.slice(0, 30).map((p) => `<span class="st-face${p.n === o.lobbyMe ? ' me' : ''}">${faceHTML(p)}<small>${esc(p.name)}</small></span>`).join('')}</div>`;
+    <div class="st-faces">${people.slice(0, 30).map((p) => `<span class="st-face${p.n === o.lobbyMe ? ' me' : ''}${p.voice ? ' onmic' : ''}" data-vp="L${p.n}">${faceHTML(p)}${p.voice ? `<i class="st-micdot">${icon(p.muted ? 'mute' : 'mic')}</i>` : ''}<small>${esc(p.name)}</small></span>`).join('')}</div>`;
+  const onMic = people.filter((p) => p.voice).length;
+  const mic = $('st-mic');
+  if (mic) mic.innerHTML = onMic ? `${icon('mic')} ${onMic}/${L.voiceMax || 8} on the mic` : voiceSnapshot().joined ? '' : 'Tap the mic to talk';
+  applyVoiceChrome();
   const rooms = L.rooms || [];
   $('st-rooms').innerHTML = rooms.length ? rooms.map((r) => {
     const RR = getRules(r.rules);

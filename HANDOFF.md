@@ -50,6 +50,12 @@ Live: https://grid-down-iota.vercel.app (Vercel deploys `main`).
   on boot). **On Cloud Run profiles stay off (and hidden in the page) until `DATABASE_URL` is set.**
   Locally they live in memory. Tests: `scripts/test-profiles.js`.
 
+- **Open mic in the lobby.** The lobby chat is docked at the bottom with a mic button. Voice is the
+  same phone-to-phone mesh as rooms, with people known as `L<lobby number>`; up to 8 on the mic at
+  once (`lobbyVoiceMax`, `lobbyVoice()` in `server/hub.js`, `attachVoice(o, { lobby: true })`).
+  `VOICE_MODE=lobby node scripts/test-voice-browsers.js` checks real audio between two Chromes
+  (on Windows set `CHROME` to chrome.exe).
+
 ## Not used yet
 
 Painted art in `public/assets/ui/` that isn't wired in: `plate-player`, `sign-port`, `piece-raiders`, `bg-loading`.

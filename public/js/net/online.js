@@ -155,6 +155,7 @@ export class Online {
       case 'reply': {
         const done = this.pending.get(msg.rid);
         if (done) { this.pending.delete(msg.rid); done(msg); }
+        if (msg.rid === -1 && msg.ok && msg.me) this.lobbyMe = msg.me; // back in the lobby after a reconnect
         if (msg.rid === 0 && !msg.ok) {
           // the automatic rejoin failed (room closed while we were away)
           this.code = null;

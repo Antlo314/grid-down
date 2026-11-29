@@ -44,9 +44,13 @@ function emit(why) {
   }
 }
 
+// The open lobby's people, shaped like a room's players (ids are 'L<lobby number>').
+const lobbyPlayers = (L) => ({ players: ((L && L.people) || []).map((p) => ({ id: `L${p.n}`, name: p.name, voice: !!p.voice, muted: !!p.muted, isBot: false })) });
+
 class Voice {
-  constructor(online) {
+  constructor(online, { lobby = false } = {}) {
     this.online = online;
+    this.lobby = lobby; // the open mic in the lobby instead of a room
     this.on = false;
     this.muted = flag(K.mute, false);
     this.ptt = flag(K.ptt, false);
@@ -68,8 +72,15 @@ class Voice {
     this.talkRelease = null;
     this.speaking = new Set();
     this.offs = [
-      online.on('voice', (m) => { if (m && m.op === 'rtc') this.onSignal(m).catch((err) => console.warn('voice', err)); }),
-      online.on('room', (room) => this.sync(room)),
+      online.on('voice', (m) => {
+        if (m && m.op === 'rtc') this.onSignal(m).catch((err) => console.warn('voice', err));
+        if (m && m.op === 'full') {
+          this.stop();
+          this.notice = `The lobby mic is full (${m.max} people on it). You can still chat. Try again in a bit.`;
+          emit('layout');
+        }
+      }),
+      lobby ? online.on('lobby', (L) => this.sync(lobbyPlayers(L))) : online.on('room', (room) => this.sync(room)),
       online.on('status', (up) => { if (up) this.rejoin(); }),
     ];
     this.retry = setInterval(() => this.connectAll(), 5000);
@@ -109,7 +120,7 @@ class Voice {
     setVoiceBed('off');
   }
 
-  me() { return this.online.pid; }
+  me() { return this.lobby ? `L${this.online.lobbyMe}` : this.online.pid; }
   track() { return this.local?.getAudioTracks()[0] || null; }
   transmitting() { return this.on && !this.muted && this.mic !== 'busy' && (!this.ptt || this.held); }
 
@@ -215,6 +226,7 @@ class Voice {
 
   announce() {
     if (!this.online.connected) return;
+    this.lastAnnounce = Date.now();
     this.online.voice({ op: 'state', on: this.on, muted: this.muted || this.mic === 'busy' });
   }
 
@@ -228,6 +240,8 @@ class Voice {
 
   sync(room) {
     this.players = (room && room.players) || [];
+    // After a reconnect the lobby forgets who was on the mic: say so again.
+    if (this.lobby && this.on && !this.players.some((p) => p.id === this.me() && p.voice) && Date.now() - (this.lastAnnounce || 0) > 2000) this.announce();
     const inVoice = new Set(this.players.filter((p) => p.voice).map((p) => p.id));
     for (const id of [...this.peers.keys()]) if (!inVoice.has(id)) this.drop(id);
     this.connectAll();
@@ -544,10 +558,11 @@ export function togglePeerMuted(id) {
   emit('chrome');
 }
 
-export function attachVoice(online) {
+export function attachVoice(online, opts = {}) {
   detachVoice();
-  live = new Voice(online);
-  if (online.room) live.sync(online.room);
+  live = new Voice(online, opts);
+  if (opts.lobby) { if (online.lobby) live.sync(lobbyPlayers(online.lobby)); }
+  else if (online.room) live.sync(online.room);
 }
 
 export function detachVoice() {

@@ -349,4 +349,35 @@ console.log('ok  idle connections get hung up');
   console.log('ok  open lobby: people, chat, room list, watchers, private rooms');
 }
 
+// ---------------------------------------------------------------- open mic in the lobby
+{
+  const box = {};
+  const h = createHub({ send: (id, m) => (box[id] ||= []).push(m), now: () => clock, timers, log: () => {}, lobbyVoiceMax: 2 });
+  const lastOf = (id, t) => [...(box[id] || [])].reverse().find((m) => m.t === t);
+  const sdp = { sdp: { type: 'offer', sdp: 'v=0 o=- 1 1 IN IP4 0.0.0.0' } };
+  ['v1', 'v2', 'v3', 'v4'].forEach((id) => { h.connect(id); h.message(id, { t: 'lobby', name: id, rid: 1 }); });
+  const nums = Object.fromEntries(['v1', 'v2', 'v3', 'v4'].map((id) => [id, box[id].find((m) => m.t === 'reply').me]));
+  const num = (id) => nums[id];
+  h.message('v1', { t: 'voice', op: 'state', on: true });
+  h.message('v2', { t: 'voice', op: 'state', on: true, muted: true });
+  let people = lastOf('v4', 'lobby').people;
+  assert.deepEqual(people.map((p) => [p.voice, p.muted]), [[true, false], [true, true], [false, false], [false, false]], 'everyone sees who is on the mic, right away');
+  h.message('v3', { t: 'voice', op: 'state', on: true });
+  assert.equal(lastOf('v3', 'voice').op, 'full', 'the open mic has a cap');
+  assert.equal(lastOf('v4', 'lobby').people[2].voice, false);
+  h.message('v1', { t: 'voice', op: 'rtc', to: `L${num('v2')}`, data: sdp });
+  const got = lastOf('v2', 'voice');
+  assert.equal(got.op, 'rtc');
+  assert.equal(got.from, `L${num('v1')}`, 'known by lobby number, not player id');
+  box.v3 = [];
+  h.message('v1', { t: 'voice', op: 'rtc', to: `L${num('v3')}`, data: sdp });
+  assert.equal(lastOf('v3', 'voice'), undefined, 'no signals to someone off the mic');
+  h.disconnect('v1');
+  people = lastOf('v4', 'lobby').people;
+  assert.equal(people.filter((p) => p.voice).length, 1, 'leaving frees the mic spot');
+  h.message('v3', { t: 'voice', op: 'state', on: true });
+  assert.equal(lastOf('v4', 'lobby').people.find((p) => p.n === num('v3')).voice, true);
+  console.log('ok  open mic in the lobby: who is on, cap, signals by lobby number');
+}
+
 console.log('all hub checks passed');
