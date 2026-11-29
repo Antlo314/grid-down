@@ -1317,9 +1317,22 @@ class Board3D {
 
   // The camera distance that shows the whole city with the default tilt, looking from
   // whichever side shows it bigger (a tall map turns sideways on a wide screen).
+  // Works out the "whole city" view for this screen size. It tries camera spots to find one that
+  // fits, then puts the camera back exactly where the player left it (zoom, angle and all), so a
+  // change in the board's size (the dice bar coming up, a longer status line) never resets their view.
   fit() {
     const T = this.T;
     if (!T) return;
+    const keepPos = this.camera.position.clone();
+    const keepRot = this.camera.quaternion.clone();
+    try { this.fitHome(T); } finally {
+      this.camera.position.copy(keepPos);
+      this.camera.quaternion.copy(keepRot);
+      this.camera.updateMatrixWorld();
+    }
+  }
+
+  fitHome(T) {
     const pts = [];
     for (const p of T.verts) pts.push(new THREE.Vector3(p.x * U, 0, p.y * U), new THREE.Vector3(p.x * U, 0.5, p.y * U));
     for (const p of T.ports) {
