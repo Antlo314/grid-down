@@ -2,7 +2,7 @@
 // email is in ADMIN_EMAILS gets past the first line (profiles.adminFor).
 //   GET  live              everyone on right now: the lobby and every room
 //   GET  players?q=        every profile (newest seen first), with emails, flags and who's online
-//   POST act { action, id | conn | code }   kick, mute, unmute, ban, unban, close (a room)
+//   POST act { action, id | conn | code }   kick, mute, unmute, ban, unban, supporter, unsupporter, close (a room)
 
 export function createAdminApi({ profiles, hub, log = (...a) => console.log(...a) }) {
   return async function adminApi(what, { post = false, body = null, query = new URLSearchParams(), token = null } = {}) {
@@ -27,10 +27,11 @@ export function createAdminApi({ profiles, hub, log = (...a) => console.log(...a
           log(`admin: ${admin.name} kicked ${id || conn} (${r.kicked} connection${r.kicked === 1 ? '' : 's'})`);
           return r;
         }
-        case 'mute': case 'unmute': case 'ban': case 'unban': {
-          const flags = body.action.endsWith('mute') ? { muted: body.action === 'mute' } : { banned: body.action === 'ban' };
+        case 'mute': case 'unmute': case 'ban': case 'unban': case 'supporter': case 'unsupporter': {
+          const a = body.action;
+          const flags = a.endsWith('mute') ? { muted: a === 'mute' } : a.endsWith('ban') ? { banned: a === 'ban' } : { supporter: a === 'supporter' };
           const r = await profiles.adminSet(admin, id, flags);
-          if (r.ok) hub.admin.setMod(r.id, { muted: r.muted, banned: r.banned });
+          if (r.ok) hub.admin.setMod(r.id, flags);
           return r;
         }
         case 'close': {

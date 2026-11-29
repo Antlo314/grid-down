@@ -40,7 +40,7 @@ async function call(path, { body, auth = false } = {}) {
 }
 
 function signedIn(r) {
-  if (r.ok) keep({ id: r.profile.id, name: r.profile.name, token: r.token, rating: r.profile.rating, rank: r.profile.rank, admin: !!r.admin });
+  if (r.ok) keep({ id: r.profile.id, name: r.profile.name, token: r.token, rating: r.profile.rating, rank: r.profile.rank, admin: !!r.admin, supporter: !!r.profile.supporter });
   return r;
 }
 
@@ -60,16 +60,23 @@ export async function me() {
   if (!account()) return { ok: false, error: 'Signed out' };
   const r = await call('me', { auth: true });
   const a = account();
-  if (r.ok && a) keep({ ...a, name: r.profile.name, rating: r.profile.rating, rank: r.profile.rank, admin: !!r.admin });
+  if (r.ok && a) keep({ ...a, name: r.profile.name, rating: r.profile.rating, rank: r.profile.rank, admin: !!r.admin, supporter: !!r.profile.supporter });
   return r;
 }
 
 // Signed in with an admin Google account (ADMIN_EMAILS on the server). This only shows the
 // admin screen; the server checks again on every admin call.
 export const isAdmin = () => !!(account() && account().admin);
+// Marked as a supporter by the admin (they gave on the Support page): a badge and the app early.
+export const isSupporter = () => !!(account() && account().supporter);
+export function noteSupporter(on) {
+  const a = account();
+  if (a) keep({ ...a, supporter: !!on });
+}
 export const adminLive = () => call('admin/live', { auth: true });
 export const adminPlayers = (q = '') => call(`admin/players?q=${encodeURIComponent(q)}`, { auth: true });
-// action: kick | mute | unmute | ban | unban | close. id = profile id, conn = a connection, code = a room.
+// action: kick | mute | unmute | ban | unban | supporter | unsupporter | close.
+// id = profile id, conn = a connection, code = a room.
 export const adminAct = (action, target = {}) => call('admin/act', { body: { action, ...target }, auth: true });
 
 export const leaders = () => call('leaders?n=50');

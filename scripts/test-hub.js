@@ -431,6 +431,9 @@ console.log('ok  idle connections get hung up');
   const back = askH('m2b', { t: 'join', code: room, name: 'Loud', pid: 'player-new-0003' });
   assert.equal(back.ok, false, 'a kicked profile cannot rejoin that room, even with a new player id');
 
+  h.admin.setMod('pa', { supporter: true });
+  assert.equal(lastOf('m1', 'perk').supporter, true, 'a new supporter is told right away');
+  assert.equal(lastOf('m1', 'room').room.players[0].sup, true, 'and the room shows the mark');
   assert.ok(h.admin.closeRoom(room).ok);
   assert.equal(lastOf('m1', 'kicked').closed, true);
   assert.equal(h.rooms.has(room), false, 'closing a room removes it');
@@ -438,7 +441,7 @@ console.log('ok  idle connections get hung up');
   h.admin.setMod('pa', { banned: true });
   assert.equal(lastOf('m1', 'bye').blocked, true);
   assert.ok(shut.has('m1'), 'blocking hangs up on them right away');
-  console.log('ok  admin: mute stops chat and voice, kick sticks to the room, block hangs up, close room');
+  console.log('ok  admin: mute stops chat and voice, kick sticks to the room, block hangs up, supporter mark, close room');
 }
 
 console.log('all hub checks passed');

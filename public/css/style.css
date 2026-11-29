@@ -1590,3 +1590,16 @@ body:not(.tour-on) .game.big-board .rcard b { font-size: 19px; background: none;
 .btn.act.end.ae-soon:not(:disabled) { border-color: var(--amber); box-shadow: 0 0 0 1px rgba(255, 176, 32, .5), 0 0 14px rgba(255, 176, 32, .35); animation: ae-pulse 1s ease-in-out infinite; }
 @keyframes ae-pulse { 50% { box-shadow: 0 0 0 1px rgba(255, 176, 32, .25), 0 0 4px rgba(255, 176, 32, .15); } }
 @media (prefers-reduced-motion: reduce) { .btn.act.end.ae-soon { animation: none; } }
+
+/* ---- supporters: a gold heart next to their name ---- */
+.sup-mark { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; margin-left: 4px; color: #ffc24a; filter: drop-shadow(0 0 4px rgba(255, 176, 32, .55)); font-style: normal; flex: none; }
+.sup-mark .ic { width: 1em; height: 1em; min-width: 12px; min-height: 12px; fill: currentColor; stroke: #7a4b00; stroke-width: 1.2; }
+.pname .sup-mark { margin-left: 2px; }
+.pname .sup-mark .ic { width: 13px; height: 13px; }
+.st-face small .sup-mark .ic { width: 10px; height: 10px; min-width: 10px; min-height: 10px; }
+.sup-line { color: #ffc24a; }
+.sup-inline { color: #ffc24a; }
+.sup-inline .ic { width: 16px; height: 16px; fill: currentColor; vertical-align: -3px; }
+.adm-tag.sup { background: rgba(255, 176, 32, .2); color: #ffc24a; }
+.adm-btn.sup { border-color: rgba(255, 194, 74, .55); color: #ffd98a; }
+.btn.dl.soon { opacity: .55; filter: grayscale(1); cursor: pointer; }

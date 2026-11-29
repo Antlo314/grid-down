@@ -16,7 +16,7 @@ import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
 import { playIntro, shouldAutoPlay } from './ui/intro.js';
 import { gameAwards, recordGame, record, BADGES, GAME_AWARDS, mergeRecord, badgeSummary } from './ui/awards.js';
-import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profileStatus, googleSignIn, isAdmin, adminLive, adminPlayers, adminAct } from './net/account.js';
+import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profileStatus, googleSignIn, isAdmin, isSupporter, noteSupporter, adminLive, adminPlayers, adminAct } from './net/account.js';
 import { adminPanelHTML } from './ui/admin.js';
 import { mountGoogleButton } from './net/google-button.js';
 import {
@@ -109,6 +109,8 @@ const faceHTML = (p, cls = '') => {
   return a ? `<i class="face-av ${cls}" style="background-image:url(${crewUrl(a)})"></i>` : `<i class="face-av init ${cls}">${esc(String(p.name || '?').trim().charAt(0).toUpperCase())}</i>`;
 };
 const myAvatar = () => cleanAvatar(store.get('gd.avatar', ''));
+// A supporter's gold heart, next to their name wherever it shows.
+const supMark = (on) => (on ? `<i class="sup-mark" title="Supporter" role="img" aria-label="Supporter">${icon('heart')}</i>` : '');
 const sess = () => S.session;
 const view = () => (S.session ? S.session.view() : null);
 const meIdx = (v) => v.me;
@@ -374,6 +376,8 @@ function renderHomePanel() {
     body = adminPanelHTML(S.adm || {}, account() && account().id, (p) => faceHTML(p));
   } else if (S.panel === 'install') {
     body = installPanel();
+  } else if (S.panel === 'early') {
+    body = earlyPanel();
   } else if (S.panel === 'sound') {
     body = `<h2>Sound &amp; music</h2><p class="muted">Saved on this device.</p>${soundControls()}${voiceSettingsBlock()}`;
   }
@@ -627,6 +631,11 @@ function wireMod(o) {
     modToldAt = Date.now();
     toast(m.muted ? 'An admin muted you. Chat and voice are off for now.' : 'An admin unmuted you. You can chat and talk again.', m.muted ? 'error' : '');
   });
+  o.on('perk', (m) => {
+    if (!account() || isSupporter() === !!m.supporter) return;
+    noteSupporter(m.supporter);
+    supporterNews();
+  });
   o.on('removed', (m) => {
     if (m.blocked) { blockedOut(); return; }
     if (S.street === o) { toast('An admin took you out of the lobby', 'error'); leaveStreet(); renderHome(); }
@@ -698,8 +707,9 @@ async function adminDo(el) {
 }
 
 // ================================================================== DOWNLOAD THE APP
-// The game installs as an app (manifest.webmanifest + sw.js). Only the admin can install it
-// for now: everyone else sees the button greyed out, and their page has no manifest or worker.
+// The game installs as an app (manifest.webmanifest + sw.js). Only the admin and supporters can
+// install it for now: everyone else sees the button greyed out (a tap says how to get it early),
+// and their page has no manifest or worker.
 const INSTALL = { prompt: null, on: false };
 const inApp = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -707,7 +717,7 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); INST
 window.addEventListener('appinstalled', () => { INSTALL.prompt = null; toast('Grid Down is on your home screen'); });
 
 function installOn() {
-  if (INSTALL.on || !isAdmin()) return;
+  if (INSTALL.on || !appEarly()) return;
   INSTALL.on = true;
   if (!document.querySelector('link[rel="manifest"]')) {
     const l = document.createElement('link');
@@ -718,14 +728,40 @@ function installOn() {
   if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
+const appEarly = () => isAdmin() || isSupporter();
+
 function downloadBtn() {
-  const on = isAdmin();
+  const on = appEarly();
   if (on && inApp()) return '';
-  return `<button class="btn dl${on ? '' : ' soon'}" data-act="download" ${on ? '' : 'disabled aria-disabled="true"'}>${icon('download')}<span><b>Download the app</b><small>${on ? 'Put Grid Down on your home screen' : 'Coming soon'}</small></span></button>`;
+  return on
+    ? `<button class="btn dl" data-act="download">${icon('download')}<span><b>Download the app</b><small>${isSupporter() ? 'Supporters get it first. Thank you!' : 'Put Grid Down on your home screen'}</small></span></button>`
+    : `<button class="btn dl soon" data-act="download-soon" aria-disabled="true">${icon('download')}<span><b>Download the app</b><small>Coming soon. Supporters get it first.</small></span></button>`;
+}
+
+// For everyone who isn't a supporter yet: how to get the app early.
+function earlyPanel() {
+  const a = account();
+  return `<h2>Get the app first</h2>
+    <p>The Grid Down app is coming soon. <b>Supporters get it first</b>, plus a gold heart <span class="sup-inline">${icon('heart')}</span> next to their name on the leaderboard and in every game.</p>
+    <p class="muted">Give any amount on the Support page. So we can find your profile, use the email you sign in with${a ? `, or put your crew name (<b>${esc(a.name)}</b>) where it asks` : ''}. We'll unlock it on your profile.</p>
+    ${supportBtn('primary big')}`;
+}
+
+// Became a supporter (the admin marked them): say thanks once, and open the app download.
+function supporterNews() {
+  const a = account();
+  if (!a) return;
+  installOn();
+  const key = `gd.sup.told.${a.id}`;
+  if (!store.get(key)) {
+    store.set(key, '1');
+    toast('You\'re a Grid Down Supporter. Thank you! The app download is unlocked on the home screen.', 'big');
+  }
+  if (S.screen === 'home' && !S.panel) renderHome();
 }
 
 async function installApp() {
-  if (!isAdmin()) return;
+  if (!appEarly()) return;
   installOn();
   if (inApp()) { toast("You're already in the app"); return; }
   if (INSTALL.prompt) {
@@ -849,7 +885,7 @@ function updateStreet() {
   const L = o.lobby;
   const people = L.people || [];
   $('st-people').innerHTML = `<div class="st-count"><b>${people.length}</b> here now${L.playing ? ` · <b>${L.playing}</b> in games` : ''}</div>
-    <div class="st-faces">${people.slice(0, 30).map((p) => `<span class="st-face${p.n === o.lobbyMe ? ' me' : ''}${p.voice ? ' onmic' : ''}" data-vp="L${p.n}">${faceHTML(p)}${p.voice ? `<i class="st-micdot">${icon(p.muted ? 'mute' : 'mic')}</i>` : ''}<small>${esc(p.name)}</small></span>`).join('')}</div>`;
+    <div class="st-faces">${people.slice(0, 30).map((p) => `<span class="st-face${p.n === o.lobbyMe ? ' me' : ''}${p.voice ? ' onmic' : ''}" data-vp="L${p.n}">${faceHTML(p)}${p.voice ? `<i class="st-micdot">${icon(p.muted ? 'mute' : 'mic')}</i>` : ''}<small>${esc(p.name)}${supMark(p.sup)}</small></span>`).join('')}</div>`;
   const onMic = people.filter((p) => p.voice).length;
   const mic = $('st-mic');
   if (mic) mic.innerHTML = onMic ? `${icon('mic')} ${onMic}/${L.voiceMax || 8} on the mic` : voiceSnapshot().joined ? '' : 'Tap the mic to talk';
@@ -925,7 +961,7 @@ function renderLobby() {
     const p = room.players[k];
     if (!p) { seats.push(`<div class="seat empty"><i class="dot"></i><span>Open seat</span></div>`); continue; }
     const tags = [p.id === o.pid ? '<em>you</em>' : '', p.id === room.hostId ? `<em class="host">${icon('crown')}host</em>` : '', p.isBot ? `<em>${icon('cpu')}cpu</em>` : '', !p.connected ? '<em class="away">away</em>' : ''].join('');
-    seats.push(`<div class="seat" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}">${faceHTML(p)}<span class="nm">${esc(p.name)}</span>${tags}${voicePeerBtn(p)}${isHost && p.id !== o.pid ? `<button class="iconbtn" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove">${icon('x')}</button>` : ''}</div>`);
+    seats.push(`<div class="seat" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}">${faceHTML(p)}<span class="nm">${esc(p.name)}${supMark(p.sup)}</span>${tags}${voicePeerBtn(p)}${isHost && p.id !== o.pid ? `<button class="iconbtn" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove">${icon('x')}</button>` : ''}</div>`);
   }
   const n = room.players.length;
   app.innerHTML = `
@@ -2283,7 +2319,7 @@ function renderPlayers(v) {
       stats = `<div class="pstats"><b class="pts">${p.points}</b><span class="st" title="Resource cards">${icon('cards')}${hand}</span><span class="st" title="${esc(R.cardName)}s">${icon('radio')}${cards}</span>${v.longest === j ? `<span class="bonus" title="${esc(R.bonuses.longest.name)}">${icon('route')}</span>` : ''}${v.army === j ? `<span class="bonus" title="${esc(R.bonuses.army.name)}">${icon('shield')}</span>` : ''}</div>`;
     }
     return `<div class="pchip${active ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}${extra}" data-j="${j}" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}">
-      <div class="prow"><div class="pname">${faceHTML(p)}<span>${esc(p.name)}</span>${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>${voicePeerBtn(p)}</div>
+      <div class="prow"><div class="pname">${faceHTML(p)}<span>${esc(p.name)}</span>${supMark(room && (room.players.find((rp) => rp.id === p.id) || {}).sup)}${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>${voicePeerBtn(p)}</div>
       ${stats}
     </div>`;
   }).join('');
@@ -2896,7 +2932,7 @@ function acctStrip() {
     return `<button class="btn acct-new" data-act="acct-open" data-m="signup">${icon('crown')}<span><b>Make your profile</b><small>Keep your wins, badges and rank on the leaderboard. ${S.google ? 'One tap with Google, or a name and PIN.' : 'Just a name and a 4-digit PIN.'}</small></span></button>
       <button class="link acct-have" data-act="acct-open" data-m="signin">Already have one? Sign in</button>`;
   }
-  return `<button class="acct-chip" data-act="profile-me">${faceHTML({ name: a.name, avatar: myAvatar() })}<span><b>${esc(a.name)}</b><small>Rating ${a.rating ?? 1000}${a.rank ? ` · #${a.rank}` : ''} · tap for your profile</small></span>${icon('crown')}</button>`;
+  return `<button class="acct-chip" data-act="profile-me">${faceHTML({ name: a.name, avatar: myAvatar() })}<span><b>${esc(a.name)}${supMark(a.supporter)}</b><small>${a.supporter ? 'Supporter · ' : ''}Rating ${a.rating ?? 1000}${a.rank ? ` · #${a.rank}` : ''} · tap for your profile</small></span>${icon('crown')}</button>`;
 }
 
 // The sign-in forms: in the home sheet, or (wall) right on the home screen before anyone can play.
@@ -3058,7 +3094,7 @@ function profilePanel() {
   const earned = (p.badges && p.badges.earned) || {};
   const awards = GAME_AWARDS.filter((a) => p.awards && p.awards[a[0]]);
   const recent = (p.recent || []).slice().reverse();
-  return `<div class="prof-head">${faceHTML({ name: p.name, avatar: p.avatar }, 'big')}<div><h2>${esc(p.name)}</h2><p class="muted small">Joined ${new Date(p.created).toLocaleDateString()}</p></div></div>
+  return `<div class="prof-head">${faceHTML({ name: p.name, avatar: p.avatar }, 'big')}<div><h2>${esc(p.name)}${supMark(p.supporter)}</h2><p class="muted small">${p.supporter ? '<b class="sup-line">Supporter</b> · ' : ''}Joined ${new Date(p.created).toLocaleDateString()}</p></div></div>
     <div class="prof-nums">
       <div><b>${p.rating}</b><small>Rating</small></div>
       <div><b>${p.rank ? `#${p.rank}` : '–'}</b><small>Rank</small></div>
@@ -3093,7 +3129,7 @@ function leadersPanel() {
   const mine = account() && account().name.toLowerCase();
   const rows = st.players || [];
   return `${head}<p class="muted">Ranked by rating from online games. Beat a higher-rated crew to climb faster.</p>
-    ${rows.length ? `<div class="lb">${rows.map((p) => `<button class="lb-row${p.name.toLowerCase() === mine ? ' me' : ''}${p.rank <= 3 ? ` top${p.rank}` : ''}" data-act="profile-of" data-name="${esc(p.name)}"><span class="lb-rank">${p.rank}</span>${faceHTML(p)}<b class="lb-name">${esc(p.name)}</b><span class="lb-wg">${p.wins}W · ${p.games}G</span><b class="lb-rt">${p.rating}</b></button>`).join('')}</div>` : '<p class="muted">Nobody is ranked yet. Win an online game to get on the board first.</p>'}
+    ${rows.length ? `<div class="lb">${rows.map((p) => `<button class="lb-row${p.name.toLowerCase() === mine ? ' me' : ''}${p.rank <= 3 ? ` top${p.rank}` : ''}" data-act="profile-of" data-name="${esc(p.name)}"><span class="lb-rank">${p.rank}</span>${faceHTML(p)}<b class="lb-name">${esc(p.name)}${supMark(p.supporter)}</b><span class="lb-wg">${p.wins}W · ${p.games}G</span><b class="lb-rt">${p.rating}</b></button>`).join('')}</div>` : '<p class="muted">Nobody is ranked yet. Win an online game to get on the board first.</p>'}
     <p class="muted small">${st.total || 0} profile${st.total === 1 ? '' : 's'} so far.</p>
     ${account() ? '' : `<button class="btn primary" data-act="acct-open" data-m="signup">${icon('crown')} Make your profile</button>`}`;
 }
@@ -3500,6 +3536,7 @@ const ACTIONS = {
   'adm-search': () => { if (!S.adm) return; S.adm.q = ($('adm-q')?.value || '').trim(); S.adm.players = null; adminRender(); adminLoad(); },
   'adm-act': (el) => adminDo(el),
   download: () => installApp(),
+  'download-soon': () => { S.panel = 'early'; renderHomePanel(); },
   'awards-panel': () => { S.panel = 'awards'; renderHomePanel(); },
   'acct-open': (el) => { S.acct = { mode: el.dataset.m || 'signup', busy: false, error: '' }; S.panel = 'account'; renderHomePanel(); setTimeout(() => $('acct-name')?.focus(), 50); },
   'acct-mode': (el) => { S.acct = { mode: el.dataset.m, busy: false, error: '' }; acctRender(); },
@@ -3993,7 +4030,7 @@ function thanksToast() {
     const u = new URL(location.href); u.searchParams.delete('thanks');
     history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
   } catch { /* ignore */ }
-  setTimeout(() => toast('Thank you for supporting Grid Down!', 'big'), 500);
+  setTimeout(() => toast(isSupporter() ? 'Thank you for supporting Grid Down!' : 'Thank you for supporting Grid Down! Your gold heart and the app unlock once we match your gift to your profile.', 'big'), 500);
 }
 
 function boot() {
@@ -4006,8 +4043,10 @@ function boot() {
     // signed in already: check the profile is still good (and whether it's the admin's)
     if (S.pro && account()) {
       const was = isAdmin();
+      const wasSup = isSupporter();
       myProfile().then((r) => {
         if (r.blocked) toast('This profile has been blocked', 'error');
+        if (r.ok && isSupporter() && !wasSup) { supporterNews(); return; }
         if ((r.signedOut || isAdmin() !== was) && S.screen === 'home' && !S.panel) renderHome();
         installOn();
       });

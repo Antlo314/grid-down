@@ -213,6 +213,9 @@ export class Online {
       case 'mod':
         this.emit('mod', msg);
         break;
+      case 'perk':
+        this.emit('perk', msg);
+        break;
       default:
         break;
     }

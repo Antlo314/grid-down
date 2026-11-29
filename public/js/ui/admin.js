@@ -16,13 +16,14 @@ export function ago(ms, now = Date.now()) {
 }
 
 const tag = (text, cls = '') => `<span class="adm-tag ${cls}">${text}</span>`;
+const sup = (on) => (on ? tag('supporter', 'sup') : '');
 
 // One button. Kick, block and close take two taps: the first one turns it red ("Kick?").
-function btn(st, action, label, target, danger = false) {
+function btn(st, action, label, target, danger = false, cls = '') {
   const key = `${action}:${target.id || target.conn || target.code || ''}`;
   const armed = st.arm === key;
   const data = Object.entries(target).filter(([, v]) => v).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('');
-  return `<button class="adm-btn${danger ? ' danger' : ''}${armed ? ' armed' : ''}" data-act="adm-act" data-a="${action}"${data} ${st.busy ? 'disabled' : ''}${armed ? ` aria-label="Tap again to ${label.toLowerCase()}"` : ''}>${armed ? `${label}?` : label}</button>`;
+  return `<button class="adm-btn${danger ? ' danger' : ''}${cls ? ` ${cls}` : ''}${armed ? ' armed' : ''}" data-act="adm-act" data-a="${action}"${data} ${st.busy ? 'disabled' : ''}${armed ? ` aria-label="Tap again to ${label.toLowerCase()}"` : ''}>${armed ? `${label}?` : label}</button>`;
 }
 
 // The buttons for one person, wherever they show up.
@@ -39,12 +40,12 @@ function liveTab(st, me) {
   const L = st.live;
   if (!L) return st.error ? `<p class="acct-err">${esc(st.error)}</p>` : '<p class="muted"><span class="pulse"></span> Loading…</p>';
   const lobby = L.lobby.length
-    ? L.lobby.map((p) => `<div class="adm-row"><span class="adm-who"><b>${esc(p.name)}</b>${p.voice ? tag('on mic') : ''}${p.muted ? tag('muted', 'warn') : ''}${p.profile ? '' : tag('guest')}</span><span class="adm-btns">${personBtns(st, me, p)}</span></div>`).join('')
+    ? L.lobby.map((p) => `<div class="adm-row"><span class="adm-who"><b>${esc(p.name)}</b>${sup(p.sup)}${p.voice ? tag('on mic') : ''}${p.muted ? tag('muted', 'warn') : ''}${p.profile ? '' : tag('guest')}</span><span class="adm-btns">${personBtns(st, me, p)}</span></div>`).join('')
     : '<p class="muted small">Nobody is in the lobby.</p>';
   const rooms = L.rooms.length
     ? L.rooms.map((r) => `<div class="adm-room">
         <div class="adm-room-head"><b class="mono">${esc(r.code)}</b><span class="muted small">${r.status === 'playing' ? `playing, round ${r.round}` : r.status === 'over' ? 'game over' : 'waiting to start'}${r.open ? '' : ', private'}${r.watchers ? `, ${r.watchers} watching` : ''}</span>${btn(st, 'close', 'Close room', { code: r.code }, true)}</div>
-        ${r.players.map((p) => `<div class="adm-row"><span class="adm-who"><b>${esc(p.name)}</b>${p.host ? tag('host') : ''}${p.bot ? tag('CPU') : ''}${!p.bot && !p.connected ? tag('away') : ''}${p.voice ? tag('on mic') : ''}${p.muted ? tag('muted', 'warn') : ''}${!p.bot && !p.profile ? tag('guest') : ''}</span><span class="adm-btns">${p.connected ? personBtns(st, me, p) : (p.profile === me ? tag('you', 'you') : '')}</span></div>`).join('')}
+        ${r.players.map((p) => `<div class="adm-row"><span class="adm-who"><b>${esc(p.name)}</b>${sup(p.sup)}${p.host ? tag('host') : ''}${p.bot ? tag('CPU') : ''}${!p.bot && !p.connected ? tag('away') : ''}${p.voice ? tag('on mic') : ''}${p.muted ? tag('muted', 'warn') : ''}${!p.bot && !p.profile ? tag('guest') : ''}</span><span class="adm-btns">${p.connected ? personBtns(st, me, p) : (p.profile === me ? tag('you', 'you') : '')}</span></div>`).join('')}
       </div>`).join('')
     : '<p class="muted small">No rooms open.</p>';
   return `<p class="muted small">${L.connections} connected · ${L.signedIn} signed in · ${L.rooms.length} room${L.rooms.length === 1 ? '' : 's'}${L.stats && L.stats.playing !== undefined ? ` · ${L.stats.playing} playing` : ''}</p>
@@ -63,9 +64,12 @@ function playersTab(st, me, face) {
       p.admin ? tag('admin', 'you') : '',
       p.muted ? tag('muted', 'warn') : '',
       p.banned ? tag('blocked', 'bad') : '',
+      p.supporter ? tag('supporter', 'sup') : '',
       p.news ? tag('news') : '',
     ].join('');
-    const btns = mine || p.admin ? '' : [
+    const supBtn = p.supporter ? btn(st, 'unsupporter', 'Remove supporter', { id: p.id }) : btn(st, 'supporter', 'Make supporter', { id: p.id }, false, 'sup');
+    const btns = mine || p.admin ? supBtn : [
+      supBtn,
       p.muted ? btn(st, 'unmute', 'Unmute', { id: p.id }) : btn(st, 'mute', 'Mute', { id: p.id }),
       p.banned ? btn(st, 'unban', 'Unblock', { id: p.id }) : btn(st, 'ban', 'Block', { id: p.id }, true),
       p.online ? btn(st, 'kick', 'Kick', { id: p.id }, true) : '',
@@ -91,6 +95,6 @@ export function adminPanelHTML(st, me, face) {
       <button class="${players ? 'on' : ''}" data-act="adm-tab" data-t="players">${icon('people')} All players</button>
     </div>
     <div class="adm-body">${players ? playersTab(st, me, face) : liveTab(st, me)}</div>
-    <p class="muted small adm-help">Mute: no chat or voice. Kick: out of their room or the lobby, and they can't rejoin that room. Block: signed out and can't sign back in until you unblock them.</p>
+    <p class="muted small adm-help">Supporter: a gold heart by their name and the app download unlocked (find them by the email or crew name from their donation). Mute: no chat or voice. Kick: out of their room or the lobby, and they can't rejoin that room. Block: signed out and can't sign back in until you unblock them.</p>
     <button class="btn ghost" data-act="adm-refresh" ${st.busy ? 'disabled' : ''}>${icon('rotate')} Refresh</button>`;
 }

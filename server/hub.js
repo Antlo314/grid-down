@@ -40,6 +40,7 @@ export function createHub(opts = {}) {
   // Filled in when a connection signs in (auth) and when the admin changes it.
   const mod = new Map();
   const isMuted = (connId) => { const c = conns.get(connId); return !!(c && c.profile && mod.get(c.profile)?.muted); };
+  const isSupporter = (profile) => !!(profile && mod.get(profile)?.supporter);
   const MUTED_NOTE = { t: 'mod', muted: true };
 
   // The open lobby: everyone who's in it, its chat, and the list of open rooms.
@@ -78,7 +79,7 @@ export function createHub(opts = {}) {
       watchers: room.watchers ? room.watchers.size : 0,
       players: room.players.map((p) => ({
         id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar || null, connected: p.isBot || p.connected,
-        voice: !!(p.voice && !p.isBot), muted: !!(p.voice && p.voiceMuted), pro: !!p.profile,
+        voice: !!(p.voice && !p.isBot), muted: !!(p.voice && p.voiceMuted), pro: !!p.profile, sup: isSupporter(p.profile),
       })),
     };
   }
@@ -142,7 +143,7 @@ export function createHub(opts = {}) {
     for (const r of rooms.values()) playing += r.players.filter((p) => !p.isBot && p.connected).length;
     return {
       t: 'lobby',
-      people: [...lobby.members.values()].map((m) => ({ n: m.n, name: m.name, avatar: m.avatar, voice: !!m.voice, muted: !!(m.voice && m.muted) })),
+      people: [...lobby.members].map(([id, m]) => ({ n: m.n, name: m.name, avatar: m.avatar, voice: !!m.voice, muted: !!(m.voice && m.muted), sup: isSupporter(conns.get(id)?.profile) })),
       voiceMax: lobbyVoiceMax,
       rooms: openRooms(),
       playing,
@@ -381,8 +382,9 @@ export function createHub(opts = {}) {
         if (!c) return;
         c.profile = id || null;
         const flags = id && profiles.flagsFor ? await profiles.flagsFor(id) : null;
-        if (flags) mod.set(id, { muted: flags.muted, banned: flags.banned });
+        if (flags) mod.set(id, { muted: flags.muted, banned: flags.banned, supporter: !!flags.supporter });
         if (flags && flags.banned) { hangUp(connId, { blocked: true }); return; }
+        if (flags && flags.supporter) { if (lobby.members.has(connId)) lobbyNow(); const r = rooms.get(c.code); if (r) broadcastRoom(r); }
         const room = rooms.get(c.code);
         const seat = room && room.players.find((p) => p.id === c.pid && p.connId === connId);
         if (seat && id && (!room.state || room.state.status !== 'playing' || !seat.profile)) { seat.profile = id; broadcastRoom(room); }
@@ -760,7 +762,7 @@ export function createHub(opts = {}) {
       signedIn: [...conns.values()].filter((c) => c.profile).length,
       lobby: [...lobby.members].map(([id, m]) => {
         const c = conns.get(id);
-        return { conn: id, name: m.name, profile: (c && c.profile) || null, voice: !!m.voice, muted: !!nameOf(c).muted };
+        return { conn: id, name: m.name, profile: (c && c.profile) || null, voice: !!m.voice, muted: !!nameOf(c).muted, sup: !!nameOf(c).supporter };
       }),
       rooms: [...rooms.values()].map((r) => ({
         code: r.code, open: r.open !== false, rules: r.rules,
@@ -768,7 +770,7 @@ export function createHub(opts = {}) {
         round: r.state ? r.state.round : 0, watchers: r.watchers ? r.watchers.size : 0,
         players: r.players.map((p) => ({
           name: p.name, bot: !!p.isBot, connected: !!p.connected, profile: p.profile || null, conn: p.connId || null,
-          host: p.id === r.hostId, voice: !!p.voice, muted: !!(p.profile && mod.get(p.profile)?.muted),
+          host: p.id === r.hostId, voice: !!p.voice, muted: !!(p.profile && mod.get(p.profile)?.muted), sup: isSupporter(p.profile),
         })),
       })),
     };
@@ -803,11 +805,18 @@ export function createHub(opts = {}) {
     return { ok: true, kicked: n };
   }
 
-  // The admin muted, unmuted, blocked or unblocked a profile.
+  // The admin muted, unmuted, blocked, unblocked or marked a profile as a supporter.
   function setMod(profile, flags) {
-    const cur = { ...(mod.get(profile) || { muted: false, banned: false }), ...flags };
+    const before = mod.get(profile) || { muted: false, banned: false, supporter: false };
+    const cur = { ...before, ...flags };
     mod.set(profile, cur);
     if (cur.banned) { for (const id of connsOf(profile)) hangUp(id, { blocked: true }); return; }
+    if (!!cur.supporter !== !!before.supporter) {
+      for (const id of connsOf(profile)) send(id, { t: 'perk', supporter: !!cur.supporter });
+      lobbyNow();
+      for (const r of rooms.values()) if (r.players.some((p) => p.profile === profile)) broadcastRoom(r);
+    }
+    if (flags.muted === undefined) return;
     for (const id of connsOf(profile)) {
       send(id, { t: 'mod', muted: !!cur.muted });
       if (!cur.muted) continue;
