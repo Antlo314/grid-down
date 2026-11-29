@@ -9,7 +9,7 @@
 
 import { spoken } from './narration.js';
 
-export const LOBBY_VOICED = false;
+export const LOBBY_VOICED = true;
 
 // target: what lights up (a CSS selector; several matches light up as one box).
 // place: where the card sits, when it matters.
