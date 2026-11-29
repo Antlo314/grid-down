@@ -1495,3 +1495,44 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .rules h3 { display: flex; align-items: center; gap: 8px; }
 .rules .rsay { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 176, 32, .35); background: transparent; color: var(--amber); cursor: pointer; flex: none; }
 .rules .rsay svg { width: 14px; height: 14px; }
+
+/* ---------------------------------------------------------------- bigger board */
+/* The players row and the log line step aside, and the cards shrink to a strip of counts.
+   (Not during the walkthrough, which points at those parts.) */
+body:not(.tour-on) .game.big-board .players,
+body:not(.tour-on) .game.big-board .ticker { display: none; }
+body:not(.tour-on) .game.big-board .hand { margin-top: 4px; }
+body:not(.tour-on) .game.big-board .rcard,
+body:not(.tour-on) .game.big-board .rcard.has-art { height: 34px; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 5px; padding: 0; }
+body:not(.tour-on) .game.big-board .rcard .art,
+body:not(.tour-on) .game.big-board .rcard small,
+body:not(.tour-on) .game.big-board .rcard.has-art::after { display: none; }
+body:not(.tour-on) .game.big-board .rcard.has-art .ic { position: static; padding: 0; background: none; width: 18px; height: 18px; }
+body:not(.tour-on) .game.big-board .rcard.has-art { background: linear-gradient(180deg, color-mix(in srgb, var(--rc) 20%, #12151c), #11141a); }
+body:not(.tour-on) .game.big-board .rcard b { font-size: 19px; background: none; padding: 0; }
+
+/* ---------------------------------------------------------------- phone turned sideways */
+/* The city on the left at full height; players, status, cards and buttons in a column on the right. */
+@media (orientation: landscape) and (max-height: 560px) {
+  .game {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(46vw, 390px);
+    grid-template-rows: auto auto auto 1fr auto auto auto;
+    grid-template-areas: "board top" "board players" "board status" "board space" "board ticker" "board hand" "board actions";
+    column-gap: 8px;
+    padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 6px) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .topbar { grid-area: top; height: 38px; padding: 0; }
+  .topbar .title b { font-size: 15px; }
+  .topbar .title span { font-size: 10px; }
+  .players { grid-area: players; padding: 0; gap: 4px; }
+  .pchip { padding: 4px 6px 4px 8px; }
+  .status { grid-area: status; margin: 4px 0 0; padding: 5px 9px; min-height: 0; font-size: 13px; }
+  .board-wrap { grid-area: board; }
+  .ticker { grid-area: ticker; margin: 2px 0 4px; }
+  .hand { grid-area: hand; padding: 0; gap: 4px; }
+  .rcard { height: 40px; }
+  .rcard.has-art { height: 50px; }
+  .actions { grid-area: actions; padding: 4px 0 6px; gap: 4px; }
+  .btn.act, .btn.roll { min-height: 44px; }
+}

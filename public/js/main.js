@@ -843,7 +843,7 @@ function enterGame(s) {
   const goal = s.view().winPoints || 10;
   const label = `${R.id === 'base' ? mode : `${mode} · ${esc(R.short.toUpperCase())}`}${goal !== 10 ? ` · FIRST TO ${goal}` : ''}`;
   app.innerHTML = `
-<main class="game" id="game">
+<main class="game${bigBoard() ? ' big-board' : ''}" id="game">
   <header class="topbar">
     <div class="top-side"><button class="iconbtn" data-act="menu" aria-label="Menu">${icon('menu')}</button><button class="iconbtn" data-act="rules" aria-label="How to play" title="How to play">${icon('info')}</button></div>
     <div class="title"><b>GRID DOWN</b><span id="g-sub">${label}</span></div>
@@ -1001,6 +1001,8 @@ const hintsOn = () => store.get(HINTS_KEY) !== '0';
 // ---- the narrator: reads the walkthrough and How to play out loud --------------------------------
 // One switch for both, kept on this phone. It shows on the walkthrough card, the How to play sheet
 // and in Sound.
+const BIG_KEY = 'gd.bigboard';
+const bigBoard = () => store.get(BIG_KEY) === '1';
 const NARR_KEY = 'gd.narrator';
 const narratorOn = () => store.get(NARR_KEY) !== '0';
 const narrBtn = (cls) => (cls === 'icon'
@@ -2064,13 +2066,14 @@ function renderTools(three, loading) {
   const el = $('g-tools');
   if (!el) return;
   const can3D = hasWebGL() && !B3.failed;
+  const big = `<button class="iconbtn" data-act="bigboard" aria-label="${bigBoard() ? 'Show cards and players' : 'Bigger board'}" title="${bigBoard() ? 'Show cards and players' : 'Bigger board'}">${icon(bigBoard() ? 'shrink' : 'expand')}</button>`;
   if (three) {
-    el.innerHTML = `<button class="iconbtn" data-act="turn" aria-label="Turn the board">${icon('rotate')}</button>
+    el.innerHTML = `${big}<button class="iconbtn" data-act="turn" aria-label="Turn the board">${icon('rotate')}</button>
       <button class="iconbtn" data-act="recenter" aria-label="Show the whole city">${icon('center')}</button>
       <button class="iconbtn viewbtn" data-act="view" aria-label="Switch to the flat map">${icon('map')}</button>`;
   } else {
     el.innerHTML = `${loading ? `<span class="loading3d"><i class="pulse"></i>3D city loading</span>` : ''}
-      <button class="iconbtn zoombtn" data-act="zoom" aria-label="Zoom">${icon(G.zoom ? 'unzoom' : 'zoom')}</button>
+      ${big}<button class="iconbtn zoombtn" data-act="zoom" aria-label="Zoom">${icon(G.zoom ? 'unzoom' : 'zoom')}</button>
       ${can3D && !loading ? `<button class="iconbtn viewbtn" data-act="view" aria-label="Switch to the 3D board">${icon('cube')}</button>` : ''}`;
   }
 }
@@ -3021,6 +3024,16 @@ const ACTIONS = {
   },
   turn: () => { if (B3.board) B3.board.turn(1); },
   recenter: () => { if (B3.board) B3.board.resetView(); },
+  // Bigger board: the players row and the log line step aside and the cards shrink to a strip,
+  // so the city gets most of the screen. Kept on this phone.
+  bigboard: () => {
+    store.set(BIG_KEY, bigBoard() ? '0' : '1');
+    const g = $('game');
+    if (g) g.classList.toggle('big-board', bigBoard());
+    G.boardKey = '';
+    const v = view();
+    if (v) renderBoard(v);
+  },
   zoom: () => {
     G.zoom = !G.zoom;
     const wrap = $('g-boardwrap');
@@ -3292,7 +3305,7 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['narrator-toggle', 'rules-say', 'menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
+const FREE_ACTS = new Set(['bigboard', 'narrator-toggle', 'rules-say', 'menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
 
 const NO_CLICK = new Set(['end-confirm', 'decline', 'bank-go', 'roll']); // these have their own sounds
 const NEED_SIGNIN = new Set(['create', 'join', 'join-invite', 'practice', 'pass', 'street', 'resume', 'tour-start']);

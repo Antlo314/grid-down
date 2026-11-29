@@ -23,9 +23,9 @@ const TOP = PLATE_H; // pieces stand on the plates, straddling the streets
 // expansion load when a game needs them (blocks stand in until they arrive).
 const BASE_MODELS = ['zone-fuel', 'zone-parts', 'zone-water', 'zone-food', 'zone-power', 'zone-dead',
   'piece-camp', 'piece-stronghold', 'raiders', 'trading-post', 'prop-streetlight', 'prop-wreck'];
-// Default camera tilt from straight down (radians): lower on tall phone screens, where
-// there's room to spare above and below the city.
-const polarFor = (aspect) => (aspect < 1.1 ? 0.74 : 0.66);
+// Default camera tilt from straight down (radians). On a tall, narrow board area (the big board
+// on a phone) it looks down more steeply, so the city isn't squashed flat in the middle.
+const polarFor = (aspect) => (aspect < 0.72 ? 0.52 : aspect < 1.1 ? 0.74 : 0.66);
 
 const zoneModel = (R, zone) => (R.zones[zone] && R.zones[zone].model) || `zone-${zone}`;
 const assetBase = () => (typeof window !== 'undefined' && window.GD_ASSETS) || 'assets/models/';
@@ -1172,6 +1172,7 @@ class Board3D {
           grp.add(dot);
         }
         grp.position.set(p.x * U, TOP + (up ? 0.1 : 0.03), p.y * U);
+        grp.userData.outer = up ? 0.44 : 0.2;
         grp.renderOrder = 20;
         grp.traverse((o) => { o.renderOrder = 20; });
         this.spotGroup.add(grp);
@@ -1208,18 +1209,26 @@ class Board3D {
     this.invalidate();
   }
 
+  // The glowing spots breathe, and never get smaller on screen than a fingertip can find:
+  // zoomed out on a phone, a camp ring is at least ~18px across and a route bar ~6px thick.
   pulseSpots(t) {
     if (!this.spots.length) return false;
     const k = 0.5 + 0.5 * Math.sin(t / 170);
+    this.camera.updateMatrixWorld();
     for (const s of this.spots) {
       const hot = this.hover === s;
-      const base = this.spotKind === 'h' ? 0.45 : 0.6;
+      const base = this.spotKind === 'h' ? 0.45 : 0.7;
       s.obj.traverse((o) => {
-        if (o.material) o.material.opacity = o.userData.dim ? 0.16 + 0.14 * k : base + 0.4 * k;
+        if (o.material) o.material.opacity = o.userData.dim ? 0.22 + 0.16 * k : base + 0.3 * k;
       });
-      const sc = (hot ? 1.3 : 1) * (this.spotKind === 'v' ? 1 + 0.12 * k : 1);
-      if (this.spotKind === 'v') s.obj.scale.setScalar(sc);
-      else if (this.spotKind === 'e') s.obj.scale.z = hot ? 1.6 : 1;
+      if (this.spotKind === 'v') {
+        const outer = s.obj.userData.outer || 0.2;
+        const grow = Math.max(1, 9 / (outer * this.pxPerUnit(s.obj.position)));
+        s.obj.scale.setScalar(grow * (hot ? 1.3 : 1) * (1 + 0.12 * k));
+      } else if (this.spotKind === 'e') {
+        const grow = Math.max(1, 6 / (0.15 * this.pxPerUnit(s.obj.position)));
+        s.obj.scale.z = grow * (hot ? 1.6 : 1);
+      }
     }
     return true;
   }
