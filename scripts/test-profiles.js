@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { createProfiles, memoryStore, mergeBadges } from '../server/profiles.js';
 import { createHub } from '../server/hub.js';
 import { botAction } from '../public/js/shared/bot.js';
+import { createGoogleVerifier } from '../server/google.js';
+import crypto from 'node:crypto';
 
 let clock = 1_000_000;
 const now = () => clock;
@@ -132,6 +134,57 @@ const P = createProfiles({ store: memoryStore(), now, log: () => {} });
   const v = await P.view('eastside');
   assert.ok(v.ok && v.profile.rank >= 1 && !('pin' in v.profile) && !('token' in v.profile));
   console.log(`ok  profiles: online game counted (${n} moves), rating ${r1.rating}/${r2.rating}, leaderboard`);
+}
+
+// ---------------------------------------------------------------- Continue with Google
+{
+  // A pretend Google: our own key pair stands in for theirs.
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
+  let fetched = 0;
+  const fetchKeys = async () => { fetched++; return { list: [jwk], maxAge: 3600 }; };
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const mint = (claims, { key = privateKey, kid = 'k1' } = {}) => {
+    const head = enc({ alg: 'RS256', kid, typ: 'JWT' });
+    const body = enc({ iss: 'https://accounts.google.com', aud: 'client-123', exp: Math.floor(clock / 1000) + 3600, ...claims });
+    const sig = crypto.sign('RSA-SHA256', Buffer.from(`${head}.${body}`), key).toString('base64url');
+    return `${head}.${body}.${sig}`;
+  };
+  const G = createGoogleVerifier({ clientId: 'client-123', fetchKeys, now });
+  const g = await G.verify(mint({ sub: '1001', given_name: 'Tasha Ray' }));
+  assert.deepEqual(g, { sub: '1001', name: 'Tasha Ray' });
+  await G.verify(mint({ sub: '1001' }));
+  assert.equal(fetched, 1, 'Google keys are cached');
+  await assert.rejects(G.verify(mint({ sub: '1', aud: 'someone-else' })), /another app/);
+  await assert.rejects(G.verify(mint({ sub: '1', iss: 'evil.example' })), /not from Google/);
+  await assert.rejects(G.verify(mint({ sub: '1', exp: Math.floor(clock / 1000) - 5 })), /ran out/);
+  const other = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  await assert.rejects(G.verify(mint({ sub: '1' }, { key: other })), /bad signature/);
+  await assert.rejects(G.verify('a.b'), /not a token/);
+  await assert.rejects(createGoogleVerifier({ clientId: null }).verify(mint({ sub: '1' })), /off/);
+
+  // new player: asked for a crew name first, then made without a PIN
+  const ask1 = await P.google(g, {});
+  assert.equal(ask1.needName, true);
+  assert.equal(ask1.suggest, 'Tasha');
+  assert.match((await P.google(g, { name: 'Eastside' })).error, /taken/, 'names stay unique');
+  const made = await P.google(g, { name: 'Tasha', badges: { games: 2 } });
+  assert.ok(made.ok && made.token && made.profile.name === 'Tasha' && made.profile.badges.games === 2);
+  const again = await P.google(g, {});
+  assert.ok(again.ok && again.profile.id === made.profile.id, 'the same Google account signs back in');
+  assert.equal((await P.signin('Tasha', '0000')).error, 'This profile signs in with Google');
+  const mine = await P.me(made.token);
+  assert.equal(mine.profile.google, true);
+  assert.equal(mine.profile.pin, false);
+
+  // a PIN profile adds Google, then either way works
+  const pinUser = await P.signup('Pinner', '5555');
+  const link = await P.google({ sub: '2002', name: 'X' }, { token: pinUser.token });
+  assert.ok(link.ok && link.linked && link.profile.id === pinUser.profile.id);
+  assert.ok((await P.google({ sub: '2002' }, {})).profile.id === pinUser.profile.id);
+  assert.ok((await P.signin('Pinner', '5555')).ok, 'the PIN still works');
+  assert.match((await P.google({ sub: '3003' }, { token: pinUser.token })).error, /already linked/);
+  console.log('ok  profiles: Continue with Google (token checks, new profile, sign back in, link to a PIN profile)');
 }
 
 console.log('all profile checks passed');

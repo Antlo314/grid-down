@@ -1452,3 +1452,9 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .st-face.talking .face-av { box-shadow: 0 0 0 3px #7ee08a, 0 0 14px rgba(126, 224, 138, .7); }
 .st-micdot { position: absolute; top: 24px; right: 4px; width: 18px; height: 18px; border-radius: 50%; background: #10301a; border: 1px solid #7ee08a; display: grid; place-items: center; }
 .st-micdot svg { width: 11px; height: 11px; color: #7ee08a; }
+
+/* Continue with Google (the button itself is Google's) */
+.g-wrap { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin: 4px 0 10px; }
+.g-btn { min-height: 44px; display: flex; justify-content: center; }
+.g-or { display: flex; align-items: center; gap: 10px; margin: 2px 0 0; color: var(--muted, #9aa3b2); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+.g-or::before, .g-or::after { content: ''; flex: 1; height: 1px; background: var(--line, rgba(255,255,255,.14)); }

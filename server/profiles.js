@@ -1,4 +1,4 @@
-// Player profiles: a name + 4-digit PIN, kept in Postgres on Neon (DATABASE_URL) or,
+// Player profiles: a name + 4-digit PIN (or a Google account instead of the PIN), kept in Postgres on Neon (DATABASE_URL) or,
 // without one, in memory (local testing; lost on restart).
 //
 // What a profile holds:
@@ -28,6 +28,7 @@ function hashPin(pin, salt = crypto.randomBytes(16).toString('hex')) {
   return `${salt}:${h}`;
 }
 function pinMatches(pin, stored) {
+  if (!stored) return false; // a Google-only profile has no PIN
   const [salt, h] = String(stored || '').split(':');
   if (!salt || !h) return false;
   const got = Buffer.from(crypto.scryptSync(String(pin), salt, 32).toString('hex'));
@@ -50,8 +51,9 @@ export function memoryStore() {
     kind: 'memory',
     async byKey(key) { for (const p of byId.values()) if (p.key === key) return copy(p); return null; },
     async byId(id) { return copy(byId.get(id)); },
+    async byGoogle(sub) { for (const p of byId.values()) if (p.google === sub) return copy(p); return null; },
     async insert(p) {
-      for (const q of byId.values()) if (q.key === p.key) return false;
+      for (const q of byId.values()) if (q.key === p.key || (p.google && q.google === p.google)) return false;
       byId.set(p.id, copy(p));
       return true;
     },
@@ -83,31 +85,34 @@ export async function neonStore(url, { log = console.log } = {}) {
     avatar text, created bigint not null, seen bigint not null,
     rating integer not null default ${START_RATING}, games integer not null default 0, wins integer not null default 0,
     data jsonb not null default '{}'::jsonb)`);
+  await sql.query('alter table gd_profiles add column if not exists google text');
+  await sql.query('create unique index if not exists gd_profiles_google on gd_profiles (google) where google is not null');
   await sql.query('create index if not exists gd_profiles_rank on gd_profiles (rating desc, wins desc, created)');
   await sql.query('create table if not exists gd_sessions (token text primary key, profile text not null, created bigint not null)');
   await sql.query(`create table if not exists gd_games (
     id bigserial primary key, ts bigint not null, room text, rules text, rounds integer, players jsonb not null)`);
   log('profiles: using Neon');
   const row = (r) => (r ? {
-    id: r.id, name: r.name, key: r.name_key, pin: r.pin, avatar: r.avatar ? JSON.parse(r.avatar) : null,
+    id: r.id, name: r.name, key: r.name_key, pin: r.pin, google: r.google || null, avatar: r.avatar ? JSON.parse(r.avatar) : null,
     created: Number(r.created), seen: Number(r.seen), rating: r.rating, games: r.games, wins: r.wins, data: r.data || {},
   } : null);
   return {
     kind: 'neon',
     async byKey(key) { return row((await sql.query('select * from gd_profiles where name_key = $1', [key]))[0]); },
     async byId(id) { return row((await sql.query('select * from gd_profiles where id = $1', [id]))[0]); },
+    async byGoogle(sub) { return row((await sql.query('select * from gd_profiles where google = $1', [sub]))[0]); },
     async insert(p) {
       const r = await sql.query(
-        `insert into gd_profiles (id, name, name_key, pin, avatar, created, seen, rating, games, wins, data)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (name_key) do nothing returning id`,
-        [p.id, p.name, p.key, p.pin, p.avatar ? JSON.stringify(p.avatar) : null, p.created, p.seen, p.rating, p.games, p.wins, JSON.stringify(p.data)],
+        `insert into gd_profiles (id, name, name_key, pin, avatar, created, seen, rating, games, wins, data, google)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict do nothing returning id`,
+        [p.id, p.name, p.key, p.pin, p.avatar ? JSON.stringify(p.avatar) : null, p.created, p.seen, p.rating, p.games, p.wins, JSON.stringify(p.data), p.google || null],
       );
       return r.length > 0;
     },
     async save(p) {
       await sql.query(
-        'update gd_profiles set name=$2, avatar=$3, seen=$4, rating=$5, games=$6, wins=$7, data=$8, pin=$9 where id=$1',
-        [p.id, p.name, p.avatar ? JSON.stringify(p.avatar) : null, p.seen, p.rating, p.games, p.wins, JSON.stringify(p.data), p.pin],
+        'update gd_profiles set name=$2, avatar=$3, seen=$4, rating=$5, games=$6, wins=$7, data=$8, pin=$9, google=$10 where id=$1',
+        [p.id, p.name, p.avatar ? JSON.stringify(p.avatar) : null, p.seen, p.rating, p.games, p.wins, JSON.stringify(p.data), p.pin, p.google || null],
       );
     },
     async top(limit) {
@@ -165,12 +170,12 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     return token;
   }
 
-  async function signup(name, pin, { avatar = null, badges = null } = {}) {
+  async function signup(name, pin, { avatar = null, badges = null, google = null } = {}) {
     const clean = cleanProfileName(name);
     if (clean.length < 2) return fail('Pick a name with at least 2 letters');
-    if (!/^\d{4}$/.test(String(pin || ''))) return fail('Your PIN is 4 numbers');
+    if (!google && !/^\d{4}$/.test(String(pin || ''))) return fail('Your PIN is 4 numbers');
     const p = {
-      id: crypto.randomUUID(), name: clean, key: nameKey(clean), pin: hashPin(pin), avatar,
+      id: crypto.randomUUID(), name: clean, key: nameKey(clean), pin: google ? '' : hashPin(pin), google, avatar,
       created: now(), seen: now(), rating: START_RATING, games: 0, wins: 0, data: blankData(),
     };
     if (badges) p.data.badges = mergeBadges(p.data.badges, badges);
@@ -184,6 +189,7 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     const f = fails.get(key);
     if (f && f.until > now()) return fail(`Too many tries. Wait ${Math.ceil((f.until - now()) / 60000)} min.`);
     const p = key ? await store.byKey(key) : null;
+    if (p && !p.pin) return fail('This profile signs in with Google');
     if (!p || !pinMatches(String(pin || ''), p.pin)) {
       const n = (f && !f.until ? f.n : 0) + 1; // a lock that ran out starts the count over
       fails.set(key, { n, until: n >= MAX_FAILS ? now() + LOCK_MS : 0 });
@@ -208,7 +214,33 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     const id = await idFor(token);
     const p = id && await store.byId(id);
     if (!p) return fail('Signed out', { signedOut: true });
-    return { ok: true, profile: await card(p) };
+    return { ok: true, profile: { ...(await card(p)), google: !!p.google, pin: !!p.pin } };
+  }
+
+  // "Continue with Google", after server/google.js has checked the token (g = { sub, name }).
+  //   A Google account we know → signs in to its profile.
+  //   Signed in already (token) → adds Google to that profile, so either way works from then on.
+  //   New → needs a crew name first: { needName, suggest }, then the page sends it again with name.
+  async function google(g, { token = null, name = '', avatar = null, badges = null } = {}) {
+    if (!g || !g.sub) return fail("Google sign-in didn't work");
+    const known = await store.byGoogle(g.sub);
+    if (known) {
+      known.seen = now();
+      await store.save(known);
+      return { ok: true, token: await session(known), profile: await card(known) };
+    }
+    const id = token ? await idFor(token) : null;
+    const mine = id && await store.byId(id);
+    if (mine) {
+      if (mine.google) return fail('This profile is already linked to another Google account');
+      mine.google = g.sub;
+      mine.seen = now();
+      await store.save(mine);
+      log(`profiles: ${mine.name} linked Google`);
+      return { ok: true, linked: true, token: await session(mine), profile: await card(mine) };
+    }
+    if (!cleanProfileName(name)) return { ok: false, needName: true, suggest: cleanProfileName(g.name).split(' ')[0] || '' };
+    return signup(name, '', { avatar, badges, google: g.sub });
   }
 
   async function signout(token) {
@@ -294,7 +326,7 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     return out;
   }
 
-  return { kind: store.kind, signup, signin, signout, me, idFor, view, leaders, saveBadges, recordGame };
+  return { kind: store.kind, signup, signin, signout, me, google, idFor, view, leaders, saveBadges, recordGame };
 }
 
 export function mergeBadges(a, b) {

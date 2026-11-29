@@ -15,7 +15,8 @@ import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
 import { playIntro, shouldAutoPlay } from './ui/intro.js';
 import { gameAwards, recordGame, record, BADGES, GAME_AWARDS, mergeRecord, badgeSummary } from './ui/awards.js';
-import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profilesOn } from './net/account.js';
+import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profileStatus, googleSignIn } from './net/account.js';
+import { mountGoogleButton } from './net/google-button.js';
 import {
   attachVoice, detachVoice, onVoice, joinVoice, leaveVoice, setVoiceMuted, setVoiceVolume,
   setPushToTalk, setVoiceDuck, setPeerVolume, togglePeerMuted, peerMix, peerHeard, voiceSnapshot,
@@ -360,6 +361,7 @@ function renderHomePanel() {
     body = `<h2>Sound &amp; music</h2><p class="muted">Saved on this device.</p>${soundControls()}${voiceSettingsBlock()}`;
   }
   host.innerHTML = `<div class="sheet-bg" data-act="close-panel"></div><div class="sheet"><button class="iconbtn sheet-x" data-act="close-panel" aria-label="Close">${icon('x')}</button>${body}</div>`;
+  mountGoogle();
 }
 
 // Game length: the points it takes to win.
@@ -2565,7 +2567,7 @@ function acctStrip() {
   if (!S.pro) return '';
   const a = account();
   if (!a) {
-    return `<button class="btn acct-new" data-act="acct-open" data-m="signup">${icon('crown')}<span><b>Make your profile</b><small>Keep your wins, badges and rank on the leaderboard. Just a name and a 4-digit PIN.</small></span></button>
+    return `<button class="btn acct-new" data-act="acct-open" data-m="signup">${icon('crown')}<span><b>Make your profile</b><small>Keep your wins, badges and rank on the leaderboard. ${S.google ? 'One tap with Google, or a name and PIN.' : 'Just a name and a 4-digit PIN.'}</small></span></button>
       <button class="link acct-have" data-act="acct-open" data-m="signin">Already have one? Sign in</button>`;
   }
   return `<button class="acct-chip" data-act="profile-me">${faceHTML({ name: a.name, avatar: myAvatar() })}<span><b>${esc(a.name)}</b><small>Rating ${a.rating ?? 1000}${a.rank ? ` · #${a.rank}` : ''} · tap for your profile</small></span>${icon('crown')}</button>`;
@@ -2573,14 +2575,26 @@ function acctStrip() {
 
 function accountPanel() {
   const st = S.acct || { mode: 'signup' };
+  if (st.mode === 'gname') {
+    return `<h2>Pick your crew name</h2>
+    <p class="muted">You're signed in with Google. This is the name people see on the leaderboard.</p>
+    <form class="acct-form" data-form="acct" autocomplete="off">
+      <label class="field"><span>Name</span><input id="acct-name" maxlength="14" spellcheck="false" placeholder="Eastside" value="${esc(st.suggest || '')}"></label>
+      ${st.error ? `<p class="acct-err">${esc(st.error)}</p>` : ''}
+      <button class="btn primary big" data-act="acct-submit" ${st.busy ? 'disabled' : ''}>${st.busy ? '<span class="pulse"></span> One moment…' : 'Make my profile'}</button>
+    </form>
+    <button class="link" data-act="acct-mode" data-m="signup">Use a name and PIN instead</button>`;
+  }
   const up = st.mode === 'signup';
+  const g = S.google ? `<div class="g-wrap"><div class="g-btn" data-g="${up ? 'signup_with' : 'signin_with'}"></div>${st.error && st.gerr ? `<p class="acct-err">${esc(st.error)}</p>` : ''}<p class="g-or"><span>or use a name and PIN</span></p></div>` : '';
   return `<h2>${up ? 'Make your profile' : 'Sign in'}</h2>
+    ${g}
     <div class="seg" style="--n:2"><button class="${up ? 'on' : ''}" data-act="acct-mode" data-m="signup">New profile</button><button class="${up ? '' : 'on'}" data-act="acct-mode" data-m="signin">Sign in</button></div>
     <p class="muted">${up ? 'Your name is how people find you on the leaderboard. Pick a PIN you will remember: there is no email to reset it.' : 'Use the name and PIN you picked. You can be signed in on more than one phone.'}</p>
     <form class="acct-form" data-form="acct" autocomplete="off">
       <label class="field"><span>Name</span><input id="acct-name" maxlength="14" autocomplete="username" spellcheck="false" placeholder="Eastside" value="${esc(up ? store.get('gd.name', '') : '')}"></label>
       <label class="field"><span>4-digit PIN</span><input id="acct-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="${up ? 'new-password' : 'current-password'}" placeholder="••••"></label>
-      ${st.error ? `<p class="acct-err">${esc(st.error)}</p>` : ''}
+      ${st.error && !st.gerr ? `<p class="acct-err">${esc(st.error)}</p>` : ''}
       <button class="btn primary big" data-act="acct-submit" ${st.busy ? 'disabled' : ''}>${st.busy ? '<span class="pulse"></span> One moment…' : up ? 'Make my profile' : 'Sign in'}</button>
     </form>
     <p class="muted small">Only online games count toward your rating. Practice games still count for badges.</p>`;
@@ -2590,6 +2604,17 @@ async function acctSubmit() {
   const st = S.acct || (S.acct = { mode: 'signup' });
   if (st.busy) return;
   const name = ($('acct-name')?.value || '').trim();
+  if (st.mode === 'gname') {
+    if (name.length < 2) { st.error = 'Type a name (2 letters or more)'; renderHomePanel(); return; }
+    st.busy = true; st.error = ''; st.suggest = name;
+    renderHomePanel();
+    const r = await googleSignIn(st.gcred, { name, avatar: myAvatar(), badges: badgeSummary() });
+    st.busy = false;
+    if (!r.ok) { st.error = r.error || "That didn't work"; renderHomePanel(); return; }
+    acctDone(r, `Profile made. Welcome, ${esc(r.profile.name)}`);
+    return;
+  }
+  st.gerr = false;
   const pin = ($('acct-pin')?.value || '').trim();
   if (name.length < 2) { st.error = 'Type a name (2 letters or more)'; renderHomePanel(); return; }
   if (!/^\d{4}$/.test(pin)) { st.error = 'Your PIN is 4 numbers'; renderHomePanel(); return; }
@@ -2605,16 +2630,55 @@ async function acctSubmit() {
     if (pinEl) pinEl.value = '';
     return;
   }
+  acctDone(r, st.mode === 'signup' ? `Profile made. Welcome, ${esc(r.profile.name)}` : `Signed in as ${esc(r.profile.name)}`);
+}
+
+function acctDone(r, msg) {
+  S.acct = null;
   store.set('gd.name', r.profile.name);
   if (r.profile.avatar && !myAvatar()) store.set('gd.avatar', r.profile.avatar);
   mergeRecord(r.profile.badges);
   pushBadges(badgeSummary());
   sfx.bonus && sfx.bonus(1);
-  toast(st.mode === 'signup' ? `Profile made. Welcome, ${esc(r.profile.name)}` : `Signed in as ${esc(r.profile.name)}`);
+  toast(msg);
   S.prof = { data: r.profile, own: true };
   renderHome();
   S.panel = 'profile';
   renderHomePanel();
+}
+
+// Google's button, wherever a panel left a .g-btn spot for it.
+function mountGoogle() {
+  const el = document.querySelector('#home-sheet .g-btn');
+  if (!el || !S.google) return;
+  mountGoogleButton(el, S.google, googleDone, { text: el.dataset.g || 'continue_with' }).then((ok) => {
+    if (!ok && el.isConnected) el.innerHTML = '<p class="muted small">Google sign-in is blocked on this browser. Use a name and PIN.</p>';
+  });
+}
+
+async function googleDone(credential) {
+  const linking = S.panel === 'profile' && !!account();
+  const st = S.acct || (S.acct = { mode: 'signup' });
+  if (st.busy) return;
+  st.busy = true;
+  const r = await googleSignIn(credential, { avatar: myAvatar(), badges: badgeSummary() });
+  st.busy = false;
+  if (r.needName) {
+    S.acct = { mode: 'gname', gcred: credential, suggest: store.get('gd.name', '') || r.suggest || '', busy: false, error: '' };
+    S.panel = 'account';
+    renderHomePanel();
+    setTimeout(() => $('acct-name')?.focus(), 50);
+    return;
+  }
+  if (!r.ok) {
+    if (linking) { toast(esc(r.error || "That didn't work")); return; }
+    st.error = r.error || "That didn't work";
+    st.gerr = true;
+    renderHomePanel();
+    return;
+  }
+  acctDone(r, r.linked ? 'Google added. Sign in with it on any phone.' : `Signed in as ${esc(r.profile.name)}`);
+  if (r.linked) showProfile(null);
 }
 
 async function showProfile(name) {
@@ -2654,6 +2718,7 @@ function profilePanel() {
     <p class="label">Badges · ${BADGES.filter((b) => earned[b[0]]).length} of ${BADGES.length}</p>
     <div class="badges">${BADGES.map((b) => badgeHTML(b, !!earned[b[0]])).join('')}</div>
     ${recent.length ? `<p class="label">Recent online games</p><div class="prof-recent">${recent.map((g) => `<div class="pr${g.won ? ' win' : ''}"><b>${g.won ? 'Won' : 'Lost'}</b><span>${g.pts} pts · ${g.n} crews${g.rules && g.rules !== 'base' ? ` · ${esc(g.rules)}` : ''}</span><em>${g.change > 0 ? '+' : ''}${g.change || 0}</em></div>`).join('')}</div>` : ''}
+    ${st.own && S.google && p.google === false ? `<p class="label">Sign in faster</p><p class="muted small">Add your Google account to this profile. Then you can sign in with Google on any phone, no PIN needed.</p><div class="g-wrap"><div class="g-btn" data-g="continue_with"></div></div>` : ''}
     <div class="row2"><button class="btn" data-act="leaders">${icon('crown')} Leaderboard</button>${st.own ? `<button class="btn ghost" data-act="acct-out">Sign out</button>` : ''}</div>`;
 }
 
@@ -3426,7 +3491,7 @@ function thanksToast() {
 function boot() {
   renderHome();
   // Profiles show once the game server says it keeps them.
-  if (ONLINE_OK) profilesOn().then((on) => { S.pro = on; if (on && S.screen === 'home' && !S.panel) renderHome(); });
+  if (ONLINE_OK) profileStatus().then((st) => { S.pro = !!st.ok; S.google = (st.ok && st.google) || null; if (S.pro && S.screen === 'home' && !S.panel) renderHome(); });
   // First visit (invite links too): the opening cutscene, then the walkthrough offer. ?intro=0 skips it for dev.
   // a first visit gets the walkthrough offer once on the home screen (and again before their first game)
   const firstOffer = () => { if (!store.get(TOUR_KEY) && !INVITE && S.screen === 'home') { store.set(TOUR_KEY, 'offered'); tourOffer(); } };

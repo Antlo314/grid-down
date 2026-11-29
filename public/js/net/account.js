@@ -1,4 +1,4 @@
-// Your profile: a name + 4-digit PIN kept on the game server (server/profiles.js).
+// Your profile: a name + 4-digit PIN (or Continue with Google) kept on the game server (server/profiles.js).
 // This browser keeps the sign-in token in localStorage ('gd.account').
 
 const KEY = 'gd.account';
@@ -46,6 +46,9 @@ function signedIn(r) {
 
 export const signup = async (name, pin, extra = {}) => signedIn(await call('signup', { body: { name, pin, ...extra } }));
 export const signin = async (name, pin) => signedIn(await call('signin', { body: { name, pin } }));
+// credential = the ID token from Google's button. Signed in already: adds Google to this profile.
+// New Google account: { needName, suggest } until it's sent again with a crew name.
+export const googleSignIn = async (credential, extra = {}) => signedIn(await call('google', { body: { credential, ...extra }, auth: true }));
 
 export async function signout() {
   if (account()) await call('signout', { body: {}, auth: true });
@@ -63,7 +66,10 @@ export async function me() {
 
 export const leaders = () => call('leaders?n=50');
 // Whether this game server keeps profiles (it doesn't until it has a database).
-export const profilesOn = async () => !!(await call('status')).ok;
+export const profilesOn = async () => !!(await profileStatus()).ok;
+// { ok, kind, google: client ID or null }
+let statusP = null;
+export const profileStatus = () => (statusP ||= call('status'));
 export const player = (name) => call(`player?name=${encodeURIComponent(name)}`);
 export const pushBadges = (badges) => (account() ? call('badges', { body: { badges }, auth: true }) : Promise.resolve({ ok: false }));
 

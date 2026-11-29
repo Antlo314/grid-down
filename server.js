@@ -11,6 +11,7 @@ import { WebSocketServer } from 'ws';
 import { createHub } from './server/hub.js';
 import { cleanAvatar } from './public/js/shared/board.js';
 import { createProfiles, memoryStore, neonStore } from './server/profiles.js';
+import { createGoogleVerifier } from './server/google.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -38,6 +39,8 @@ const TYPES = {
 // On Cloud Run (K_SERVICE is set) profiles stay off until there is a database, so nobody
 // signs up into memory that disappears when the server sleeps.
 let profiles = null;
+// "Continue with Google" is on once GOOGLE_CLIENT_ID is set (a public ID, not a secret).
+const googleAuth = createGoogleVerifier({ clientId: (process.env.GOOGLE_CLIENT_ID || '').trim() || null });
 try {
   if (!process.env.DATABASE_URL && process.env.K_SERVICE && !process.env.PROFILES_MEMORY) throw new Error('no DATABASE_URL set');
   profiles = createProfiles({ store: process.env.DATABASE_URL ? await neonStore(process.env.DATABASE_URL) : memoryStore() });
@@ -146,10 +149,10 @@ async function profileApi(req, res, url) {
   if (req.method === 'OPTIONS') return out(204, {});
   if (!profiles) return out(503, { ok: false, error: 'Profiles are down right now' });
   const route = url.pathname.slice('/api/p/'.length);
-  if (route === 'status') return out(200, { ok: true, kind: profiles.kind });
+  if (route === 'status') return out(200, { ok: true, kind: profiles.kind, google: googleAuth.clientId });
   const token = (/^Bearer\s+(\S+)$/.exec(req.headers.authorization || '') || [])[1] || null;
   const post = req.method === 'POST';
-  const heavy = route === 'signup' || route === 'signin';
+  const heavy = route === 'signup' || route === 'signin' || route === 'google';
   if (apiLimited(req, heavy ? 3 : 1)) return out(429, { ok: false, error: 'Slow down a little and try again' });
   try {
     if (post && route === 'signup') {
@@ -161,6 +164,17 @@ async function profileApi(req, res, url) {
       const b = await readJson(req);
       if (!b) return out(400, { ok: false, error: 'Bad request' });
       return out(200, await profiles.signin(b.name, b.pin));
+    }
+    if (post && route === 'google') {
+      const b = await readJson(req);
+      if (!b) return out(400, { ok: false, error: 'Bad request' });
+      if (!googleAuth.on) return out(200, { ok: false, error: 'Google sign-in is off' });
+      let g;
+      try { g = await googleAuth.verify(b.credential); } catch (err) {
+        console.log(`profiles: google token refused: ${err && err.message}`);
+        return out(200, { ok: false, error: "Google sign-in didn't work. Try again." });
+      }
+      return out(200, await profiles.google(g, { token, name: b.name, avatar: cleanAvatarSafe(b.avatar), badges: b.badges }));
     }
     if (post && route === 'signout') return out(200, await profiles.signout(token));
     if (post && route === 'badges') {

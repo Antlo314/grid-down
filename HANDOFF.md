@@ -66,3 +66,10 @@ Pass & play seats have no face picker yet; they show initials.
 - The narrator is mixed into the film's sound, so captions and voice can't drift. Lines and start times: vo-1 0.5s, vo-2 3.0s, vo-3 6.2s, vo-4 11.3s, vo-5 15.0s. The video's own sound is ducked to 0.32 under each line, 0.7 elsewhere. Captions follow the video clock (`FILM_CUES` in intro.js); change both together.
 - Rebuild (from the repo): ffmpeg with `adelay` per vo-N.mp3, `amix normalize=0`, x264 crf 27, 30fps, `+faststart`.
 - Reduced motion or data saver still get the old five stills with beds and score. The old 5s clips were removed.
+
+## Continue with Google (Nov 28)
+- Off until the Cloud Run service has `GOOGLE_CLIENT_ID` (a public Web client ID from Google Cloud, no secret). `/api/p/status` hands it to the page, which then shows Google's button on the profile screens.
+- server/google.js checks the ID token (Google's keys, our client ID, issuer, expiry). Only the Google account number (`google` column on gd_profiles) is kept. No email.
+- New Google account → pick a crew name → profile with no PIN. Signed-in PIN profiles can add Google from their profile screen. PIN sign-in on a Google-only profile says to use Google.
+- Authorized JavaScript origins on the client ID must include https://lumenlabsatl.com, https://www.lumenlabsatl.com, https://grid-down-iota.vercel.app (and http://localhost:3000 for testing).
+- Google blocks its sign-in inside some in-app browsers (Instagram, TikTok); name + PIN still works there.
