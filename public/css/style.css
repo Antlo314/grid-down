@@ -1468,6 +1468,35 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .news-box { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #d9cfb8; cursor: pointer; min-height: 36px; }
 .news-box input { width: 20px; height: 20px; accent-color: var(--amber); flex: none; }
 
+/* making a profile: one step at a time, then "you're in" */
+.card.wall, .card.welcome, .card.home-main { scroll-margin-top: 14px; }
+.setup { display: flex; flex-direction: column; gap: 8px; }
+.setup-top { display: flex; align-items: center; gap: 10px; margin-bottom: 2px; }
+.setup h2, .card.welcome h2 { margin: 0; font: 900 26px/1.1 var(--display); letter-spacing: .02em; }
+.setup > .muted { margin: 0 0 4px; }
+.setup .acct-form { margin: 2px 0 0; }
+.setup-nav { margin-top: 4px; }
+.setup-faces { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 6px; margin: 4px 0 6px; }
+.setup-face { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--muted); font: 700 12px var(--body); cursor: pointer; }
+.setup-face i { width: 58px; height: 58px; border-radius: 50%; background: #1b1e26 center / cover no-repeat; box-shadow: 0 0 0 2px rgba(255, 255, 255, .12); opacity: .8; transition: transform .15s, opacity .15s, box-shadow .15s; }
+.setup-face.on i { opacity: 1; transform: scale(1.06); box-shadow: 0 0 0 3px var(--amber), 0 0 16px rgba(255, 176, 32, .5); }
+.setup-face.on span { color: var(--amber); }
+.setup-sum { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); }
+.setup-sum .face-av { width: 40px; height: 40px; font-size: 18px; }
+.setup-sum span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.setup-sum b { font-size: 16px; }
+.setup-sum small { font-size: 12px; color: var(--muted); }
+.setup-news { font-size: 15px; min-height: 48px; padding: 6px 12px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); }
+.card.welcome { align-items: center; text-align: center; border-color: rgba(255, 176, 32, .45); }
+.card.welcome .muted { margin: 0; }
+.welcome-face { position: relative; margin: 4px 0 2px; }
+.face-av.huge { width: 92px; height: 92px; font-size: 40px; box-shadow: 0 0 0 3px var(--amber), 0 0 24px rgba(255, 176, 32, .45); }
+.welcome-ok { position: absolute; right: -4px; bottom: -2px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: #1f8a3d; border: 2px solid #12151c; color: #fff; }
+.welcome-ok svg { width: 18px; height: 18px; }
+.welcome-next { margin: 2px 0 0; padding: 10px 12px; border-radius: 12px; background: rgba(255, 176, 32, .1); border: 1px solid rgba(255, 176, 32, .4); color: #ffe2a8; font-size: 14px; }
+.card.welcome .btn.big { width: 100%; }
+.link.welcome-skip { font-size: 13px; }
+
 /* walkthrough: video headers and try-it steps */
 .tour-try { display: flex; align-items: flex-start; gap: 8px; margin: -4px 0 14px !important; padding: 10px 12px; border-radius: 12px; background: rgba(255, 176, 32, .12); border: 1px solid rgba(255, 176, 32, .45); color: #ffe2a8 !important; font-size: 14px !important; }
 .tour-try svg { width: 20px; height: 20px; flex: none; color: var(--amber); }
