@@ -1219,8 +1219,10 @@ body.intro-on #netbar, body.intro-on #toasts { visibility: hidden; }
 }
 .in-img.on { opacity: 1; }
 .in-img.dim { opacity: .38; }
-.in-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .9s ease; pointer-events: none; background: transparent; }
-.in-vid.on { opacity: 1; }
+.in-film, .in-film-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; background: #000; }
+#intro.is-gate .in-film { opacity: .45; }
+.in-film { transition: opacity .6s ease; }
+.in-film-bg { filter: blur(18px) brightness(.4); transform: scale(1.1); }
 .in-vig { position: absolute; inset: var(--bar) 0; pointer-events: none;
   background: radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(0, 0, 0, .55) 100%), linear-gradient(0deg, rgba(0, 0, 0, .78) 0, rgba(0, 0, 0, 0) 38%); }
 .in-bar { position: absolute; left: 0; right: 0; height: var(--bar); background: #000; z-index: 2; transform: scaleY(0); transition: transform 1.2s cubic-bezier(.2, .7, .2, 1); }
@@ -1341,10 +1343,9 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .open-toggle { justify-content: flex-start; text-align: left; font-size: 13px; }
 .watch-bar { display: flex; align-items: center; gap: 6px; flex: 1; font-size: 13px; }
 
-/* intro clips on wide screens: a tall panel over the blurred still */
+/* the intro film on wide screens: a tall panel over a blurred copy of itself */
 @media (min-aspect-ratio: 1/1) {
-  .in-vid { object-fit: contain; filter: drop-shadow(0 0 40px rgba(0,0,0,.8)); }
-  .in-img:has(+ .in-vid.on) { filter: blur(14px) brightness(.45); transform: scale(1.08); }
+  .in-film { object-fit: contain; background: transparent; filter: drop-shadow(0 0 40px rgba(0,0,0,.8)); }
 }
 
 /* the walkthrough, up front for new players */

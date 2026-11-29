@@ -60,3 +60,9 @@ Live: https://grid-down-iota.vercel.app (Vercel deploys `main`).
 
 Painted art in `public/assets/ui/` that isn't wired in: `plate-player`, `sign-port`, `piece-raiders`, `bg-loading`.
 Pass & play seats have no face picker yet; they show initials.
+
+## Intro film (Nov 28)
+- The intro is now one 20s film: `public/assets/intro/film.mp4` (+ `film-poster.webp`), made from Ant's Seedance video (Downloads\gridvid.mp4).
+- The narrator is mixed into the film's sound, so captions and voice can't drift. Lines and start times: vo-1 0.5s, vo-2 3.0s, vo-3 6.2s, vo-4 11.3s, vo-5 15.0s. The video's own sound is ducked to 0.32 under each line, 0.7 elsewhere. Captions follow the video clock (`FILM_CUES` in intro.js); change both together.
+- Rebuild (from the repo): ffmpeg with `adelay` per vo-N.mp3, `amix normalize=0`, x264 crf 27, 30fps, `+faststart`.
+- Reduced motion or data saver still get the old five stills with beds and score. The old 5s clips were removed.

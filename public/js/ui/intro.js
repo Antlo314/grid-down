@@ -1,6 +1,7 @@
-// Grid Down opening cutscene: five still frames with slow Ken Burns moves, crossfades,
-// letterbox bars and amber captions, with a narrator, a sound bed per scene and its own score
-// (~25 seconds). If the audio files can't load it falls back to the old synth hits.
+// Grid Down opening cutscene. Normally it's one 20-second film (assets/intro/film.mp4, the
+// narrator already mixed into its sound) with amber captions timed to it. With reduced motion or
+// data saver on, it's the older version: five still frames with slow Ken Burns moves, crossfades,
+// letterbox bars, a narrator, a sound bed per scene and its own score (~25 seconds).
 //
 // It only ever sits on top of the home screen. It never touches a game, a room or a save.
 //   playIntro()  → Promise that resolves when the intro is skipped or finished.
@@ -10,36 +11,50 @@
 // unlocks the audio and the menu theme fades in. After the first scene, any tap moves on to
 // the next scene; "Skip" (always on screen) ends it.
 
-import { unlock, setMusic, sfx, playCue, stopCue, speak, stopSpeech, playClip, preload, clipMs } from './sound.js';
+import { unlock, setMusic, sfx, playCue, stopCue, speak, stopSpeech, playClip, preload, clipMs, audio } from './sound.js';
 import { store } from './dom.js';
 
 export const INTRO_KEY = 'gd.intro';
 const DIR = 'assets/intro/';
 const reduced = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-const VIDEO_SECS = 5.03; // every clip is ~5s
-// Video only on portrait screens, with motion allowed, and not when the phone asks to save data.
-// The clips are vertical: phones show them full screen, wide screens show them as a tall
-// panel in the middle with the scene's still, blurred, behind (see .in-vid in style.css).
+// The film plays when motion is allowed and the phone isn't saving data. It's vertical: phones
+// show it full screen, wide screens show it as a tall panel with a blurred copy behind it.
 const videoOk = () => !reduced() && !(navigator.connection && navigator.connection.saveData);
+const FILM = 'film.mp4';
+const FILM_POSTER = 'film-poster.webp';
+// When each caption comes up in the film, in seconds of film time (the narrator says the same
+// words at the same moment: see the mix in HANDOFF.md). scene sets the caption width rules.
+const FILM_CUES = [
+  { at: 0.5, cap: 'The city. Before.', scene: 1 },
+  { at: 2.2, cap: '' },
+  { at: 3.0, cap: 'Then the grid went down.', scene: 2 },
+  { at: 5.9, cap: '' },
+  { at: 6.2, cap: 'Now every crew fights for food, fuel, water, power, and parts.', scene: 3 },
+  { at: 11.1, cap: '' },
+  { at: 11.3, cap: 'And the raiders are always coming.', scene: 4 },
+  { at: 13.5, cap: '' },
+  { at: 15.0, cap: 'Build your crew. Take the city. Bring the grid back.', scene: 3 },
+  { at: 18.2, logo: true },
+];
+const FILM_LOGO_AT = 18.2;
 
 // Where each frame is cropped on a tall phone screen (object-fit: cover + object-position),
 // and how the camera drifts: x/y are focal points in %, z is zoom. The pan moves the focal
 // point, so a 9:16 screen sweeps across the frame instead of showing one fixed slice.
 // bed = the scene's sound (assets/audio/intro/<bed>.mp3), vo = the narrator's line, said as the caption comes up.
-// video = a vertical clip that plays over the still on portrait screens (phones). Wide screens keep the stills.
 const SCENES = [
   { img: 's1-city.webp', dur: 5200, cap: 'The city. Before.', capAt: 900, bed: 'city', vo: 'vo-1',
     from: { x: 36, y: 55, z: 1.04 }, to: { x: 62, y: 55, z: 1.15 } },
-  { img: 's2-blackout.webp', dur: 5000, cap: 'Then the grid went down.', capAt: 900, blackout: true, bed: 'blackout', vo: 'vo-2', video: 'v-blackout.mp4',
+  { img: 's2-blackout.webp', dur: 5000, cap: 'Then the grid went down.', capAt: 900, blackout: true, bed: 'blackout', vo: 'vo-2',
     from: { x: 50, y: 42, z: 1.02 }, to: { x: 55, y: 50, z: 1.14 } },
-  { img: 's3-survivors.webp', dur: 5600, cap: 'Now every crew fights for food, fuel, water, power, and parts.', capAt: 800, bed: 'survivors', vo: 'vo-3', video: 'v-survivors.mp4',
+  { img: 's3-survivors.webp', dur: 5600, cap: 'Now every crew fights for food, fuel, water, power, and parts.', capAt: 800, bed: 'survivors', vo: 'vo-3',
     from: { x: 42, y: 62, z: 1.05 }, to: { x: 60, y: 58, z: 1.15 } },
-  { img: 's4-raiders.webp', dur: 4800, cap: 'And the raiders are always coming.', capAt: 800, alarm: true, bed: 'raiders', vo: 'vo-4', video: 'v-raiders.mp4',
+  { img: 's4-raiders.webp', dur: 4800, cap: 'And the raiders are always coming.', capAt: 800, alarm: true, bed: 'raiders', vo: 'vo-4',
     from: { x: 28, y: 56, z: 1.05 }, to: { x: 52, y: 54, z: 1.2 } },
-  { img: 's5-grid.webp', dur: 0, last: true, bed: 'power_up', vo: 'vo-5', voAt: 700, video: 'v-grid.mp4',
+  { img: 's5-grid.webp', dur: 0, last: true, bed: 'power_up', vo: 'vo-5', voAt: 700,
     from: { x: 18, y: 70, z: 1.14 }, to: { x: 58, y: 66, z: 1.0 } },
 ];
-const SOUNDS = [...SCENES.flatMap((s) => [['intro', s.bed], ['intro', s.vo]]), ['intro', 'logo_slam'], ['music', 'intro_score']];
+const STILL_SOUNDS = [...SCENES.flatMap((s) => [['intro', s.bed], ['intro', s.vo]]), ['intro', 'logo_slam'], ['music', 'intro_score']];
 
 let current = null; // only one intro at a time
 
@@ -53,13 +68,16 @@ export function shouldAutoPlay() {
 export function playIntro() {
   if (current) return current.promise;
   const calm = reduced();
-  const useVideo = videoOk();
+  const film = videoOk();
+  const wide = film && !!(window.matchMedia && window.matchMedia('(min-aspect-ratio: 1/1)').matches);
   const root = document.createElement('div');
   root.id = 'intro';
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-label', 'Grid Down intro');
   root.innerHTML = `
-    <div class="in-stage">${SCENES.map((s, i) => `<img class="in-img" data-i="${i}" src="${DIR}${s.img}" alt="" decoding="async" draggable="false">${useVideo && s.video ? `<video class="in-vid" data-i="${i}" src="${DIR}${s.video}" muted playsinline preload="auto" disablepictureinpicture></video>` : ''}`).join('')}</div>
+    <div class="in-stage">${film
+    ? `${wide ? `<video class="in-film-bg" src="${DIR}${FILM}" muted playsinline preload="auto" aria-hidden="true"></video>` : ''}<video class="in-film" src="${DIR}${FILM}" poster="${DIR}${FILM_POSTER}" playsinline preload="auto" disablepictureinpicture></video>`
+    : SCENES.map((s, i) => `<img class="in-img" data-i="${i}" src="${DIR}${s.img}" alt="" decoding="async" draggable="false">`).join('')}</div>
     <div class="in-vig"></div>
     <div class="in-bar in-top"></div><div class="in-bar in-bot"></div>
     <div class="in-flash"></div>
@@ -81,8 +99,12 @@ export function playIntro() {
   document.body.classList.add('intro-on');
 
   const imgs = [...root.querySelectorAll('.in-img')];
-  const vids = new Map([...root.querySelectorAll('.in-vid')].map((v) => [Number(v.dataset.i), v]));
-  vids.forEach((v) => { v.muted = true; }); // iOS wants the property, not only the attribute
+  const filmEl = root.querySelector('.in-film');
+  const filmBg = root.querySelector('.in-film-bg');
+  if (filmBg) filmBg.muted = true; // iOS wants the property, not only the attribute
+  if (filmEl) filmEl.muted = !audio().sfx; // sound off in settings: the film plays silent, captions still show
+  let cueAt = 0;            // next FILM_CUES entry
+  let raf = 0;
   const capEl = root.querySelector('.in-cap');
   const capSpan = capEl.firstElementChild;
   const flash = root.querySelector('.in-flash');
@@ -102,10 +124,10 @@ export function playIntro() {
 
   // First frame is ready behind the gate; the rest (and the sound) load while the gate is up.
   imgs.forEach((im) => { try { im.decode().catch(() => {}); } catch { /* ignore */ } });
-  preload(SOUNDS);
+  preload(film ? [['intro', 'logo_slam']] : STILL_SOUNDS);
   let bed = null;
   const stopBed = (secs) => { if (bed) { bed.stop(secs); bed = null; } };
-  imgs[0].classList.add('on', 'dim');
+  if (imgs[0]) imgs[0].classList.add('on', 'dim');
   root.classList.add('is-gate');
   requestAnimationFrame(() => root.classList.add('in'));
 
@@ -136,6 +158,7 @@ export function playIntro() {
     root.classList.add('show-logo');
     capEl.classList.remove('on');
     playClip('intro', 'logo_slam', 0.9);
+    if (film) setMusic('menu'); // the film has its own sound; the menu theme comes in under the logo
     later(() => root.classList.add('show-tap'), calm ? 300 : 1800);
   }
 
@@ -153,10 +176,6 @@ export function playIntro() {
     // stop the camera on frames that are fully faded out
     anims.forEach((a, k) => { if (k !== i && k !== prev) { a.cancel(); anims.delete(k); } });
     drift(i);
-    vids.forEach((v, k) => {
-      v.style.transitionDuration = hard ? '0s' : '';
-      if (k !== i) { v.classList.remove('on'); if (k !== prev) v.pause(); }
-    });
     root.dataset.scene = String(i + 1);
     root.classList.toggle('on-last', !!s.last);
     caption('');
@@ -181,19 +200,9 @@ export function playIntro() {
     // the scene holds until the narrator has finished its line
     const vo = clipMs('intro', s.vo);
     const dur = vo ? Math.max(s.dur, voAt + vo + 450) : s.dur;
-    const vid = vids.get(i);
-    if (vid) {
-      // a scene held longer than the clip plays it a little slower instead of freezing on the last frame
-      vid.playbackRate = s.last ? 1 : Math.max(0.75, Math.min(1, (VIDEO_SECS * 1000) / dur));
-      try { vid.currentTime = 0; } catch { /* not loaded yet */ }
-      const p = vid.play();
-      const show = () => { if (idx === i && state === 'playing') vid.classList.add('on'); };
-      if (p && p.then) p.then(show).catch(() => { /* the still stays up */ }); else show();
-    }
     if (s.cap) later(() => caption(s.cap), s.capAt || 800);
     if (s.cap) later(() => capEl.classList.remove('on'), dur - 700);
-    // with the clip, the logo waits for the lights to spread across the city
-    if (s.last) later(showLogo, calm ? 600 : vid ? 4900 : 2200);
+    if (s.last) later(showLogo, calm ? 600 : 2200);
     else later(() => enter(i + 1), dur);
   }
 
@@ -203,7 +212,8 @@ export function playIntro() {
     clearTimers();
     stopSpeech();
     stopBed(0.5);
-    vids.forEach((v) => v.pause());
+    cancelAnimationFrame(raf);
+    [filmEl, filmBg].forEach((v) => v && v.pause());
     stopCue(1);
     store.set(INTRO_KEY, '1');
     root.classList.add('out');
@@ -222,15 +232,49 @@ export function playIntro() {
     state = 'playing';
     startedAt = performance.now();
     unlock();          // the tap that lets sound start
-    setMusic('menu');  // the menu theme waits under the intro's own score, and comes in when it ends
-    playCue('intro');
     root.classList.remove('is-gate');
     root.classList.add('is-playing');
+    if (film) { startFilm(); return; }
+    setMusic('menu');  // the menu theme waits under the intro's own score, and comes in when it ends
+    playCue('intro');
     enter(0);
+  }
+
+  // ---- the film: captions follow the video's own clock, so a slow connection that stalls it
+  // never leaves a caption out of step with the narrator.
+  function startFilm() {
+    idx = 0;
+    const p = filmEl.play(); // inside the tap, so it may play with sound
+    if (filmBg) filmBg.play().catch(() => {});
+    if (p && p.catch) p.catch(() => { if (state === 'playing') finish(); });
+    filmEl.addEventListener('ended', () => { if (state === 'playing') showLogo(); });
+    filmEl.addEventListener('error', () => { if (state === 'playing') finish(); });
+    const tick = () => {
+      if (state !== 'playing') return;
+      const t = filmEl.currentTime;
+      if (filmBg && Math.abs(filmBg.currentTime - t) > 0.3) { try { filmBg.currentTime = t; } catch { /* not ready */ } }
+      while (cueAt < FILM_CUES.length && t >= FILM_CUES[cueAt].at) {
+        const c = FILM_CUES[cueAt++];
+        idx = cueAt;
+        if (c.logo) showLogo();
+        else { if (c.scene) root.dataset.scene = String(c.scene); caption(c.cap); }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
   }
 
   function advance() {
     if (state !== 'playing') return;
+    if (film) {
+      if (logoShown) { finish(); return; }
+      if (filmEl.currentTime < 1.5) return;     // the first line always gets to land
+      // jump to the lights coming back on, under the logo
+      cueAt = FILM_CUES.length;
+      try { filmEl.currentTime = FILM_LOGO_AT; } catch { /* not seekable yet */ }
+      showLogo();
+      return;
+    }
     if (idx === 0) return;                      // the first scene always gets to land
     const s = SCENES[idx];
     if (s.last) { if (!logoShown) showLogo(); else finish(); return; }
