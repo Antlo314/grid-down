@@ -47,7 +47,7 @@ if (base) {
 if (url) {
   const u = url.endsWith('/') ? url : `${url}/`;
   html = html
-    .replace('content="assets/cards/share.jpg"', `content="${u}assets/cards/share.jpg"`)
+    .replace('content="https://grid-down-iota.vercel.app/assets/cards/share.jpg"', `content="${u}assets/cards/share.jpg"`)
     .replace('<meta property="og:type" content="website">', `<meta property="og:type" content="website">\n  <meta property="og:url" content="${u}">`);
 }
 fs.writeFileSync(index, html);

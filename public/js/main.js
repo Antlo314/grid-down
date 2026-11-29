@@ -1144,6 +1144,7 @@ function paint(v = SHOW.shown || view()) {
   renderCover(v);
   renderCoach(v);
   armHint(v);
+  armAutoEnd(v);
 }
 
 // ------------------------------------------------------------------ spoken hints
@@ -1224,7 +1225,8 @@ function hintFor(v) {
     case 'main': {
       if (G.mode || (G.sheet && G.sheet.type !== 'cards')) return null;
       if (leftoverMoves(v).length) return 'build';
-      return total(v.players[v.me].hand) >= 4 && !HINT.said.has(`trade:${v.round}`) ? 'trade' : 'end';
+      if (total(v.players[v.me].hand) >= 4 && !HINT.said.has(`trade:${v.round}`)) return 'trade';
+      return autoEndOn() ? null : 'end';
     }
     default: return null;
   }
@@ -1256,10 +1258,105 @@ function sayHint() {
 
 // Any tap or key restarts the wait.
 ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => {
+  autoEndTouch();
   if (!HINT.id) return;
   clearTimeout(HINT.timer);
   HINT.timer = setTimeout(sayHint, HINT.idleMs);
 }, { capture: true, passive: true }));
+
+// ------------------------------------------------------------------ auto end turn
+// After your roll, your turn ends by itself, so nobody sits there forgetting to tap End turn.
+// Nothing left you can build, buy, play or trade with the supply: it ends in 6 seconds.
+// Otherwise it ends after 25 seconds with no taps; any tap starts the wait again. An open
+// panel, a build being placed or a trade on the table holds it. Menu → Auto end turn.
+const AE_KEY = 'gd.autoend';
+const AE_IDLE = 25000;
+const AE_QUICK = 6000;
+const AE_SHOW = 10000; // the seconds show on End turn for the last 10
+const autoEndOn = () => store.get(AE_KEY) !== 'off';
+const AE = { id: '', until: 0, quick: false, tick: null, shown: '' };
+
+// Something you could still do this turn (other than dealing with another crew).
+function canStillAct(v) {
+  const p = v.players[v.me];
+  if (!p || !p.hand) return false;
+  return leftoverMoves(v).length > 0 || hasPlayableCard(v) || R.res.some((r) => (p.hand[r] || 0) >= rateFor(v, v.me, r));
+}
+
+function autoEndLive(v) {
+  const s = sess();
+  return !!(autoEndOn() && s && v && S.screen === 'game' && !TOUR.on && !s.tutorial && !watching()
+    && v.status === 'playing' && myTurn(v) && v.phase === 'main');
+}
+
+function armAutoEnd(v) {
+  v = view() || v;
+  if (!autoEndLive(v)) { stopAutoEnd(); return; }
+  const id = `${v.seq}:${v.round}:${v.turn}`;
+  if (id === AE.id && AE.tick) return;
+  AE.id = id;
+  AE.quick = !canStillAct(v);
+  AE.until = Date.now() + (AE.quick ? AE_QUICK : AE_IDLE);
+  clearInterval(AE.tick);
+  AE.tick = setInterval(autoEndTick, 250);
+  autoEndTick();
+}
+
+function stopAutoEnd() {
+  clearInterval(AE.tick);
+  AE.tick = null;
+  AE.until = 0;
+  showAutoEnd(null);
+}
+
+// A tap: they're still there, so give them the full wait again.
+function autoEndTouch() {
+  if (!AE.tick) return;
+  AE.quick = false;
+  AE.until = Date.now() + AE_IDLE;
+}
+
+function autoEndTick() {
+  const v = view();
+  if (!autoEndLive(v)) { stopAutoEnd(); return; }
+  const now = Date.now();
+  // busy on something: wait (a move playing out keeps a quick end quick)
+  const engaged = G.sheet || G.mode || v.trade || G.coverFor;
+  if (engaged || SHOW.busy || G.busy) {
+    if (engaged) AE.quick = false;
+    AE.until = Math.max(AE.until, now + (AE.quick ? AE_QUICK : AE_IDLE));
+    showAutoEnd(null);
+    return;
+  }
+  const left = AE.until - now;
+  if (left > 0) { showAutoEnd(left); return; }
+  stopAutoEnd();
+  G.mode = null;
+  G.skipFree = false;
+  sfx.endTurn();
+  send({ type: 'END_TURN' }).then((r) => {
+    if (r && r.ok && !store.get('gd.autoend.told')) {
+      store.set('gd.autoend.told', '1');
+      toast('Your turn ended by itself. You can turn that off in the menu.');
+    }
+  });
+}
+
+function showAutoEnd(left) {
+  const on = left !== null && left <= AE_SHOW;
+  const n = on ? String(Math.ceil(left / 1000)) : '';
+  const was = AE.shown;
+  AE.shown = n;
+  if (n !== was) { const v = SHOW.shown || view(); if (v && S.screen === 'game') renderStatus(v); }
+  const btn = $('g-end');
+  const count = $('ae-count');
+  if (!btn || !count) return;
+  btn.classList.toggle('ae-soon', on);
+  if (count.textContent !== n) count.textContent = n;
+}
+
+// The status line while the last seconds count down.
+const autoEndSub = () => (AE.tick && AE.shown ? `Ends in ${AE.shown}. Tap anywhere for more time.` : null);
 
 // ------------------------------------------------------------------ first-game tips
 //
@@ -1291,7 +1388,7 @@ function tipFor(v) {
   if (v.phase === 'setup' && mine && v.setup.need === 'route') list.push(['route', 'Now tap a street touching that camp for a <b>supply route</b>. Routes are how you reach new corners later.']);
   if (v.phase === 'setup' && mine && v.setup.need === 'camp' && setupRound(v) === 2) list.push(['camp2', 'Your <b>second camp pays out right away</b>: one card from every zone around it. Pick resources your first camp is missing.']);
   if (v.phase === 'roll' && mine && !G.mode) list.push(['roll', 'Every turn starts with a roll: <b>press and hold</b> the board, shake, and <b>let go</b>. Each zone showing that number pays <b>everyone</b> with a camp on it, not only you.']);
-  if (v.phase === 'main' && mine && !G.mode && !G.sheet) list.push(['main', 'Now spend your cards. <b>Build</b> shows what you can afford, <b>Trade</b> swaps 4 for 1 with the supply or makes deals with crews. Tap <b>End turn</b> when you\'re done.']);
+  if (v.phase === 'main' && mine && !G.mode && !G.sheet) list.push(['main', `Now spend your cards. <b>Build</b> shows what you can afford, <b>Trade</b> swaps 4 for 1 with the supply or makes deals with crews. ${autoEndOn() ? 'Your turn ends by itself after a short wait, or tap <b>End turn</b> when you\'re done.' : 'Tap <b>End turn</b> when you\'re done.'}`]);
   if (v.phase === 'main' && mine && !G.mode && !G.sheet && (canPay(p.hand, pieceCost('camp')) && campSpotsFor(v, me).length)) list.push(['afford', 'You can afford a <b>camp</b> (1 point). Tap <b>Build</b>.']);
   if (v.phase === 'raiders' && mine) list.push(['raiders', 'A 7! Tap any zone to send the <b>Raiders</b> there. It stops paying out, and you take a card from a crew next to it. Pick a zone that hurts the leader.']);
   if ((v.phase === 'main' || v.phase === 'roll') && mine && hasPlayableCard(v)) list.push(['cards', 'You have a <b>radio card</b> ready. Tap <b>Cards</b> to play it, one per turn, even before you roll.']);
@@ -1301,7 +1398,7 @@ function tipFor(v) {
   if (quiet && v.deckCount > 0 && canPay(p.hand, R.cardCost)) list.push(['radio-afford', 'You can buy a <b>radio card</b> (Water + Food + Power). Guards chase the Raiders, some cards are a secret point. Tap <b>Build</b>.']);
   if (quiet && R.res.some((r) => (p.hand[r] || 0) >= 4) && !canPay(p.hand, pieceCost('route'))) list.push(['trade-stuck', 'Stuck? You have 4 of one card. Tap <b>Trade</b> and swap 4 of them for 1 card you need.']);
   if (quiet && total(p.hand) >= 7) list.push(['too-many', 'You are holding a lot of cards. If anyone rolls a 7 while you hold <b>8 or more</b>, you lose half. Spend or trade some.']);
-  if (quiet && v.round >= 2) list.push(['end', 'Done for this turn? Tap <b>End turn</b>. Your cards carry over to your next turn.']);
+  if (quiet && v.round >= 2) list.push(['end', `Done for this turn? Tap <b>End turn</b>${autoEndOn() ? ', or leave it and it ends by itself' : ''}. Your cards carry over to your next turn.`]);
   if (!mine && v.phase !== 'setup' && v.phase !== 'order' && v.phase !== 'layout' && v.phase !== 'discard') list.push(['waiting', 'Another crew is up. Keep an eye on the dice: when they roll a number on a zone your camp touches, <b>you get paid too</b>.']);
   const seen = tipsSeen();
   const hit = list.find(([id]) => !seen.has(id));
@@ -2135,7 +2232,7 @@ function statusParts(v) {
         }
         if (G.mode === 'stronghold') return { head: you, sub: 'Tap a camp to make it a stronghold' };
         if (v.trade && v.trade.from === me) return { head: you, sub: 'Your offer is out…' };
-        return { head: you, sub: 'Build, trade, or end your turn' };
+        return { head: you, sub: autoEndOn() ? 'Build or trade. Your turn ends by itself.' : 'Build, trade, or end your turn' };
       }
       if (v.trade && v.trade.from === v.turn) return { head: you, sub: 'Wants to trade…' };
       return { head: you, sub: '' };
@@ -2150,7 +2247,8 @@ function renderStatus(v) {
   const t = timerFor(v);
   const mine = !(G.build && G.build.big) && v.status === 'playing' && (myTurn(v) || (v.phase === 'discard' && v.discard && v.discard[v.me] !== undefined));
   const danger = v.phase === 'discard' || v.phase === 'raiders' || v.phase === 'steal';
-  const { head, sub } = statusParts(v);
+  const { head } = statusParts(v);
+  const sub = (myTurn(v) && autoEndSub()) || statusParts(v).sub;
   el.className = `status${mine ? ' mine' : ''}${danger ? ' danger' : ''}`;
   el.style.setProperty('--pc', colorHex(v.players[v.turn].color));
   const timer = t !== null ? `<span class="timer${t <= 15 ? ' low' : ''}">${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>` : '';
@@ -2327,7 +2425,7 @@ function renderActions(v) {
   const nCards = p ? p.cards.length + p.fresh.length : 0;
   const pulseCards = hasPlayableCard(v) ? ' pulse' : '';
   const cardsBtn = `<button class="btn act${pulseCards}" data-act="cards">${icon('radio')}<span>Cards</span>${nCards ? `<i class="badge-n on">${nCards}</i>` : ''}</button>`;
-  const endBtn = `<button class="btn act end" data-act="end">${icon('end')}<span>End turn</span></button>`;
+  const endBtn = `<button class="btn act end${AE.shown ? ' ae-soon' : ''}" data-act="end" id="g-end">${icon('end')}<span>End turn</span><i class="ae-count" id="ae-count" aria-live="polite">${AE.shown}</i></button>`;
   const prompt = (text, cls = '') => `<div class="act-prompt${cls ? ` ${cls}` : ''}">${text}</div>`;
   let html;
   if (watching()) {
@@ -2753,6 +2851,7 @@ function sheetMenu(v) {
       ${soundControls()}
       ${s.kind === 'online' ? voiceSettingsBlock() : ''}
       <button class="btn" data-act="tips">${icon('info')} Tips for new players: ${tipsOn() ? 'on' : 'off'}</button>
+      <button class="btn" data-act="autoend-toggle">${icon('end')} Auto end turn: ${autoEndOn() ? 'on' : 'off'}</button>
       ${hasWebGL() && !B3.failed ? `<button class="btn" data-act="view">${icon(want3D() ? 'cube' : 'map')} Board: ${want3D() ? '3D city' : 'flat map'}</button>` : ''}
       ${s.kind === 'local' && !s.hotseat ? `<button class="btn" data-act="speed">${icon('bolt')} CPU speed: ${s.speed > 1 ? 'fast' : 'normal'}</button>` : ''}
       ${s.kind === 'online' ? `<button class="btn" data-act="copy">${icon('copy')} Copy invite link</button>` : ''}
@@ -3233,6 +3332,13 @@ const ACTIONS = {
     return send({ type: 'END_TURN' });
   },
   'end-keep': () => closeSheet(),
+  'autoend-toggle': () => {
+    store.set(AE_KEY, autoEndOn() ? 'off' : 'on');
+    toast(autoEndOn() ? 'Your turn ends by itself after a short wait' : 'Auto end turn is off. Tap End turn when you\'re done.');
+    AE.id = '';
+    renderSheet(view(), true);
+    paint();
+  },
   'end-confirm': async () => {
     sfx.endTurn();
     G.mode = null;
@@ -3466,7 +3572,7 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['bigboard', 'narrator-toggle', 'rules-say', 'menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
+const FREE_ACTS = new Set(['autoend-toggle', 'bigboard', 'narrator-toggle', 'rules-say', 'menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
 
 const NO_CLICK = new Set(['end-confirm', 'decline', 'bank-go', 'roll']); // these have their own sounds
 const NEED_SIGNIN = new Set(['create', 'join', 'join-invite', 'practice', 'pass', 'street', 'resume', 'tour-start']);

@@ -1583,3 +1583,10 @@ body:not(.tour-on) .game.big-board .rcard b { font-size: 19px; background: none;
 .dl-steps { margin: 6px 0 10px; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
 .dl-steps li > b { display: block; margin-bottom: 2px; }
 .dl-steps li span { color: #d9dee6; font-size: 14px; line-height: 1.45; }
+
+/* ---- auto end turn: the last 10 seconds show on End turn ---- */
+.btn.act.end .ae-count { position: absolute; top: -6px; right: -4px; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 99px; font-style: normal; font-size: 15px; font-weight: 900; line-height: 26px; box-shadow: 0 2px 6px rgba(0, 0, 0, .5); z-index: 2; text-align: center; background: var(--amber); color: #170d00; display: none; }
+.btn.act.end.ae-soon .ae-count { display: block; }
+.btn.act.end.ae-soon:not(:disabled) { border-color: var(--amber); box-shadow: 0 0 0 1px rgba(255, 176, 32, .5), 0 0 14px rgba(255, 176, 32, .35); animation: ae-pulse 1s ease-in-out infinite; }
+@keyframes ae-pulse { 50% { box-shadow: 0 0 0 1px rgba(255, 176, 32, .25), 0 0 4px rgba(255, 176, 32, .15); } }
+@media (prefers-reduced-motion: reduce) { .btn.act.end.ae-soon { animation: none; } }

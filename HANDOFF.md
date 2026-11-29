@@ -94,3 +94,8 @@ Pass & play seats have no face picker yet; they show initials.
 - Code: server/admin.js (API at /api/p/admin/live|players|act), hub.admin (live, kick, setMod, closeRoom), public/js/ui/admin.js (the screen). Tests in test-hub.js and test-profiles.js.
 - Download the app: button under the home card. Greyed out "Coming soon" for everyone else. For the admin it installs the game as an app (manifest.webmanifest + sw.js, added to the page only for the admin), or shows Add to Home Screen steps (iPhone has no install prompt). sw.js is network-first, so new versions show right away. To open it to everyone later: drop the `isAdmin()` checks in `downloadBtn`, `installOn` and `installApp`.
 - The Neon queries for mute/block/player list only run live; memory-store tests cover the logic.
+
+## Auto end turn (Nov 29)
+- After the roll the turn ends by itself (main.js "auto end turn"): 6 seconds when there's nothing to build, buy, play or trade with the supply; otherwise 25 seconds with no taps. Any tap restarts the 25. An open panel, a build being placed, a trade on the table or a move playing out holds it. The last 10 seconds show on End turn and in the status line. Menu → Auto end turn (on by default, saved as gd.autoend). Rules unchanged: roll first, then trade and build. The server's 2-minute turn timer is still the backstop.
+- Ant considered "build first, the roll ends your turn"; parked for after launch.
+- Link previews: index.html's og:image is the full Vercel address; export-static swaps in the --url one.
