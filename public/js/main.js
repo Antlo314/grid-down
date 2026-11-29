@@ -30,7 +30,7 @@ const app = $('app');
 const ONLINE_OK = serverConfigured();
 const params = new URLSearchParams(location.search);
 const INVITE = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-// ?lobby=1: a link straight into the open lobby (Share the lobby link). Sign in first if needed.
+// ?lobby=1: a link straight into the open lobby (Share lobby link). Sign in first if needed.
 let LOBBY_LINK = !INVITE && params.has('lobby');
 const CAME_FOR_LOBBY = LOBBY_LINK;
 
@@ -161,7 +161,7 @@ function renderHome() {
       ${store.get('gd.tour') !== 'done' ? `<button class="btn tour-new" data-act="tour-start">${icon('dice')}<span><b>New here? Start with the walkthrough.</b><small>2 minutes on a practice board: rolls, building, trading, the Raiders. Everyone who skips it gets lost.</small></span></button>` : ''}
       ${acctStrip()}
       ${isAdmin() ? `<button class="btn admin-btn" data-act="admin">${icon('shield', 'line')} Admin tools<small>Players, kick, mute, block</small></button>
-      <button class="btn admin-btn" data-act="share-lobby">${icon('share')} Share the lobby link<small>Opens straight into the lobby</small></button>` : ''}
+      <button class="btn admin-btn" data-act="share-lobby">${icon('share')} Share lobby link<small>Opens the lobby</small></button>` : ''}
       ${account() && S.pro ? `<input id="name" type="hidden" value="${esc(account().name)}">` : `<label class="field"><span>Your crew name</span><input id="name" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Eastside" value="${esc(name)}"></label>`}
       <div class="field"><span>Your face</span><div class="faces" role="radiogroup" aria-label="Your face">${CREWS.map((c) => `<button class="face-pick${myAvatar() === c ? ' on' : ''}" data-act="pick-face" data-c="${c}" role="radio" aria-checked="${myAvatar() === c}" aria-label="${c}" style="background-image:url(${crewUrl(c)})"></button>`).join('')}</div></div>
       ${invite ? `<button class="btn primary big" data-act="join-invite">${icon('wifi')} Join room ${esc(INVITE)}</button>` : ''}

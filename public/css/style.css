@@ -1549,6 +1549,7 @@ body:not(.tour-on) .game.big-board .rcard b { font-size: 19px; background: none;
 /* ---- admin tools (home → Admin, admin Google account only) ---- */
 .btn.admin-btn { width: 100%; justify-content: flex-start; border-color: rgba(120, 190, 255, .45); background: rgba(80, 150, 255, .1); color: #cfe6ff; }
 .btn.admin-btn small { margin-left: auto; font-size: 12px; font-weight: 600; color: #9fb8d6; }
+@media (max-width: 340px) { .btn.admin-btn small { display: none; } } /* tiny phones: keep the label on one line */
 .adm-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .adm-tabs .ic { width: 18px; height: 18px; }
 .adm-body { display: flex; flex-direction: column; gap: 6px; }

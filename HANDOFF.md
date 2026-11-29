@@ -109,7 +109,7 @@ Pass & play seats have no face picker yet; they show initials.
 
 ## Lobby link and lobby guide (Nov 29)
 - Lobby link = the game's address plus `?lobby=1` (live: https://www.lumenlabsatl.com/griddown/?lobby=1). Signed out, the sign-in card says "You're invited to the open lobby"; after signing in (any way) they go straight into the open lobby. Signed in, straight in. `lobby` comes off the address once used; a room link (`?room=`) wins over it.
-- Share it from Home → **Share the lobby link** (admin only) or the share button at the top of the open lobby (everyone). `shareInvite` puts the message in the share sheet's text; with no share sheet it copies message and link together.
+- Share it from Home → **Share lobby link** (admin only) or the share button at the top of the open lobby (everyone). `shareInvite` puts the message in the share sheet's text; with no share sheet it copies message and link together.
 - Every invite starts with `GIFT_LINE` ("Hey! Grid Down is a gift from Lumen Labs, free to play in open beta."). Lobby: `LOBBY_INVITE`; rooms: `roomInvite(code)`. index.html's og:description (the link preview) says it too.
 - Lobby guide (public/js/ui/lobbyguide.js, run by `startLobbyGuide` in main.js): 6 cards, each lighting up the part it's about (who's here, Start a game, the games list, chat and mic, How to play). Opens by itself the first time someone enters the lobby (gd.lobbyguide; not for anyone who closed the old help box, gd.lobbyhelp); the **i** up top opens it again. The last card has How to play (the narrator reads the rules) and Walkthrough (back to the lobby after).
 - Someone who came by lobby link isn't sent into the walkthrough or offered the tour on Home; the guide offers it.
