@@ -5,6 +5,7 @@ import { mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkLines, rulesLines } from '../../public/js/ui/narration.js';
+import { lobbyLines } from '../../public/js/ui/lobbyguide.js';
 import { listRules } from '../../public/js/shared/rules/index.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -27,6 +28,8 @@ const MAP = [
   ...[1, 2, 3, 4, 5].map((k) => [`intro/vo-${k}-${['city', 'blackout', 'survivors', 'raiders', 'grid'][k - 1]}`, `intro/vo-${k}`, 'voice']),
   // the narrator reading the walkthrough and How to play (public/js/ui/narration.js)
   ...[...walkLines(), ...rulesLines(listRules())].map(([n]) => [n, n, 'voice']),
+  // the open lobby's guide (public/js/ui/lobbyguide.js)
+  ...lobbyLines().map(([n]) => [n, n, 'voice']),
   ...['order', 'layout', 'setup-camp', 'setup-route', 'roll', 'build', 'trade', 'end', 'raiders', 'steal', 'discard']
     .map((n) => [`hints/${n}`, `hints/${n}`, 'voice']),
   ['music/menu_theme', 'music/menu_theme', 'loop'],

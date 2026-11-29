@@ -10,6 +10,7 @@ import { icon } from './ui/icons.js';
 import { resArt, cardArt, bonusArt, backArt, keyArt, miniCard } from './ui/art.js';
 import { sfx, unlock, setMusic, audio, setSfxOn, setMusicOn, setVolume, playCue, speak, stopSpeech, preload } from './ui/sound.js'; // AUDIO-WIRED
 import { walkName, walkOkName, rulesSections } from './ui/narration.js';
+import { LOBBY_STEPS, LOBBY_VOICED } from './ui/lobbyguide.js';
 import { $, esc, store, toast, vibrate, copyText } from './ui/dom.js';
 import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
@@ -29,6 +30,9 @@ const app = $('app');
 const ONLINE_OK = serverConfigured();
 const params = new URLSearchParams(location.search);
 const INVITE = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+// ?lobby=1: a link straight into the open lobby (Share the lobby link). Sign in first if needed.
+let LOBBY_LINK = !INVITE && params.has('lobby');
+const CAME_FOR_LOBBY = LOBBY_LINK;
 
 // Online builds ask everyone to sign in (Google, or a name + PIN) before they play.
 // S.pro: undefined while we ask the server, false if it keeps no profiles (then nobody is walled off).
@@ -148,6 +152,7 @@ function renderHome() {
       <p class="tag">A solar storm knocked out the power across the whole city. No lights, no gas, no signal. Build supply routes, set up camps, trade, and survive the Raiders. <b>First crew to 10 points gets the grid back on.</b></p>
     </div>
     ${invite ? `<div class="invite-card">${icon('wifi')}<div><b>You're invited.</b> Room <span class="mono">${esc(INVITE)}</span> is waiting on you.</div></div>` : ''}
+    ${LOBBY_LINK && ONLINE_OK && walled() ? `<div class="invite-card">${icon('chat')}<div><b>You're invited to the open lobby.</b> Sign in and you'll go straight in.</div></div>` : ''}
     ${walled() ? `<div class="card wall">
       <h2>Sign in to play</h2>
       <p class="muted">Your wins, badges and rank follow you to any phone.</p>
@@ -155,7 +160,8 @@ function renderHome() {
     </div>` : `<div class="card">
       ${store.get('gd.tour') !== 'done' ? `<button class="btn tour-new" data-act="tour-start">${icon('dice')}<span><b>New here? Start with the walkthrough.</b><small>2 minutes on a practice board: rolls, building, trading, the Raiders. Everyone who skips it gets lost.</small></span></button>` : ''}
       ${acctStrip()}
-      ${isAdmin() ? `<button class="btn admin-btn" data-act="admin">${icon('shield', 'line')} Admin tools<small>Players, kick, mute, block</small></button>` : ''}
+      ${isAdmin() ? `<button class="btn admin-btn" data-act="admin">${icon('shield', 'line')} Admin tools<small>Players, kick, mute, block</small></button>
+      <button class="btn admin-btn" data-act="share-lobby">${icon('share')} Share the lobby link<small>Opens straight into the lobby</small></button>` : ''}
       ${account() && S.pro ? `<input id="name" type="hidden" value="${esc(account().name)}">` : `<label class="field"><span>Your crew name</span><input id="name" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Eastside" value="${esc(name)}"></label>`}
       <div class="field"><span>Your face</span><div class="faces" role="radiogroup" aria-label="Your face">${CREWS.map((c) => `<button class="face-pick${myAvatar() === c ? ' on' : ''}" data-act="pick-face" data-c="${c}" role="radio" aria-checked="${myAvatar() === c}" aria-label="${c}" style="background-image:url(${crewUrl(c)})"></button>`).join('')}</div></div>
       ${invite ? `<button class="btn primary big" data-act="join-invite">${icon('wifi')} Join room ${esc(INVITE)}</button>` : ''}
@@ -507,6 +513,43 @@ function inviteLink(code) {
   return u.toString();
 }
 
+// The open lobby's link: whoever opens it signs in (if they need to) and lands in the lobby.
+function lobbyLink() {
+  const u = new URL(location.href);
+  u.search = '';
+  u.hash = '';
+  u.searchParams.set('lobby', '1');
+  return u.toString();
+}
+
+// The message that goes out with an invite: the share sheet puts it in the text, and copying
+// (where there's no share sheet) takes the message and the link together.
+const GIFT_LINE = 'Hey! Grid Down is a gift from Lumen Labs, free to play in open beta.';
+const LOBBY_INVITE = `${GIFT_LINE} The power's out across the city and crews race to get it back on. Come meet people in the open lobby and start a game:`;
+const roomInvite = (code) => `${GIFT_LINE} Join my crew in room ${code}:`;
+
+async function shareInvite(text, url) {
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Grid Down', text, url }); return; } catch (err) { if (err && err.name === 'AbortError') return; }
+  }
+  toast((await copyText(`${text} ${url}`)) ? `${icon('check')} Invite copied, message and link. Paste it anywhere.` : esc(url));
+}
+
+// Came from a lobby link: once they're signed in, straight into the open lobby (once per link).
+function goLobbyLink() {
+  if (!LOBBY_LINK || walled() || S.screen !== 'home' || TOUR.on || S.session) return;
+  LOBBY_LINK = false;
+  try {
+    const u = new URL(location.href);
+    u.searchParams.delete('lobby');
+    history.replaceState(null, '', u.toString());
+  } catch { /* ignore */ }
+  closeTourOffer();
+  S.panel = null;
+  renderHomePanel();
+  if (needName()) enterStreet();
+}
+
 async function goOnline(kind, code) {
   if (S.joining) return;
   const name = needName();
@@ -837,9 +880,12 @@ async function enterStreet() {
     return;
   }
   updateStreet();
+  // first time here: the guide shows them around (people who closed the old help box have seen it)
+  if (!store.get(LG_KEY) && !store.get('gd.lobbyhelp')) setTimeout(() => { if (S.street === o && S.screen === 'street') startLobbyGuide(); }, 450);
 }
 
 function leaveStreet() {
+  endLobbyGuide();
   if (S.street) {
     detachVoice();
     if (voiceUnsub) { voiceUnsub(); voiceUnsub = null; }
@@ -854,23 +900,12 @@ function renderStreet() {
   app.innerHTML = `
 <main class="lobby street">
   ${keyArt()}
-  <header class="bar"><button class="iconbtn" data-act="street-back" aria-label="Back">${icon('back')}</button><span class="bar-title">OPEN LOBBY</span><span class="iconbtn ghosted"></span></header>
+  <header class="bar"><button class="iconbtn" data-act="street-back" aria-label="Back">${icon('back')}</button><span class="bar-title">OPEN LOBBY</span><span class="bar-right"><button class="iconbtn" data-act="share-lobby" aria-label="Invite people to the lobby" title="Invite people">${icon('share')}</button><button class="iconbtn" data-act="lobby-guide" aria-label="How the lobby works" title="How the lobby works">${icon('info')}</button></span></header>
   <div class="lobby-inner">
-    ${store.get('gd.lobbyhelp') ? '<p class="st-intro">Meet up here. Jump into a game that&#39;s waiting, start your own, or watch one that&#39;s going.</p>' : `<div class="st-help">
-      <b>How the open lobby works</b>
-      <ul>
-        <li><b>Here now</b>: everyone in the lobby right now.</li>
-        <li><b>Start a game</b>: opens your own room. It shows up in the list below so people here can join. Add CPU crews if you want to start sooner.</li>
-        <li><b>Join</b>: sit down in a game that hasn't started. The host starts it when everyone's in.</li>
-        <li><b>Watch</b>: look in on a game that's already going. You see the board, not anyone's cards, and you can chat.</li>
-        <li><b>Lobby chat</b> (at the bottom): everyone here sees it. Say hi and find people to play with.</li>
-        <li><b>Open mic</b>: tap the mic by the chat to talk with everyone else on it. Up to 8 people at a time.</li>
-      </ul>
-      <button class="btn" data-act="lobbyhelp-ok">${icon('check')} Got it</button>
-    </div>`}
+    <p class="st-intro">Meet up here. Jump into a game that&#39;s waiting, start your own, or watch one that&#39;s going. New here? Tap the <b>i</b> up top.</p>
     <section class="st-people" id="st-people"><p class="waiting"><span class="pulse"></span>Connecting…</p></section>
     <button class="btn primary big" data-act="street-create">${icon('plus')} Start a game</button>
-    <p class="label">Games</p>
+    <p class="label" id="st-games">Games</p>
     <p class="st-sub">Green = waiting for players, tap <b>Join</b>. Amber = already playing, tap <b>Watch</b>.</p>
     <section class="st-rooms" id="st-rooms"></section>
   </div>
@@ -879,6 +914,7 @@ function renderStreet() {
     <div class="st-chat" id="st-chat" aria-live="polite"></div>
     <form class="chat-form" data-form="lobbychat"><input id="st-chat-in" maxlength="140" placeholder="Say hi, find a game…" autocomplete="off" enterkeyhint="send"><button class="btn primary" type="submit">Send</button></form>
   </section>
+  <div id="home-sheet"></div>
 </main>`;
 }
 
@@ -927,6 +963,125 @@ function addStreetChat(m, scroll) {
   while (chat.children.length > 40) chat.firstChild.remove();
   if (scroll || chat.children.length) chat.scrollTop = chat.scrollHeight;
 }
+
+// ---- the lobby guide (ui/lobbyguide.js) ---------------------------------------------------------
+// One card per part of the lobby: that part lights up, the card says what it does and the
+// narrator reads it out. Opens by itself the first time someone lands here; the i up top opens it again.
+const LG_KEY = 'gd.lobbyguide';
+const LG = { on: false, i: 0, said: 0, timers: [] };
+
+function startLobbyGuide() {
+  if (S.screen !== 'street' || LG.on || TOUR.on) return;
+  store.set(LG_KEY, '1');
+  S.panel = null;
+  renderHomePanel();
+  rulesStop();
+  LG.on = true;
+  let host = $('lg');
+  if (host) host.remove();
+  host = document.createElement('div');
+  host.id = 'lg';
+  host.className = 'tour lg';
+  host.innerHTML = '<div class="tour-block"></div><div class="tour-spot none" id="lg-spot"></div><div class="tour-card center" id="lg-card" role="dialog" aria-live="polite"></div>';
+  document.body.appendChild(host);
+  lgGo(0);
+}
+
+function lgGo(i) {
+  if (!LG.on) return;
+  const total = LOBBY_STEPS.length;
+  i = Math.max(0, Math.min(total - 1, i));
+  LG.i = i;
+  const step = LOBBY_STEPS[i];
+  const card = $('lg-card');
+  if (!card) return;
+  card.innerHTML = `<div class="tour-top"><span class="tour-count">${i + 1} / ${total}</span><div class="tour-bar"><i style="width:${Math.round(((i + 1) / total) * 100)}%"></i></div>${LOBBY_VOICED ? narrBtn('icon') : ''}<button class="tour-skip" data-act="lg-close">Close ${icon('x')}</button></div>
+    <h3>${step.title}</h3>
+    <p>${step.text}</p>
+    ${step.last ? `<div class="lg-learn"><button class="btn" data-act="lg-rules">${icon('book')} How to play</button><button class="btn" data-act="lg-tour">${icon('dice')} Walkthrough</button></div>` : ''}
+    <div class="tour-nav">${i ? '<button class="btn" data-act="lg-back">Back</button>' : '<span></span>'}<button class="btn primary" data-act="${step.last ? 'lg-close' : 'lg-next'}">${step.last ? 'Got it' : 'Next'}</button></div>`;
+  // bring the part it's about into view (the top of the page for the bar up top)
+  const r = lgRect(step);
+  const first = step.target ? document.querySelector(step.target) : null;
+  if (r && first && getComputedStyle(first).position !== 'fixed') window.scrollBy(0, r.top - Math.max(70, window.innerHeight * 0.2));
+  LG.timers.forEach(clearTimeout);
+  LG.timers = [setTimeout(lgLayout, 60), setTimeout(lgLayout, 400)];
+  lgLayout();
+  lgSay(step);
+}
+
+// What a step lights up: everything its selector matches, as one box.
+function lgRect(step) {
+  const rects = step.target ? [...document.querySelectorAll(step.target)].map((el) => el.getBoundingClientRect()).filter((x) => x.width && x.height) : [];
+  if (!rects.length) return null;
+  const left = Math.min(...rects.map((x) => x.left));
+  const top = Math.min(...rects.map((x) => x.top));
+  const right = Math.max(...rects.map((x) => x.right));
+  const bottom = Math.max(...rects.map((x) => x.bottom));
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
+// The card goes on whichever side of the lit-up part has room, and the glow stays clear of it.
+function lgLayout() {
+  if (!LG.on) return;
+  const step = LOBBY_STEPS[LG.i];
+  const spot = $('lg-spot');
+  const card = $('lg-card');
+  if (!step || !spot || !card) return;
+  const r = lgRect(step);
+  if (!r) {
+    spot.className = 'tour-spot none';
+    card.className = 'tour-card center';
+    return;
+  }
+  const H = window.innerHeight;
+  const room = { top: r.top, bottom: H - r.bottom };
+  card.className = 'tour-card at-bottom';
+  const need = card.offsetHeight + 24;
+  let place = step.place || (room.bottom >= room.top ? 'bottom' : 'top');
+  const other = place === 'top' ? 'bottom' : 'top';
+  if (room[place] < need && room[other] >= need) place = other;
+  card.className = `tour-card ${place === 'top' ? 'at-top' : 'at-bottom'}`;
+  const c = card.getBoundingClientRect();
+  const pad = 6;
+  let top = Math.max(2, r.top - pad);
+  let bottom = Math.min(H - 2, r.bottom + pad);
+  if (place === 'top') top = Math.max(top, c.bottom + 4);
+  else bottom = Math.min(bottom, c.top - 4);
+  const left = Math.max(2, r.left - pad);
+  spot.className = 'tour-spot';
+  spot.style.left = `${left}px`;
+  spot.style.top = `${top}px`;
+  spot.style.width = `${Math.min(window.innerWidth - left - 2, r.width + pad * 2)}px`;
+  spot.style.height = `${Math.max(24, bottom - top)}px`;
+}
+
+// The narrator reads the card (once its recordings are in). A newer card cuts off the last line.
+function lgSay(step) {
+  const n = ++LG.said;
+  stopSpeech();
+  if (!LOBBY_VOICED || !narratorOn()) return;
+  const next = LOBBY_STEPS[LOBBY_STEPS.indexOf(step) + 1];
+  preload([step, next].filter(Boolean).map((st) => ['lobby', st.id]));
+  speak('lobby', step.id).then((ms) => {
+    if (!LG.on || LG.said !== n) { stopSpeech(); return; }
+    // sound wasn't allowed yet: say it on their next tap
+    if (!ms && audio().sfx) document.addEventListener('pointerdown', () => setTimeout(() => { if (LG.on && LG.said === n) lgSay(step); }, 150), { once: true });
+  });
+}
+
+function endLobbyGuide() {
+  if (!LG.on) return;
+  LG.on = false;
+  LG.said++;
+  stopSpeech();
+  LG.timers.forEach(clearTimeout);
+  LG.timers = [];
+  const host = $('lg');
+  if (host) host.remove();
+}
+
+window.addEventListener('resize', () => { if (LG.on) lgLayout(); });
 
 // Watch a game that's going, without a seat.
 async function watchGame(code) {
@@ -1205,8 +1360,9 @@ const narrBtn = (cls) => (cls === 'icon'
 function narratorToggle() {
   store.set(NARR_KEY, narratorOn() ? '0' : '1');
   document.querySelectorAll('[data-act="narrator-toggle"]').forEach((b) => { b.outerHTML = narrBtn(b.dataset.narr); });
-  if (!narratorOn()) { rulesStop(); TOUR.said++; stopSpeech(); return; }
+  if (!narratorOn()) { rulesStop(); TOUR.said++; LG.said++; stopSpeech(); return; }
   if (TOUR.on) tourSay(TOUR_STEPS[TOUR.i]);
+  else if (LG.on) lgSay(LOBBY_STEPS[LG.i]);
   else if (document.querySelector('.rules')) rulesRead(0);
 }
 
@@ -3024,6 +3180,8 @@ function acctDone(r, msg) {
   installOn();
   renderHome();
   if (wall) {
+    // came from a lobby link: straight in (the lobby's guide shows them around)
+    if (LOBBY_LINK) { setTimeout(goLobbyLink, 300); return; }
     // A player who has never finished an online game gets the walkthrough straight away, once per
     // profile on this phone (Skip tour is right there). Someone who came from an invite link is
     // offered it when they tap Join instead, so their friends aren't left waiting.
@@ -3235,7 +3393,11 @@ const ACTIONS = {
   },
   'close-panel': () => { S.panel = null; renderHomePanel(); },
   'intro-replay': () => { playIntro(); },
-  'tour-start': () => startTour(),
+  'tour-start': () => {
+    // from the lobby: leave it for the walkthrough, and come back to it after
+    if (S.screen === 'street') { leaveStreet(); TOUR.after = () => enterStreet(); }
+    startTour();
+  },
   'tour-later': () => { closeTourOffer(); const next = TOUR.after; TOUR.after = null; if (next) { store.set(TOUR_KEY, 'skipped'); next(); } },
   'tour-next': () => tourGo(TOUR.i + 1),
   'tour-back': () => tourGo(TOUR.i - 1),
@@ -3293,12 +3455,9 @@ const ACTIONS = {
   share: async () => {
     const s = sess();
     if (!s || s.kind !== 'online') return;
-    const url = inviteLink(s.code);
-    if (navigator.share) {
-      try { await navigator.share({ title: 'Grid Down', text: `The grid is down. Join my crew in room ${s.code}:`, url }); return; } catch { /* cancelled */ }
-    }
-    toast((await copyText(url)) ? `${icon('check')} Invite link copied. Paste it in a text.` : esc(url));
+    await shareInvite(roomInvite(s.code), inviteLink(s.code));
   },
+  'share-lobby': () => shareInvite(LOBBY_INVITE, lobbyLink()),
   addbot: async () => { const r = await sess().addBot(); if (!r.ok && r.error) toast(esc(r.error), 'error'); },
   kick: async (el) => { await sess().kick(el.dataset.id); },
   start: async () => { const r = await sess().start(); if (!r.ok && r.error) toast(esc(r.error), 'error'); },
@@ -3555,11 +3714,12 @@ const ACTIONS = {
   'street-join': (el) => goOnline('join', el.dataset.code),
   'street-watch': (el) => watchGame(el.dataset.code),
   'watch-leave': () => exitToStreet(),
-  'lobbyhelp-ok': () => {
-    store.set('gd.lobbyhelp', '1');
-    const el = document.querySelector('.st-help');
-    if (el) el.outerHTML = '<p class="st-intro">Meet up here. Jump into a game that&#39;s waiting, start your own, or watch one that&#39;s going.</p>';
-  },
+  'lobby-guide': () => startLobbyGuide(),
+  'lg-next': () => lgGo(LG.i + 1),
+  'lg-back': () => lgGo(LG.i - 1),
+  'lg-close': () => endLobbyGuide(),
+  'lg-rules': () => { endLobbyGuide(); ACTIONS.rules(); },
+  'lg-tour': () => { endLobbyGuide(); ACTIONS['tour-start'](); },
   'room-open': async () => {
     const s = sess();
     if (!s || s.kind !== 'online' || !s.room) return;
@@ -4043,17 +4203,23 @@ function thanksToast() {
 
 function boot() {
   renderHome();
+  // First visit (invite links too): the opening cutscene. ?intro=0 skips it for dev.
+  const intro = shouldAutoPlay() ? playIntro() : null;
   // Profiles show once the game server says it keeps them.
   if (ONLINE_OK) profileStatus().then((st) => {
     S.pro = !!st.ok;
     S.google = (st.ok && st.google) || null;
     if (S.screen === 'home' && !S.panel) renderHome();
+    // a lobby link on a server without profiles: nobody signs in, so straight in
+    if (!S.pro && LOBBY_LINK) Promise.resolve(intro).then(goLobbyLink);
     // signed in already: check the profile is still good (and whether it's the admin's)
     if (S.pro && account()) {
       const was = isAdmin();
       const wasSup = isSupporter();
       myProfile().then((r) => {
         if (r.blocked) toast('This profile has been blocked', 'error');
+        // came from a lobby link: into the lobby once the intro (if any) is done
+        if (r.ok && LOBBY_LINK) Promise.resolve(intro).then(goLobbyLink);
         if (r.ok && isSupporter() && !wasSup) { supporterNews(); return; }
         if ((r.signedOut || isAdmin() !== was) && S.screen === 'home' && !S.panel) renderHome();
         installOn();
@@ -4061,10 +4227,10 @@ function boot() {
     }
   });
   installOn();
-  // First visit (invite links too): the opening cutscene, then the walkthrough offer. ?intro=0 skips it for dev.
-  // a first visit gets the walkthrough offer once on the home screen (and again before their first game)
-  const firstOffer = () => { if (!store.get(TOUR_KEY) && !INVITE && S.screen === 'home' && !walled()) { store.set(TOUR_KEY, 'offered'); tourOffer(); } };
-  if (shouldAutoPlay()) playIntro().then(() => { thanksToast(); setTimeout(firstOffer, 400); });
+  // a first visit gets the walkthrough offer once on the home screen (and again before their first game);
+  // invite and lobby links skip it (the room, or the lobby's guide, comes first)
+  const firstOffer = () => { if (!store.get(TOUR_KEY) && !INVITE && !CAME_FOR_LOBBY && S.screen === 'home' && !walled()) { store.set(TOUR_KEY, 'offered'); tourOffer(); } };
+  if (intro) intro.then(() => { thanksToast(); setTimeout(firstOffer, 400); });
   else { thanksToast(); setTimeout(firstOffer, 600); }
   // Start fetching the 3D city now, so it's there by the time a game starts.
   if (want3D()) setTimeout(() => ensure3D(), 250);

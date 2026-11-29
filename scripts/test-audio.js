@@ -74,7 +74,10 @@ for (const R of listRules()) for (const sec of rulesSections(R)) {
   if (shared.has(sec.file)) check(shared.get(sec.file) === sec.text, `${sec.file} reads differently for ${R.id}: give it its own file`);
   else shared.set(sec.file, sec.text);
 }
-for (const needle of ["'narrator-toggle'", 'rulesRead(0)', 'tourSay(']) check(main.includes(needle), `main.js missing: ${needle}`);
+for (const needle of ["'narrator-toggle'", 'rulesRead(0)', 'tourSay(', 'lgSay(']) check(main.includes(needle), `main.js missing: ${needle}`);
+// the lobby guide: once it's marked as voiced, every card needs its recording
+const { LOBBY_VOICED, lobbyLines } = await import('../public/js/ui/lobbyguide.js');
+if (LOBBY_VOICED) for (const [n] of lobbyLines()) check(fs.existsSync(path.join(root, 'public/assets/audio', `${n}.mp3`)), `missing lobby guide line ${n}.mp3 (run scripts/eleven/generate.mjs --only lobby/, then import.mjs --only lobby/)`);
 
 if (bad) { console.error(`${bad} audio check(s) failed`); process.exit(1); }
 console.log(`audio ok: ${sfxFiles.length} sfx, ${musicFiles.length} music, ${used.size} sfx calls wired, ${lines.length} narrator lines`);

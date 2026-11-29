@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { walkLines, rulesLines } from '../../public/js/ui/narration.js';
+import { lobbyLines } from '../../public/js/ui/lobbyguide.js';
 import { listRules } from '../../public/js/shared/rules/index.js';
 
 const outArg = process.argv.indexOf('--out');
@@ -44,6 +45,8 @@ const NARRATION = [
 // These lines are re-recorded whenever their text changes (the text of each take is kept next to it).
 const WALK = walkLines();
 const RULES = rulesLines(listRules());
+// The open lobby's guide (public/js/ui/lobbyguide.js).
+const LOBBY = lobbyLines();
 // Spoken hints when a player sits idle on their own move.
 const HINTS = [
   ['hints/order', 'Hold the screen, shake the die, and let go.'],
@@ -148,16 +151,20 @@ function save(name, buf) {
 
 const has = (name) => existsSync(join(OUT, `${name}.mp3`));
 // A read-aloud line counts as made only if it was recorded from the text it has now.
-const SCRIPTED = new Map([...WALK, ...RULES]);
+const SCRIPTED = new Map([...WALK, ...RULES, ...LOBBY]);
 const takeText = (name) => { try { return readFileSync(join(OUT, `${name}.txt`), 'utf8'); } catch { return null; } };
 const current = (name) => has(name) && (!SCRIPTED.has(name) || takeText(name) === SCRIPTED.get(name));
 
 async function main() {
   const list = process.argv.includes('--list');
-  const todo = [...NARRATION, ...WALK, ...RULES, ...HINTS, ...SFX, ...CINE, ...MUSIC].filter(([n]) => !current(n));
-  const chars = [...NARRATION, ...WALK, ...RULES, ...HINTS].filter(([n]) => !current(n)).reduce((a, [, t]) => a + t.length, 0);
-  const secs = [...SFX, ...CINE].filter(([n]) => !has(n)).reduce((a, [, , s]) => a + s, 0);
-  const mus = MUSIC.filter(([n]) => !has(n)).reduce((a, [, , s]) => a + s, 0);
+  // --only <prefix> makes just those files (e.g. --only lobby/), and spends nothing on the rest.
+  const onlyArg = process.argv.indexOf('--only');
+  const only = onlyArg > 0 ? process.argv[onlyArg + 1] : '';
+  const mine = ([n]) => n.startsWith(only);
+  const todo = [...NARRATION, ...WALK, ...RULES, ...LOBBY, ...HINTS, ...SFX, ...CINE, ...MUSIC].filter(mine).filter(([n]) => !current(n));
+  const chars = [...NARRATION, ...WALK, ...RULES, ...LOBBY, ...HINTS].filter(mine).filter(([n]) => !current(n)).reduce((a, [, t]) => a + t.length, 0);
+  const secs = [...SFX, ...CINE].filter(mine).filter(([n]) => !has(n)).reduce((a, [, , s]) => a + s, 0);
+  const mus = MUSIC.filter(mine).filter(([n]) => !has(n)).reduce((a, [, , s]) => a + s, 0);
   console.log(`${todo.length} to make: ${chars} characters of speech, ${secs.toFixed(1)}s of sound effects, ${mus}s of music`);
   if (list) { todo.forEach(([n]) => console.log(`  ${n}`)); return; }
   if (!todo.length) return;
@@ -181,16 +188,16 @@ async function main() {
     throw new Error('None of the narrator voices are available on this account.');
   };
 
-  for (const [name, text] of NARRATION) await speak(name, text, NARRATION_VOICE);
-  for (const [name, text] of [...WALK, ...RULES]) await speak(name, text, NARRATION_VOICE);
-  for (const [name, text] of HINTS) await speak(name, text, HINT_VOICE);
-  for (const [name, text, seconds, loop] of [...SFX, ...CINE]) {
+  for (const [name, text] of NARRATION.filter(mine)) await speak(name, text, NARRATION_VOICE);
+  for (const [name, text] of [...WALK, ...RULES, ...LOBBY].filter(mine)) await speak(name, text, NARRATION_VOICE);
+  for (const [name, text] of HINTS.filter(mine)) await speak(name, text, HINT_VOICE);
+  for (const [name, text, seconds, loop] of [...SFX, ...CINE].filter(mine)) {
     if (has(name)) continue;
     const body = { text, duration_seconds: seconds, prompt_influence: 0.5 };
     if (loop) body.loop = true;
     save(name, await post(key, '/sound-generation', body));
   }
-  for (const [name, prompt, seconds] of MUSIC) {
+  for (const [name, prompt, seconds] of MUSIC.filter(mine)) {
     if (has(name)) continue;
     save(name, await post(key, '/music?output_format=mp3_44100_128',
       { prompt, music_length_ms: seconds * 1000, model_id: 'music_v1', force_instrumental: true }));

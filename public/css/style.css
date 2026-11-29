@@ -91,6 +91,9 @@ button { -webkit-user-select: none; user-select: none; }
   flex: none;
 }
 .iconbtn.ghosted { visibility: hidden; }
+.bar-right { display: flex; align-items: center; gap: 2px; }
+/* How to play (and other sheets) opened from the lobby sit above its chat bar */
+.lobby > #home-sheet { z-index: 30; }
 .link {
   background: none;
   border: 0;
@@ -766,6 +769,9 @@ footer { text-align: center; color: #b7c0cc; font-size: 12px; letter-spacing: .0
 .tour-nav { display: flex; gap: 8px; justify-content: space-between; }
 .tour-nav .btn { flex: 1; }
 .tour-nav .btn.primary { flex: 1.4; }
+/* the lobby guide's last card: How to play and the walkthrough */
+.lg-learn { display: flex; gap: 8px; margin: 0 0 10px; }
+.lg-learn .btn { flex: 1; }
 
 /* the zones the example roll paid stay lit while the walkthrough points at them */
 .tour-on .board .tile.hit .tile-rim { stroke-opacity: 1; stroke-width: 5; animation: none; }
