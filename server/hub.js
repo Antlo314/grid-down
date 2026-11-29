@@ -13,7 +13,7 @@ import { createGame, act, actors, viewFor } from '../public/js/shared/engine.js'
 import { botAction, timeoutMove } from '../public/js/shared/bot.js';
 import { animMs } from '../public/js/shared/pace.js';
 import { PLAYER_COLORS, BOT_NAMES, cleanAvatar } from '../public/js/shared/board.js';
-import { getRules, hasRules } from '../public/js/shared/rules/index.js';
+import { getRules, hasRules, cleanLength } from '../public/js/shared/rules/index.js';
 
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -31,6 +31,7 @@ export function createHub(opts = {}) {
   const idleMs = opts.idleMs ?? 15 * 60 * 1000;
   const maxRooms = opts.maxRooms ?? 500;
   const log = opts.log || ((...a) => console.log(...a));
+  const profiles = opts.profiles || null; // server/profiles.js: records finished games for signed-in players
 
   const rooms = new Map();
   const conns = new Map(); // connId → { code, pid, seen, bucket, lastChat, lobby, watch }
@@ -64,13 +65,14 @@ export function createHub(opts = {}) {
     return {
       code: room.code,
       rules: room.rules,
+      winPoints: room.winPoints || 10,
       hostId: room.hostId,
       status: room.state ? room.state.status : 'lobby',
       open: room.open !== false,
       watchers: room.watchers ? room.watchers.size : 0,
       players: room.players.map((p) => ({
         id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar || null, connected: p.isBot || p.connected,
-        voice: !!(p.voice && !p.isBot), muted: !!(p.voice && p.voiceMuted),
+        voice: !!(p.voice && !p.isBot), muted: !!(p.voice && p.voiceMuted), pro: !!p.profile,
       })),
     };
   }
@@ -115,6 +117,7 @@ export function createHub(opts = {}) {
       out.push({
         code: room.code,
         rules: room.rules,
+        winPoints: room.winPoints || 10,
         host: host ? host.name : people[0].name,
         names: room.players.map((p) => p.name).slice(0, 6),
         n: room.players.length,
@@ -227,7 +230,26 @@ export function createHub(opts = {}) {
       lobbyDirty();
       T.clearTimeout(room.timer);
       log(`game over in ${room.code}: ${state.players[state.winner]?.name} won in round ${state.round}`);
+      recordForProfiles(room, state);
     }
+  }
+
+  // Once per game: count it for every seat that had a profile, then tell each of them.
+  function recordForProfiles(room, state) {
+    if (!profiles || room.recorded === state) return;
+    room.recorded = state;
+    const players = [];
+    state.players.forEach((pl, j) => {
+      const seat = room.players.find((p) => p.id === pl.id);
+      if (seat && !seat.isBot && seat.profile) players.push({ profile: seat.profile, name: seat.name, seat: j });
+    });
+    if (!players.length) return;
+    profiles.recordGame({ state, room: room.code, players }).then((out) => {
+      for (const r of out) {
+        const seat = room.players.find((p) => p.profile === r.profile);
+        if (seat && seat.connId) send(seat.connId, { t: 'record', ...r });
+      }
+    }).catch((err) => log(`profiles: record failed in ${room.code}: ${err && err.stack ? err.stack : err}`));
   }
 
   // ---------------------------------------------------------------- rooms
@@ -269,6 +291,7 @@ export function createHub(opts = {}) {
     unwatch(connId);
     seat.connected = true;
     seat.connId = connId;
+    if (c.profile && (!room.state || room.state.status !== 'playing' || !seat.profile)) seat.profile = c.profile;
     c.code = room.code;
     c.pid = id;
     T.clearTimeout(room.closeTimer);
@@ -305,11 +328,28 @@ export function createHub(opts = {}) {
   const HANDLERS = {
     ping(connId) { send(connId, { t: 'pong' }); },
 
+    // Links this connection (and its seat) to a signed-in profile, so finished games count.
+    auth(connId, m) {
+      if (!profiles) return reply(connId, m.rid, { ok: false, error: 'Profiles are off' });
+      profiles.idFor(m.token).then((id) => {
+        const c = conns.get(connId);
+        if (!c) return;
+        c.profile = id || null;
+        const room = rooms.get(c.code);
+        const seat = room && room.players.find((p) => p.id === c.pid && p.connId === connId);
+        if (seat && id && (!room.state || room.state.status !== 'playing' || !seat.profile)) { seat.profile = id; broadcastRoom(room); }
+        reply(connId, m.rid, { ok: !!id, error: id ? undefined : 'Signed out' });
+      }).catch((err) => {
+        log(`profiles: auth failed: ${err}`);
+        reply(connId, m.rid, { ok: false, error: 'Profiles are down right now' });
+      });
+    },
+
     create(connId, m) {
       if (rooms.size >= maxRooms) return reply(connId, m.rid, { ok: false, error: 'Too many rooms open right now. Try again in a bit.' });
       leaveRoom(connId);
       const code = makeCode();
-      const room = { code, rules: pickable(m.rules) ? m.rules : 'base', hostId: null, players: [], state: null, timer: null, deadlines: null, createdAt: now(), open: m.open !== false, watchers: new Set() };
+      const room = { code, rules: pickable(m.rules) ? m.rules : 'base', hostId: null, players: [], state: null, timer: null, deadlines: null, createdAt: now(), open: m.open !== false, watchers: new Set(), winPoints: cleanLength(m.winPoints) };
       rooms.set(code, room);
       log(`room ${code} opened`);
       joinRoom(connId, room, m.name, m.pid, m.rid, m.avatar);
@@ -408,6 +448,15 @@ export function createHub(opts = {}) {
       broadcastRoom(room);
     },
 
+    setLength(connId, m) {
+      const room = hostRoom(connId);
+      if (!room || room.state) return reply(connId, m.rid, { ok: false, error: 'Only the host can pick the game length, before the game' });
+      room.winPoints = cleanLength(m.points);
+      reply(connId, m.rid, { ok: true });
+      broadcastRoom(room);
+      lobbyDirty();
+    },
+
     kick(connId, m) {
       const room = hostRoom(connId);
       if (!room || room.state || m.id === room.hostId) return reply(connId, m.rid, { ok: false });
@@ -436,7 +485,7 @@ export function createHub(opts = {}) {
         const j = crypto.randomInt(i + 1);
         [order[i], order[j]] = [order[j], order[i]];
       }
-      room.state = createGame(order.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar })), { rules: room.rules, seed: crypto.randomInt(2 ** 31) });
+      room.state = createGame(order.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar })), { rules: room.rules, winPoints: room.winPoints || 10, seed: crypto.randomInt(2 ** 31) });
       room.startedAt = now();
       log(`game started in ${room.code}: ${R.id}, ${room.players.length} crews (${room.players.filter((p) => p.isBot).length} CPU)`);
       reply(connId, m.rid, { ok: true });

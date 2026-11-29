@@ -9,6 +9,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createHub } from './server/hub.js';
+import { cleanAvatar } from './public/js/shared/board.js';
+import { createProfiles, memoryStore, neonStore } from './server/profiles.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -32,8 +34,21 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+// Profiles live in Neon when DATABASE_URL is set; otherwise in memory (lost on restart).
+// On Cloud Run (K_SERVICE is set) profiles stay off until there is a database, so nobody
+// signs up into memory that disappears when the server sleeps.
+let profiles = null;
+try {
+  if (!process.env.DATABASE_URL && process.env.K_SERVICE && !process.env.PROFILES_MEMORY) throw new Error('no DATABASE_URL set');
+  profiles = createProfiles({ store: process.env.DATABASE_URL ? await neonStore(process.env.DATABASE_URL) : memoryStore() });
+  if (!process.env.DATABASE_URL) console.log('profiles: no DATABASE_URL, keeping them in memory only');
+} catch (err) {
+  console.error(`profiles: could not reach the database, profiles are off: ${err && err.message ? err.message : err}`);
+}
+
 const sockets = new Map();
 const hub = createHub({
+  profiles,
   send(id, msg) {
     const ws = sockets.get(id);
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));
@@ -57,6 +72,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
     return res.end(JSON.stringify(hub.stats()));
   }
+  if (url.pathname.startsWith('/api/p/')) return profileApi(req, res, url);
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end(); }
@@ -88,6 +104,83 @@ const server = http.createServer((req, res) => {
     });
   });
 });
+
+// ---------------------------------------------------------------- profile API
+// The page may be served from elsewhere (Vercel, lumenlabsatl.com), so this answers any
+// origin. No cookies: the sign-in token travels in the Authorization header.
+
+const apiHits = new Map(); // ip → { n, t }
+function apiLimited(req, cost) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const t = Date.now();
+  const h = apiHits.get(ip) || { n: 30, t };
+  h.n = Math.min(30, h.n + ((t - h.t) / 1000) * 0.5);
+  h.t = t;
+  apiHits.set(ip, h);
+  if (apiHits.size > 5000) apiHits.clear();
+  if (h.n < cost) return true;
+  h.n -= cost;
+  return false;
+}
+
+function readJson(req) {
+  return new Promise((resolve) => {
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 16 * 1024) { req.destroy(); resolve(null); } });
+    req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch { resolve(null); } });
+    req.on('error', () => resolve(null));
+  });
+}
+
+async function profileApi(req, res, url) {
+  const out = (code, obj) => {
+    res.writeHead(code, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    });
+    res.end(JSON.stringify(obj));
+  };
+  if (req.method === 'OPTIONS') return out(204, {});
+  if (!profiles) return out(503, { ok: false, error: 'Profiles are down right now' });
+  const route = url.pathname.slice('/api/p/'.length);
+  if (route === 'status') return out(200, { ok: true, kind: profiles.kind });
+  const token = (/^Bearer\s+(\S+)$/.exec(req.headers.authorization || '') || [])[1] || null;
+  const post = req.method === 'POST';
+  const heavy = route === 'signup' || route === 'signin';
+  if (apiLimited(req, heavy ? 3 : 1)) return out(429, { ok: false, error: 'Slow down a little and try again' });
+  try {
+    if (post && route === 'signup') {
+      const b = await readJson(req);
+      if (!b) return out(400, { ok: false, error: 'Bad request' });
+      return out(200, await profiles.signup(b.name, b.pin, { avatar: cleanAvatarSafe(b.avatar), badges: b.badges }));
+    }
+    if (post && route === 'signin') {
+      const b = await readJson(req);
+      if (!b) return out(400, { ok: false, error: 'Bad request' });
+      return out(200, await profiles.signin(b.name, b.pin));
+    }
+    if (post && route === 'signout') return out(200, await profiles.signout(token));
+    if (post && route === 'badges') {
+      const b = await readJson(req);
+      if (!b) return out(400, { ok: false, error: 'Bad request' });
+      return out(200, await profiles.saveBadges(token, b.badges));
+    }
+    if (!post && route === 'me') return out(200, await profiles.me(token));
+    if (!post && route === 'leaders') return out(200, await profiles.leaders(Number(url.searchParams.get('n')) || 50));
+    if (!post && route === 'player') return out(200, await profiles.view(url.searchParams.get('name') || ''));
+    return out(404, { ok: false, error: 'Not found' });
+  } catch (err) {
+    console.error(`profiles api ${route}: ${err && err.stack ? err.stack : err}`);
+    return out(500, { ok: false, error: 'Profiles are down right now' });
+  }
+}
+
+function cleanAvatarSafe(a) {
+  try { return cleanAvatar(a); } catch { return null; }
+}
 
 // 48 KB so a voice-chat SDP (audio offer/answer) fits. Game messages stay small.
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 48 * 1024 });

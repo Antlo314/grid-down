@@ -95,7 +95,7 @@ for (let g = 0; g < N; g++) {
   const span = pack.players.max - pack.players.min + 1;
   const n = pack.players.min + (Math.floor(g / PACKS.length) % span);
   const seats = Array.from({ length: n }, (_, k) => ({ id: `b${k}`, name: `Bot${k}`, isBot: true }));
-  let s = createGame(seats, { rules: pack.id, seed: 7000 + g, hotseat: g % 2 === 0 });
+  let s = createGame(seats, { rules: pack.id, seed: 7000 + g, hotseat: g % 2 === 0, winPoints: [10, 10, 7, 5][g % 4] }); // every game length
   check(s, `game ${g} start`);
   let steps = 0;
   while (s.status === 'playing' && steps < 6000) {

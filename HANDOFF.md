@@ -37,6 +37,19 @@ Live: https://grid-down-iota.vercel.app (Vercel deploys `main`).
   sends any watchers off. **These need the Cloud Run server redeployed**, or the lobby button
   hangs on the old server. To test locally against the local server, add `?localserver` to the URL.
 
+- **Crew-colored 3D pieces.** Camps and strongholds use the same models, repainted in the crew's
+  color (`paint()` in `board3d.js`: keeps the texture's light and shade, color from the crew).
+  Routes are thicker and glow. The board lighting is darker so pieces stand out.
+- **Game length.** Quick (5 points), Medium (7) or Full (10), picked in Practice, Pass & play and by
+  the host of an online room (`setLength` in `server/hub.js`, `LENGTHS` in `shared/rules/index.js`).
+- **Profiles and leaderboard** (`server/profiles.js`, `public/js/net/account.js`). A name + 4-digit
+  PIN (scrypt-hashed, 5 wrong tries locks the name for 15 min). HTTP API at `/api/p/*` on the game
+  server. Online games played while signed in count toward games, wins, rating (Elo between the
+  signed-in players at the table) and lifetime stats; badges sync up from the page. Stored in
+  Neon Postgres when `DATABASE_URL` is set (tables `gd_profiles`, `gd_sessions`, `gd_games`, made
+  on boot). **On Cloud Run profiles stay off (and hidden in the page) until `DATABASE_URL` is set.**
+  Locally they live in memory. Tests: `scripts/test-profiles.js`.
+
 ## Not used yet
 
 Painted art in `public/assets/ui/` that isn't wired in: `plate-player`, `sign-port`, `piece-raiders`, `bg-loading`.

@@ -3,7 +3,7 @@
 import { PLAYER_COLORS, colorHex, BOT_NAMES, CREWS, avatarOf, cleanAvatar } from './shared/board.js';
 import { rulesOf, topoOf, campSpotsFor, routeSpotsFor, strongholdSpotsFor, canPay, total, rateFor, emptyHand } from './shared/engine.js';
 import { PACE, layPlan } from './shared/pace.js';
-import { getRules, listRules } from './shared/rules/index.js';
+import { getRules, listRules, LENGTHS, cleanLength, lengthName } from './shared/rules/index.js';
 import { boardSVG, tileBackSVG } from './ui/boardView.js';
 import { createRoller } from './ui/rollDie.js';
 import { icon } from './ui/icons.js';
@@ -14,7 +14,8 @@ import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
 import { playIntro, shouldAutoPlay } from './ui/intro.js';
-import { gameAwards, recordGame, record, BADGES } from './ui/awards.js';
+import { gameAwards, recordGame, record, BADGES, GAME_AWARDS, mergeRecord, badgeSummary } from './ui/awards.js';
+import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profilesOn } from './net/account.js';
 import {
   attachVoice, detachVoice, onVoice, joinVoice, leaveVoice, setVoiceMuted, setVoiceVolume,
   setPushToTalk, setVoiceDuck, setPeerVolume, togglePeerMuted, peerMix, peerHeard, voiceSnapshot,
@@ -26,7 +27,7 @@ const ONLINE_OK = serverConfigured();
 const params = new URLSearchParams(location.search);
 const INVITE = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
 
-const S = { screen: null, session: null, panel: null, cpus: 2, pass: ['', ''], joining: false, map: store.get('gd.map', 'base') };
+const S = { screen: null, session: null, panel: null, cpus: 2, pass: ['', ''], joining: false, map: store.get('gd.map', 'base'), len: cleanLength(store.get('gd.len', 10)) };
 // The rules pack on screen right now (the game's, the lobby's, or the one picked on home).
 let R = getRules(S.map);
 let G = freshG();
@@ -139,7 +140,8 @@ function renderHome() {
     ${invite ? `<div class="invite-card">${icon('wifi')}<div><b>You're invited.</b> Room <span class="mono">${esc(INVITE)}</span> is waiting on you.</div></div>` : ''}
     <div class="card">
       ${store.get('gd.tour') !== 'done' ? `<button class="btn tour-new" data-act="tour-start">${icon('dice')}<span><b>New here? Start with the walkthrough.</b><small>2 minutes on a practice board: rolls, building, trading, the Raiders. Everyone who skips it gets lost.</small></span></button>` : ''}
-      <label class="field"><span>Your crew name</span><input id="name" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Eastside" value="${esc(name)}"></label>
+      ${acctStrip()}
+      ${account() && S.pro ? `<input id="name" type="hidden" value="${esc(account().name)}">` : `<label class="field"><span>Your crew name</span><input id="name" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Eastside" value="${esc(name)}"></label>`}
       <div class="field"><span>Your face</span><div class="faces" role="radiogroup" aria-label="Your face">${CREWS.map((c) => `<button class="face-pick${myAvatar() === c ? ' on' : ''}" data-act="pick-face" data-c="${c}" role="radio" aria-checked="${myAvatar() === c}" aria-label="${c}" style="background-image:url(${crewUrl(c)})"></button>`).join('')}</div></div>
       ${invite ? `<button class="btn primary big" data-act="join-invite">${icon('wifi')} Join room ${esc(INVITE)}</button>` : ''}
       ${ONLINE_OK ? `
@@ -161,6 +163,7 @@ function renderHome() {
       <button class="link" data-act="intro-replay">${icon('rotate')} Replay intro</button>
       <button class="link" data-act="sound-panel">${icon('sound')} Sound</button>
       <button class="link" data-act="awards-panel">${icon('crown')} Awards</button>
+      ${S.pro ? `<button class="link" data-act="leaders">${icon('crown')} Leaderboard</button>` : ''}
     </div>
     ${supportBtn('ghost')}
     <footer>A Lumen Labs game<br><a class="built" href="${STUDIO_URL}" target="_blank" rel="noopener noreferrer">Built by Lumen Labs. Want a game like this? Let's talk</a></footer>
@@ -328,6 +331,7 @@ function renderHomePanel() {
     body = `<h2>Practice vs CPU</h2>
       <p class="muted">You against computer crews. Good for learning the city.</p>
       ${mapPicker()}
+      ${lengthPicker()}
       <p class="label">CPU crews</p>
       <div class="seg" style="--n:${counts.length}">${counts.map((n) => `<button class="${S.cpus === n ? 'on' : ''}" data-act="cpus" data-n="${n}">${n}</button>`).join('')}</div>
       <button class="btn primary big" data-act="start-practice">Start</button>`;
@@ -335,6 +339,7 @@ function renderHomePanel() {
     body = `<h2>Pass &amp; play</h2>
       <p class="muted">${R.players.min} to ${R.players.max} people on this phone. Pass it when the game tells you to.</p>
       ${mapPicker()}
+      ${lengthPicker()}
       <div class="pass-list">${S.pass.map((n, k) => `
         <div class="pass-row" style="--pc:${PLAYER_COLORS[k].hex}"><i class="dot"></i><input data-pass="${k}" maxlength="14" placeholder="Player ${k + 1}" value="${esc(n)}">${S.pass.length > R.players.min ? `<button class="iconbtn" data-act="pass-remove" data-i="${k}" aria-label="Remove">${icon('x')}</button>` : ''}</div>`).join('')}
       </div>
@@ -344,10 +349,21 @@ function renderHomePanel() {
     body = `<h2>How to play</h2>${tourButton()}${rulesHTML()}`;
   } else if (S.panel === 'awards') {
     body = awardsPanel();
+  } else if (S.panel === 'account') {
+    body = accountPanel();
+  } else if (S.panel === 'profile') {
+    body = profilePanel();
+  } else if (S.panel === 'leaders') {
+    body = leadersPanel();
   } else if (S.panel === 'sound') {
     body = `<h2>Sound &amp; music</h2><p class="muted">Saved on this device.</p>${soundControls()}${voiceSettingsBlock()}`;
   }
   host.innerHTML = `<div class="sheet-bg" data-act="close-panel"></div><div class="sheet"><button class="iconbtn sheet-x" data-act="close-panel" aria-label="Close">${icon('x')}</button>${body}</div>`;
+}
+
+// Game length: the points it takes to win.
+function lengthPicker(act = 'len', current = S.len, enabled = true) {
+  return `<p class="label">Game length</p><div class="seg lens" style="--n:${LENGTHS.length}">${LENGTHS.map((l) => `<button class="${l.points === current ? 'on' : ''}" data-act="${act}" data-n="${l.points}" ${enabled ? '' : 'disabled'}><b>${esc(l.name)}</b><small>${l.points} points</small></button>`).join('')}</div>`;
 }
 
 // Map choice (one button per rules pack) for practice, pass & play and the lobby.
@@ -475,7 +491,7 @@ async function goOnline(kind, code) {
   const label = app.querySelector(kind === 'create' ? '[data-act=create]' : code === INVITE ? '[data-act=join-invite]' : '[data-act=join]');
   if (label) label.innerHTML = `<span class="pulse"></span> Connecting…`;
   const o = new Online();
-  const r = kind === 'create' ? await o.create(name, S.map, myAvatar()) : await o.join(code, name, myAvatar());
+  const r = kind === 'create' ? await o.create(name, S.map, myAvatar(), S.len) : await o.join(code, name, myAvatar());
   S.joining = false;
   if (!r.ok) {
     o.leave();
@@ -496,6 +512,11 @@ async function goOnline(kind, code) {
 
 function wireOnline(o) {
   if (voiceUnsub) voiceUnsub();
+  o.on('record', (r) => {
+    noteRecord(r);
+    const ch = r.change ? ` (${r.change > 0 ? '+' : ''}${r.change})` : '';
+    setTimeout(() => toast(`Saved to your profile. Rating ${r.rating}${ch}`), 2500);
+  });
   if (o.watching) {
     o.on('game', () => {
       if (S.session !== o) return;
@@ -654,7 +675,7 @@ function updateStreet() {
       : `<button class="btn" data-act="street-watch" data-code="${esc(r.code)}">${icon('zoom')} Watch</button>`;
     return `<div class="st-room">
       <div class="st-room-top"><b>${esc(r.host)}'s game</b>${state}</div>
-      <small>${esc(RR.short)} · ${r.names.map(esc).join(', ')}${r.watchers ? ` · ${r.watchers} watching` : ''}</small>
+      <small>${esc(RR.short)} · ${esc(lengthName(r.winPoints || 10))} (${r.winPoints || 10} pts) · ${r.names.map(esc).join(', ')}${r.watchers ? ` · ${r.watchers} watching` : ''}</small>
       ${btn}
     </div>`;
   }).join('') : '<p class="muted st-empty">No open games right now. Tap <b>Start a game</b> and people here can join you.</p>';
@@ -736,6 +757,7 @@ function renderLobby() {
     ? `<b>This is your room.</b> Send the link (or the 4-letter code) to friends, or wait for people from the open lobby. Pick a map, add CPU crews to fill seats, then tap <b>Start game</b>.`
     : `<b>You're in.</b> The host picks the map and starts the game when everyone's here. Tap the mic to talk with the room.`}</div>
     ${isHost ? mapPicker('room-map', R.id) : `<div class="map-now">${icon('map')}<span>Map: <b>${esc(R.short)}</b> · ${esc(R.blurb)}</span></div>`}
+    ${isHost ? lengthPicker('room-len', room.winPoints || 10) : `<div class="map-now">${icon('end')}<span>Length: <b>${esc(lengthName(room.winPoints || 10))}</b> · first to ${room.winPoints || 10} points</span></div>`}
     <div class="seats">${seats.join('')}</div>
     ${isHost ? `<button class="btn ghost open-toggle" data-act="room-open" aria-pressed="${room.open !== false}">${icon(room.open !== false ? 'check' : 'x')} ${room.open !== false ? 'Listed in the open lobby (anyone can join or watch)' : 'Private: only people with the link'}</button>`
     : room.open === false ? '' : '<p class="hint">This room shows in the open lobby, so others can join or watch.</p>'}
@@ -783,7 +805,8 @@ function enterGame(s) {
   G = freshG();
   if (s.kind === 'online' && s.chatLog) G.chat = s.chatLog;
   const mode = s.kind === 'online' ? (s.watching ? `WATCHING ${esc(s.watching)}` : `ROOM ${esc(s.code)}`) : s.hotseat ? 'PASS &amp; PLAY' : 'PRACTICE';
-  const label = R.id === 'base' ? mode : `${mode} · ${esc(R.short.toUpperCase())}`;
+  const goal = s.view().winPoints || 10;
+  const label = `${R.id === 'base' ? mode : `${mode} · ${esc(R.short.toUpperCase())}`}${goal !== 10 ? ` · FIRST TO ${goal}` : ''}`;
   app.innerHTML = `
 <main class="game" id="game">
   <header class="topbar">
@@ -1099,6 +1122,7 @@ function autoSheet(v) {
       const s = sess();
       G.newBadges = s && !s.tour ? recordGame(v, { online: s.kind === 'online', hotseat: !!s.hotseat }) : [];
       if (G.newBadges.length) setTimeout(() => sfx.bonus(1), 1600);
+      if (s && !s.tour && account()) pushBadges(badgeSummary());
       const won = v.winner === me || (sess() && sess().hotseat) || watching();
       playCue(won ? 'win' : 'lose');
       setTimeout(() => (won ? sfx.win() : sfx.lose()), 200);
@@ -2515,6 +2539,127 @@ function badgeHTML(b, got = true, prog = null) {
   return `<div class="bdg${got ? ' on' : ''}">${icon(b[2])}<div><b>${esc(b[1])}</b><small>${esc(b[3])}${prog ? ` <span class="bdg-prog">${Math.min(prog[0], prog[1])}/${prog[1]}</span>` : ''}</small></div></div>`;
 }
 
+// ================================================================== profiles
+
+function acctStrip() {
+  if (!S.pro) return '';
+  const a = account();
+  if (!a) {
+    return `<button class="btn acct-new" data-act="acct-open" data-m="signup">${icon('crown')}<span><b>Make your profile</b><small>Keep your wins, badges and rank on the leaderboard. Just a name and a 4-digit PIN.</small></span></button>
+      <button class="link acct-have" data-act="acct-open" data-m="signin">Already have one? Sign in</button>`;
+  }
+  return `<button class="acct-chip" data-act="profile-me">${faceHTML({ name: a.name, avatar: myAvatar() })}<span><b>${esc(a.name)}</b><small>Rating ${a.rating ?? 1000}${a.rank ? ` · #${a.rank}` : ''} · tap for your profile</small></span>${icon('crown')}</button>`;
+}
+
+function accountPanel() {
+  const st = S.acct || { mode: 'signup' };
+  const up = st.mode === 'signup';
+  return `<h2>${up ? 'Make your profile' : 'Sign in'}</h2>
+    <div class="seg" style="--n:2"><button class="${up ? 'on' : ''}" data-act="acct-mode" data-m="signup">New profile</button><button class="${up ? '' : 'on'}" data-act="acct-mode" data-m="signin">Sign in</button></div>
+    <p class="muted">${up ? 'Your name is how people find you on the leaderboard. Pick a PIN you will remember: there is no email to reset it.' : 'Use the name and PIN you picked. You can be signed in on more than one phone.'}</p>
+    <form class="acct-form" data-form="acct" autocomplete="off">
+      <label class="field"><span>Name</span><input id="acct-name" maxlength="14" autocomplete="username" spellcheck="false" placeholder="Eastside" value="${esc(up ? store.get('gd.name', '') : '')}"></label>
+      <label class="field"><span>4-digit PIN</span><input id="acct-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="${up ? 'new-password' : 'current-password'}" placeholder="••••"></label>
+      ${st.error ? `<p class="acct-err">${esc(st.error)}</p>` : ''}
+      <button class="btn primary big" data-act="acct-submit" ${st.busy ? 'disabled' : ''}>${st.busy ? '<span class="pulse"></span> One moment…' : up ? 'Make my profile' : 'Sign in'}</button>
+    </form>
+    <p class="muted small">Only online games count toward your rating. Practice games still count for badges.</p>`;
+}
+
+async function acctSubmit() {
+  const st = S.acct || (S.acct = { mode: 'signup' });
+  if (st.busy) return;
+  const name = ($('acct-name')?.value || '').trim();
+  const pin = ($('acct-pin')?.value || '').trim();
+  if (name.length < 2) { st.error = 'Type a name (2 letters or more)'; renderHomePanel(); return; }
+  if (!/^\d{4}$/.test(pin)) { st.error = 'Your PIN is 4 numbers'; renderHomePanel(); return; }
+  st.busy = true;
+  st.error = '';
+  renderHomePanel();
+  const r = st.mode === 'signup' ? await signup(name, pin, { avatar: myAvatar(), badges: badgeSummary() }) : await signin(name, pin);
+  st.busy = false;
+  if (!r.ok) {
+    st.error = r.error || "That didn't work";
+    renderHomePanel();
+    const pinEl = $('acct-pin');
+    if (pinEl) pinEl.value = '';
+    return;
+  }
+  store.set('gd.name', r.profile.name);
+  if (r.profile.avatar && !myAvatar()) store.set('gd.avatar', r.profile.avatar);
+  mergeRecord(r.profile.badges);
+  pushBadges(badgeSummary());
+  sfx.bonus && sfx.bonus(1);
+  toast(st.mode === 'signup' ? `Profile made. Welcome, ${esc(r.profile.name)}` : `Signed in as ${esc(r.profile.name)}`);
+  S.prof = { data: r.profile, own: true };
+  renderHome();
+  S.panel = 'profile';
+  renderHomePanel();
+}
+
+async function showProfile(name) {
+  const own = !name || (account() && name.toLowerCase() === account().name.toLowerCase());
+  S.prof = { loading: true, own };
+  S.panel = 'profile';
+  renderHomePanel();
+  const r = own ? await myProfile() : await player(name);
+  if (S.panel !== 'profile') return;
+  S.prof = r.ok ? { data: r.profile, own } : { error: r.error || "Couldn't load that profile", own };
+  if (own && !r.ok && !account()) { S.panel = null; renderHome(); toast('Signed out. Sign in again to see your profile'); return; }
+  if (own && r.ok) mergeRecord(r.profile.badges);
+  renderHomePanel();
+}
+
+function profilePanel() {
+  const st = S.prof || {};
+  if (st.loading) return `<h2>Profile</h2><p class="muted"><span class="pulse"></span> Loading…</p>`;
+  if (st.error) return `<h2>Profile</h2><p class="acct-err">${esc(st.error)}</p><button class="btn" data-act="leaders">${icon('back')} Leaderboard</button>`;
+  const p = st.data;
+  const pct = p.games ? Math.round((p.wins / p.games) * 100) : 0;
+  const s = p.stats || {};
+  const lines = [['Camps built', s.camps], ['Strongholds', s.strongholds], ['Routes', s.routes], ['Trades with crews', s.trades], ['Cards from the dice', s.got], ['Cards taken', s.stole], ['7s rolled', s.sevens], ['Radio cards played', s.played]];
+  const earned = (p.badges && p.badges.earned) || {};
+  const awards = GAME_AWARDS.filter((a) => p.awards && p.awards[a[0]]);
+  const recent = (p.recent || []).slice().reverse();
+  return `<div class="prof-head">${faceHTML({ name: p.name, avatar: p.avatar }, 'big')}<div><h2>${esc(p.name)}</h2><p class="muted small">Joined ${new Date(p.created).toLocaleDateString()}</p></div></div>
+    <div class="prof-nums">
+      <div><b>${p.rating}</b><small>Rating</small></div>
+      <div><b>${p.rank ? `#${p.rank}` : '–'}</b><small>Rank</small></div>
+      <div><b>${p.wins}/${p.games}</b><small>Online wins</small></div>
+      <div><b>${p.games ? `${pct}%` : '–'}</b><small>Win rate</small></div>
+    </div>
+    <p class="muted small">${p.badges && p.badges.games ? `${p.badges.games} game${p.badges.games === 1 ? '' : 's'} played in all (practice too) · ${p.badges.wins} won · ` : ''}best score ${p.best || 0}</p>
+    ${p.games ? `<p class="label">Online, all time</p><div class="prof-stats">${lines.map(([k, n]) => `<div><b>${n || 0}</b><small>${k}</small></div>`).join('')}</div>` : '<p class="muted">No online games yet. Play one from the Open lobby to get a rating.</p>'}
+    ${awards.length ? `<p class="label">Game awards</p><div class="prof-awards">${awards.map((a) => `<span class="pa">${icon(a[2])}${esc(a[1])} <b>×${p.awards[a[0]]}</b></span>`).join('')}</div>` : ''}
+    <p class="label">Badges · ${BADGES.filter((b) => earned[b[0]]).length} of ${BADGES.length}</p>
+    <div class="badges">${BADGES.map((b) => badgeHTML(b, !!earned[b[0]])).join('')}</div>
+    ${recent.length ? `<p class="label">Recent online games</p><div class="prof-recent">${recent.map((g) => `<div class="pr${g.won ? ' win' : ''}"><b>${g.won ? 'Won' : 'Lost'}</b><span>${g.pts} pts · ${g.n} crews${g.rules && g.rules !== 'base' ? ` · ${esc(g.rules)}` : ''}</span><em>${g.change > 0 ? '+' : ''}${g.change || 0}</em></div>`).join('')}</div>` : ''}
+    <div class="row2"><button class="btn" data-act="leaders">${icon('crown')} Leaderboard</button>${st.own ? `<button class="btn ghost" data-act="acct-out">Sign out</button>` : ''}</div>`;
+}
+
+async function showLeaders() {
+  S.lead = { loading: true };
+  S.panel = 'leaders';
+  renderHomePanel();
+  const r = await leaders();
+  if (S.panel !== 'leaders') return;
+  S.lead = r.ok ? r : { error: r.error || "Couldn't load the leaderboard" };
+  renderHomePanel();
+}
+
+function leadersPanel() {
+  const st = S.lead || {};
+  const head = `<h2>Leaderboard</h2>`;
+  if (st.loading) return `${head}<p class="muted"><span class="pulse"></span> Loading…</p>`;
+  if (st.error) return `${head}<p class="acct-err">${esc(st.error)}</p>`;
+  const mine = account() && account().name.toLowerCase();
+  const rows = st.players || [];
+  return `${head}<p class="muted">Ranked by rating from online games. Beat a higher-rated crew to climb faster.</p>
+    ${rows.length ? `<div class="lb">${rows.map((p) => `<button class="lb-row${p.name.toLowerCase() === mine ? ' me' : ''}${p.rank <= 3 ? ` top${p.rank}` : ''}" data-act="profile-of" data-name="${esc(p.name)}"><span class="lb-rank">${p.rank}</span>${faceHTML(p)}<b class="lb-name">${esc(p.name)}</b><span class="lb-wg">${p.wins}W · ${p.games}G</span><b class="lb-rt">${p.rating}</b></button>`).join('')}</div>` : '<p class="muted">Nobody is ranked yet. Win an online game to get on the board first.</p>'}
+    <p class="muted small">${st.total || 0} profile${st.total === 1 ? '' : 's'} so far.</p>
+    ${account() ? '' : `<button class="btn primary" data-act="acct-open" data-m="signup">${icon('crown')} Make your profile</button>`}`;
+}
+
 function awardsPanel() {
   const r = record();
   const got = BADGES.filter((b) => r.earned[b[0]]).length;
@@ -2617,6 +2762,11 @@ const ACTIONS = {
   'tour-play': () => endTour('practice'),
   cpus: (el) => { S.cpus = Number(el.dataset.n); renderHomePanel(); },
   map: (el) => { S.map = el.dataset.id; store.set('gd.map', S.map); renderHomePanel(); },
+  len: (el) => { S.len = cleanLength(el.dataset.n); store.set('gd.len', S.len); renderHomePanel(); },
+  'room-len': async (el) => {
+    const r = await sess().setLength(Number(el.dataset.n));
+    if (!r.ok && r.error) toast(esc(r.error), 'error');
+  },
   'room-map': async (el) => {
     const r = await sess().setRules(el.dataset.id);
     if (!r.ok && r.error) toast(esc(r.error), 'error');
@@ -2636,14 +2786,14 @@ const ACTIONS = {
     fitCounts();
     pickBotNames(S.cpus, [name]).forEach((b, k) => seats.push({ id: `cpu${k}`, name: b, color: colors[k + 1], isBot: true }));
     clearSaved();
-    startLocal(new LocalGame({ seats: shuffled(seats), rules: S.map }));
+    startLocal(new LocalGame({ seats: shuffled(seats), rules: S.map, winPoints: S.len }));
   },
   'start-pass': () => {
     fitCounts();
     const names = S.pass.map((n, k) => (n || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 14) || `Player ${k + 1}`);
     const seats = names.map((n, k) => ({ id: `p${k}`, name: n, color: PLAYER_COLORS[k].id }));
     clearSaved();
-    startLocal(new LocalGame({ seats, hotseat: true, rules: S.map }));
+    startLocal(new LocalGame({ seats, hotseat: true, rules: S.map, winPoints: S.len }));
   },
   resume: () => {
     const saved = loadSaved();
@@ -2886,6 +3036,13 @@ const ACTIONS = {
   'voice-pop-close': () => closeVoicePop(),
   'sound-panel': () => { S.panel = 'sound'; renderHomePanel(); },
   'awards-panel': () => { S.panel = 'awards'; renderHomePanel(); },
+  'acct-open': (el) => { S.acct = { mode: el.dataset.m || 'signup', busy: false, error: '' }; S.panel = 'account'; renderHomePanel(); setTimeout(() => $('acct-name')?.focus(), 50); },
+  'acct-mode': (el) => { S.acct = { mode: el.dataset.m, busy: false, error: '' }; renderHomePanel(); },
+  'acct-submit': () => acctSubmit(),
+  'acct-out': async () => { await signout(); toast('Signed out on this device'); S.panel = null; renderHome(); },
+  'profile-me': () => showProfile(null),
+  'profile-of': (el) => showProfile(el.dataset.name),
+  leaders: () => showLeaders(),
   street: () => { if (needName()) tourFirst(() => enterStreet()); },
   'street-back': () => { leaveStreet(); renderHome(); },
   'street-create': () => goOnline('create'),
@@ -2977,6 +3134,11 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('submit', (e) => {
+  if (e.target.closest('[data-form="acct"]')) {
+    e.preventDefault();
+    acctSubmit();
+    return;
+  }
   if (e.target.closest('[data-form="lobbychat"]')) {
     e.preventDefault();
     const input = $('st-chat-in');
@@ -3243,6 +3405,8 @@ function thanksToast() {
 
 function boot() {
   renderHome();
+  // Profiles show once the game server says it keeps them.
+  if (ONLINE_OK) profilesOn().then((on) => { S.pro = on; if (on && S.screen === 'home' && !S.panel) renderHome(); });
   // First visit (invite links too): the opening cutscene, then the walkthrough offer. ?intro=0 skips it for dev.
   // a first visit gets the walkthrough offer once on the home screen (and again before their first game)
   const firstOffer = () => { if (!store.get(TOUR_KEY) && !INVITE && S.screen === 'home') { store.set(TOUR_KEY, 'offered'); tourOffer(); } };

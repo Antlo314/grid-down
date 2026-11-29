@@ -25,10 +25,10 @@ export function clearSaved() {
 }
 
 export class LocalGame {
-  constructor({ seats, hotseat = false, rules = 'base', saved = null }) {
+  constructor({ seats, hotseat = false, rules = 'base', winPoints = 10, saved = null }) {
     this.kind = 'local';
     this.hotseat = saved ? !!saved.hotseat : hotseat;
-    this.state = saved ? saved.state : createGame(seats, { hotseat: this.hotseat, rules });
+    this.state = saved ? saved.state : createGame(seats, { hotseat: this.hotseat, rules, winPoints });
     this.viewer = (saved && saved.viewer) || this.nextHuman() || this.state.players.find((p) => !p.isBot).id;
     this.listeners = new Set();
     this.timer = null;

@@ -1,0 +1,314 @@
+// Player profiles: a name + 4-digit PIN, kept in Postgres on Neon (DATABASE_URL) or,
+// without one, in memory (local testing; lost on restart).
+//
+// What a profile holds:
+//   online games, wins, rating and lifetime stats: counted here by the server, so the
+//     leaderboard can be trusted;
+//   badges and the all-games count (practice included): kept by the page (awards.js) and
+//     copied up, so they follow the player to a new phone. These are for show only.
+//
+// A sign-in gives the page a token. The page keeps it and sends it with requests
+// (HTTP: Authorization: Bearer <token>; WebSocket: { t: 'auth', token }).
+
+import crypto from 'node:crypto';
+import { pointsOf } from '../public/js/shared/engine.js';
+import { gameAwards } from '../public/js/ui/awards.js';
+
+const START_RATING = 1000;
+const STAT_KEYS = ['got', 'rolls', 'sevens', 'stole', 'lost', 'dropped', 'routes', 'camps', 'strongholds', 'bought', 'played', 'trades', 'banked'];
+const MAX_FAILS = 5;
+const LOCK_MS = 15 * 60 * 1000;
+
+export const cleanProfileName = (n) => String(n || '').replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 14);
+const nameKey = (n) => cleanProfileName(n).toLowerCase();
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+function hashPin(pin, salt = crypto.randomBytes(16).toString('hex')) {
+  const h = crypto.scryptSync(String(pin), salt, 32).toString('hex');
+  return `${salt}:${h}`;
+}
+function pinMatches(pin, stored) {
+  const [salt, h] = String(stored || '').split(':');
+  if (!salt || !h) return false;
+  const got = Buffer.from(crypto.scryptSync(String(pin), salt, 32).toString('hex'));
+  const want = Buffer.from(h);
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+
+function blankData() {
+  return { stats: Object.fromEntries(STAT_KEYS.map((k) => [k, 0])), awards: {}, points: 0, best: 0, badges: { games: 0, wins: 0, earned: {} }, recent: [] };
+}
+
+// ---------------------------------------------------------------- stores
+
+export function memoryStore() {
+  const byId = new Map();
+  const sessions = new Map();
+  const games = [];
+  const copy = (p) => (p ? JSON.parse(JSON.stringify(p)) : null);
+  return {
+    kind: 'memory',
+    async byKey(key) { for (const p of byId.values()) if (p.key === key) return copy(p); return null; },
+    async byId(id) { return copy(byId.get(id)); },
+    async insert(p) {
+      for (const q of byId.values()) if (q.key === p.key) return false;
+      byId.set(p.id, copy(p));
+      return true;
+    },
+    async save(p) { if (byId.has(p.id)) byId.set(p.id, copy(p)); },
+    async top(limit) {
+      return [...byId.values()].filter((p) => p.games > 0)
+        .sort((a, b) => b.rating - a.rating || b.wins - a.wins || a.created - b.created)
+        .slice(0, limit).map(copy);
+    },
+    async rankOf(p) {
+      if (!p.games) return null;
+      let n = 1;
+      for (const q of byId.values()) if (q.games > 0 && (q.rating > p.rating || (q.rating === p.rating && (q.wins > p.wins || (q.wins === p.wins && q.created < p.created))))) n++;
+      return n;
+    },
+    async count() { return byId.size; },
+    async addSession(hash, id, t) { sessions.set(hash, { id, t }); },
+    async session(hash) { const s = sessions.get(hash); return s ? s.id : null; },
+    async dropSession(hash) { sessions.delete(hash); },
+    async addGame(g) { games.push(g); if (games.length > 500) games.shift(); },
+  };
+}
+
+export async function neonStore(url, { log = console.log } = {}) {
+  const { neon } = await import('@neondatabase/serverless');
+  const sql = neon(url);
+  await sql.query(`create table if not exists gd_profiles (
+    id text primary key, name text not null, name_key text not null unique, pin text not null,
+    avatar text, created bigint not null, seen bigint not null,
+    rating integer not null default ${START_RATING}, games integer not null default 0, wins integer not null default 0,
+    data jsonb not null default '{}'::jsonb)`);
+  await sql.query('create index if not exists gd_profiles_rank on gd_profiles (rating desc, wins desc, created)');
+  await sql.query('create table if not exists gd_sessions (token text primary key, profile text not null, created bigint not null)');
+  await sql.query(`create table if not exists gd_games (
+    id bigserial primary key, ts bigint not null, room text, rules text, rounds integer, players jsonb not null)`);
+  log('profiles: using Neon');
+  const row = (r) => (r ? {
+    id: r.id, name: r.name, key: r.name_key, pin: r.pin, avatar: r.avatar ? JSON.parse(r.avatar) : null,
+    created: Number(r.created), seen: Number(r.seen), rating: r.rating, games: r.games, wins: r.wins, data: r.data || {},
+  } : null);
+  return {
+    kind: 'neon',
+    async byKey(key) { return row((await sql.query('select * from gd_profiles where name_key = $1', [key]))[0]); },
+    async byId(id) { return row((await sql.query('select * from gd_profiles where id = $1', [id]))[0]); },
+    async insert(p) {
+      const r = await sql.query(
+        `insert into gd_profiles (id, name, name_key, pin, avatar, created, seen, rating, games, wins, data)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (name_key) do nothing returning id`,
+        [p.id, p.name, p.key, p.pin, p.avatar ? JSON.stringify(p.avatar) : null, p.created, p.seen, p.rating, p.games, p.wins, JSON.stringify(p.data)],
+      );
+      return r.length > 0;
+    },
+    async save(p) {
+      await sql.query(
+        'update gd_profiles set name=$2, avatar=$3, seen=$4, rating=$5, games=$6, wins=$7, data=$8, pin=$9 where id=$1',
+        [p.id, p.name, p.avatar ? JSON.stringify(p.avatar) : null, p.seen, p.rating, p.games, p.wins, JSON.stringify(p.data), p.pin],
+      );
+    },
+    async top(limit) {
+      return (await sql.query('select * from gd_profiles where games > 0 order by rating desc, wins desc, created asc limit $1', [limit])).map(row);
+    },
+    async rankOf(p) {
+      if (!p.games) return null;
+      const r = await sql.query(
+        `select count(*)::int as n from gd_profiles where games > 0 and
+         (rating > $1 or (rating = $1 and (wins > $2 or (wins = $2 and created < $3))))`,
+        [p.rating, p.wins, p.created],
+      );
+      return r[0].n + 1;
+    },
+    async count() { return (await sql.query('select count(*)::int as n from gd_profiles'))[0].n; },
+    async addSession(hash, id, t) { await sql.query('insert into gd_sessions (token, profile, created) values ($1,$2,$3)', [hash, id, t]); },
+    async session(hash) { const r = await sql.query('select profile from gd_sessions where token = $1', [hash]); return r[0] ? r[0].profile : null; },
+    async dropSession(hash) { await sql.query('delete from gd_sessions where token = $1', [hash]); },
+    async addGame(g) {
+      await sql.query('insert into gd_games (ts, room, rules, rounds, players) values ($1,$2,$3,$4,$5)', [g.ts, g.room, g.rules, g.rounds, JSON.stringify(g.players)]);
+    },
+  };
+}
+
+// ---------------------------------------------------------------- service
+
+export function createProfiles({ store = memoryStore(), now = () => Date.now(), log = console.log } = {}) {
+  const fails = new Map(); // name key → { n, until }
+  const cache = new Map(); // token hash → profile id (saves a lookup per reconnect)
+
+  const fail = (error, extra) => ({ ok: false, error, ...extra });
+
+  function fresh(p) {
+    p.data = { ...blankData(), ...(p.data || {}) };
+    p.data.stats = { ...blankData().stats, ...(p.data.stats || {}) };
+    return p;
+  }
+
+  // What anyone may see about a player.
+  async function card(p, { withRank = true } = {}) {
+    p = fresh(p);
+    return {
+      id: p.id, name: p.name, avatar: p.avatar || null, created: p.created,
+      rating: p.rating, games: p.games, wins: p.wins,
+      rank: withRank ? await store.rankOf(p) : null,
+      stats: p.data.stats, awards: p.data.awards, best: p.data.best,
+      badges: p.data.badges, recent: (p.data.recent || []).slice(-10),
+    };
+  }
+
+  async function session(p) {
+    const token = crypto.randomBytes(24).toString('base64url');
+    await store.addSession(sha(token), p.id, now());
+    cache.set(sha(token), p.id);
+    return token;
+  }
+
+  async function signup(name, pin, { avatar = null, badges = null } = {}) {
+    const clean = cleanProfileName(name);
+    if (clean.length < 2) return fail('Pick a name with at least 2 letters');
+    if (!/^\d{4}$/.test(String(pin || ''))) return fail('Your PIN is 4 numbers');
+    const p = {
+      id: crypto.randomUUID(), name: clean, key: nameKey(clean), pin: hashPin(pin), avatar,
+      created: now(), seen: now(), rating: START_RATING, games: 0, wins: 0, data: blankData(),
+    };
+    if (badges) p.data.badges = mergeBadges(p.data.badges, badges);
+    if (!(await store.insert(p))) return fail('That name is taken. Sign in, or pick another name.');
+    log(`profiles: new profile ${clean}`);
+    return { ok: true, token: await session(p), profile: await card(p) };
+  }
+
+  async function signin(name, pin) {
+    const key = nameKey(name);
+    const f = fails.get(key);
+    if (f && f.until > now()) return fail(`Too many tries. Wait ${Math.ceil((f.until - now()) / 60000)} min.`);
+    const p = key ? await store.byKey(key) : null;
+    if (!p || !pinMatches(String(pin || ''), p.pin)) {
+      const n = (f && !f.until ? f.n : 0) + 1; // a lock that ran out starts the count over
+      fails.set(key, { n, until: n >= MAX_FAILS ? now() + LOCK_MS : 0 });
+      return fail(p ? 'Wrong PIN' : 'No profile with that name');
+    }
+    fails.delete(key);
+    p.seen = now();
+    await store.save(p);
+    return { ok: true, token: await session(p), profile: await card(p) };
+  }
+
+  async function idFor(token) {
+    if (typeof token !== 'string' || token.length < 20 || token.length > 80) return null;
+    const h = sha(token);
+    if (cache.has(h)) return cache.get(h);
+    const id = await store.session(h);
+    if (id) cache.set(h, id);
+    return id;
+  }
+
+  async function me(token) {
+    const id = await idFor(token);
+    const p = id && await store.byId(id);
+    if (!p) return fail('Signed out', { signedOut: true });
+    return { ok: true, profile: await card(p) };
+  }
+
+  async function signout(token) {
+    if (typeof token === 'string') { cache.delete(sha(token)); await store.dropSession(sha(token)); }
+    return { ok: true };
+  }
+
+  async function view(name) {
+    const p = await store.byKey(nameKey(name));
+    if (!p) return fail('No profile with that name');
+    return { ok: true, profile: await card(p) };
+  }
+
+  async function leaders(limit = 50) {
+    const top = await store.top(Math.min(100, Math.max(1, limit | 0)));
+    return { ok: true, players: top.map((p, i) => ({ rank: i + 1, name: p.name, avatar: p.avatar || null, rating: p.rating, games: p.games, wins: p.wins })), total: await store.count() };
+  }
+
+  // The page's badge record (games, wins, earned) copied up. Counts only go up.
+  async function saveBadges(token, badges) {
+    const id = await idFor(token);
+    const p = id && await store.byId(id);
+    if (!p) return fail('Signed out', { signedOut: true });
+    fresh(p);
+    p.data.badges = mergeBadges(p.data.badges, badges);
+    p.seen = now();
+    await store.save(p);
+    return { ok: true, badges: p.data.badges };
+  }
+
+  // A finished online game. players: [{ profile, name, seat }] for seats that had a profile.
+  // Rating: each pair of profiled players counts as a match the winner took (Elo, K split
+  // across the table). Games against CPUs still count as games and wins.
+  async function recordGame({ state, room, players }) {
+    if (!state || state.status === 'playing' || !players.length) return [];
+    const loaded = [];
+    for (const pl of players) {
+      const p = await store.byId(pl.profile);
+      if (p) loaded.push({ ...pl, p: fresh(p) });
+    }
+    if (!loaded.length) return [];
+    const awards = gameAwards(state);
+    const winner = state.winner;
+    const K = 32;
+    const delta = new Map(loaded.map((l) => [l.p.id, 0]));
+    const w = loaded.find((l) => l.seat === winner);
+    if (w && loaded.length > 1) {
+      const k = K / (loaded.length - 1);
+      for (const l of loaded) {
+        if (l === w) continue;
+        const expect = 1 / (1 + 10 ** ((l.p.rating - w.p.rating) / 400));
+        const d = Math.round(k * (1 - expect));
+        delta.set(w.p.id, delta.get(w.p.id) + d);
+        delta.set(l.p.id, delta.get(l.p.id) - d);
+      }
+    }
+    const out = [];
+    const t = now();
+    for (const l of loaded) {
+      const p = l.p;
+      const won = l.seat === winner;
+      const pts = pointsOf(state, l.seat);
+      const st = state.players[l.seat].stats || {};
+      p.games++;
+      if (won) p.wins++;
+      p.rating += delta.get(p.id);
+      for (const k of STAT_KEYS) p.data.stats[k] += Number(st[k]) || 0;
+      for (const a of awards) if (a.who.includes(l.seat)) p.data.awards[a.id] = (p.data.awards[a.id] || 0) + 1;
+      p.data.points += pts;
+      p.data.best = Math.max(p.data.best || 0, pts);
+      p.data.recent = [...(p.data.recent || []).slice(-19), { t, won, pts, n: state.players.length, rules: state.rules, to: state.winPoints, change: delta.get(p.id) }];
+      p.seen = t;
+      await store.save(p);
+      out.push({ profile: p.id, seat: l.seat, won, change: delta.get(p.id), rating: p.rating, games: p.games, wins: p.wins });
+    }
+    try {
+      await store.addGame({
+        ts: t, room, rules: state.rules, rounds: state.round,
+        players: state.players.map((pl, j) => ({ name: pl.name, bot: !!pl.isBot, pts: pointsOf(state, j), won: j === winner, profile: (loaded.find((l) => l.seat === j) || {}).p?.id || null })),
+      });
+    } catch (err) { log(`profiles: could not save game: ${err}`); }
+    log(`profiles: recorded game in ${room} for ${out.length} profile(s)`);
+    return out;
+  }
+
+  return { kind: store.kind, signup, signin, signout, me, idFor, view, leaders, saveBadges, recordGame };
+}
+
+export function mergeBadges(a, b) {
+  const out = { games: 0, wins: 0, earned: {} };
+  for (const r of [a, b]) {
+    if (!r || typeof r !== 'object') continue;
+    out.games = Math.max(out.games, Math.min(1e6, Number(r.games) || 0));
+    out.wins = Math.max(out.wins, Math.min(1e6, Number(r.wins) || 0));
+    const e = r.earned && typeof r.earned === 'object' ? r.earned : {};
+    for (const [k, v] of Object.entries(e).slice(0, 64)) {
+      if (!/^[a-z0-9-]{1,24}$/.test(k)) continue;
+      const t = Number(v) || 1;
+      out.earned[k] = out.earned[k] ? Math.min(out.earned[k], t) : t;
+    }
+  }
+  return out;
+}

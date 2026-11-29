@@ -43,3 +43,12 @@ export function listRules() {
 
 registerRules(base);
 registerRules(metro);
+
+// How long a game runs: the points a crew needs to win.
+export const LENGTHS = [
+  { points: 5, name: 'Quick' },
+  { points: 7, name: 'Medium' },
+  { points: 10, name: 'Full' },
+];
+export const cleanLength = (n) => (LENGTHS.some((l) => l.points === Number(n)) ? Number(n) : 10);
+export const lengthName = (n) => (LENGTHS.find((l) => l.points === Number(n)) || LENGTHS[2]).name;

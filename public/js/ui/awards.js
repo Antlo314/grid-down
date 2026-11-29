@@ -90,3 +90,20 @@ export function recordGame(v, { online = false, hotseat = false } = {}) {
   save(rec);
   return fresh;
 }
+
+// Badges kept on a profile (another phone) folded into this device's record. Counts only go up.
+export function mergeRecord(b) {
+  if (!b || typeof b !== 'object') return record();
+  const r = load();
+  r.games = Math.max(r.games, Number(b.games) || 0);
+  r.wins = Math.max(r.wins, Number(b.wins) || 0);
+  for (const [k, t] of Object.entries(b.earned || {})) {
+    if (!BADGES.some((x) => x[0] === k)) continue;
+    r.earned[k] = r.earned[k] ? Math.min(r.earned[k], Number(t) || 1) : Number(t) || 1;
+  }
+  save(r);
+  return r;
+}
+
+// What gets copied up to a profile.
+export const badgeSummary = () => { const r = load(); return { games: r.games, wins: r.wins, earned: r.earned }; };

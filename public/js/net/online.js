@@ -1,6 +1,8 @@
 // Online rooms: one WebSocket to the game server (server.js), which runs the rules.
 // Reconnects on its own and takes its seat back (the player id lives in this browser).
 
+import { account } from './account.js';
+
 const PID_KEY = 'gd.pid';
 
 export function myPid() {
@@ -83,6 +85,8 @@ export class Online {
       this.connected = true;
       this.backoff = 600;
       this.emit('status', true);
+      const acct = account(); // signed in: finished games count toward the profile
+      if (acct) this.raw({ t: 'auth', token: acct.token, rid: -2 });
       if (this.code) this.raw({ t: 'join', code: this.code, name: this.name, avatar: this.avatar, pid: this.pid, rid: 0 });
       else if (this.watching) this.raw({ t: 'watch', code: this.watching, name: this.name, rid: 0 });
       else if (this.inLobby) this.raw({ t: 'lobby', ...this.inLobby, rid: -1 });
@@ -187,6 +191,9 @@ export class Online {
         if (this.lobbyChatLog.length > 40) this.lobbyChatLog.shift();
         this.emit('lobbychat', msg);
         break;
+      case 'record':
+        this.emit('record', msg);
+        break;
       case 'voice':
         this.emit('voice', msg);
         break;
@@ -205,10 +212,10 @@ export class Online {
     }
   }
 
-  async create(name, rules, avatar = null) {
+  async create(name, rules, avatar = null, winPoints = 10) {
     this.name = name;
     this.avatar = avatar;
-    const r = await this.request({ t: 'create', name, avatar, pid: this.pid, rules });
+    const r = await this.request({ t: 'create', name, avatar, pid: this.pid, rules, winPoints });
     if (r.ok) this.code = r.code;
     return r;
   }
@@ -245,6 +252,7 @@ export class Online {
   send(move) { return this.request({ t: 'act', move }); }
   addBot() { return this.request({ t: 'addBot' }); }
   setRules(rules) { return this.request({ t: 'setRules', rules }); }
+  setLength(points) { return this.request({ t: 'setLength', points }); }
   kick(id) { return this.request({ t: 'kick', id }); }
   start() { return this.request({ t: 'start' }); }
   rematch() { return this.request({ t: 'rematch' }); }

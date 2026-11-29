@@ -1,0 +1,74 @@
+// Your profile: a name + 4-digit PIN kept on the game server (server/profiles.js).
+// This browser keeps the sign-in token in localStorage ('gd.account').
+
+const KEY = 'gd.account';
+
+function apiBase() {
+  const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /[?&]localserver(&|=|$)/.test(location.search);
+  const base = local ? '' : String(window.GD_SERVER || '').trim().replace(/\/+$/, '');
+  return `${base}/api/p/`;
+}
+
+export function account() {
+  try {
+    const a = JSON.parse(localStorage.getItem(KEY) || 'null');
+    return a && typeof a.token === 'string' && a.name ? a : null;
+  } catch { return null; }
+}
+
+function keep(a) {
+  try {
+    if (a) localStorage.setItem(KEY, JSON.stringify(a));
+    else localStorage.removeItem(KEY);
+  } catch { /* private mode */ }
+}
+
+async function call(path, { body, auth = false } = {}) {
+  const headers = {};
+  const a = account();
+  if (auth && a) headers.Authorization = `Bearer ${a.token}`;
+  if (body) headers['Content-Type'] = 'application/json';
+  try {
+    const res = await fetch(apiBase() + path, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined });
+    const r = await res.json().catch(() => null);
+    if (!r) return { ok: false, error: "Couldn't reach the game server" };
+    if (r.signedOut) keep(null);
+    return r;
+  } catch {
+    return { ok: false, error: "Couldn't reach the game server" };
+  }
+}
+
+function signedIn(r) {
+  if (r.ok) keep({ id: r.profile.id, name: r.profile.name, token: r.token, rating: r.profile.rating, rank: r.profile.rank });
+  return r;
+}
+
+export const signup = async (name, pin, extra = {}) => signedIn(await call('signup', { body: { name, pin, ...extra } }));
+export const signin = async (name, pin) => signedIn(await call('signin', { body: { name, pin } }));
+
+export async function signout() {
+  if (account()) await call('signout', { body: {}, auth: true });
+  keep(null);
+}
+
+// Your own profile, fresh from the server (also refreshes the rating kept here).
+export async function me() {
+  if (!account()) return { ok: false, error: 'Signed out' };
+  const r = await call('me', { auth: true });
+  const a = account();
+  if (r.ok && a) keep({ ...a, name: r.profile.name, rating: r.profile.rating, rank: r.profile.rank });
+  return r;
+}
+
+export const leaders = () => call('leaders?n=50');
+// Whether this game server keeps profiles (it doesn't until it has a database).
+export const profilesOn = async () => !!(await call('status')).ok;
+export const player = (name) => call(`player?name=${encodeURIComponent(name)}`);
+export const pushBadges = (badges) => (account() ? call('badges', { body: { badges }, auth: true }) : Promise.resolve({ ok: false }));
+
+// After an online game: the server's new numbers.
+export function noteRecord(r) {
+  const a = account();
+  if (a && r && typeof r.rating === 'number') keep({ ...a, rating: r.rating });
+}

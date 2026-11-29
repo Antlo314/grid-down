@@ -1385,3 +1385,54 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .stepper .st-have { font-style: normal; font-size: 9px; line-height: 1.1; color: var(--muted); min-width: 14px; text-align: center; }
 
 .home-sub { margin: -4px 0 2px; text-align: center; font-size: 12px; color: var(--muted); }
+
+/* ---- profiles & leaderboard ---- */
+.btn.acct-new { width: 100%; justify-content: flex-start; align-items: flex-start; gap: 10px; padding: 12px 14px; border-color: rgba(255, 176, 32, .55); background: linear-gradient(90deg, rgba(255, 176, 32, .14), rgba(255, 176, 32, .02)); color: #ffe2a8; }
+.btn.acct-new > svg { width: 26px; height: 26px; flex: none; margin-top: 2px; color: var(--amber); }
+.btn.acct-new span { display: flex; flex-direction: column; gap: 3px; text-align: left; text-transform: none; letter-spacing: 0; }
+.btn.acct-new b { color: var(--amber); font-size: 15px; }
+.btn.acct-new small { font-size: 12px; font-weight: 500; color: #d9cfb8; line-height: 1.35; }
+.link.acct-have { align-self: center; margin: -4px 0 2px; font-size: 13px; }
+.acct-chip { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(255, 176, 32, .45); background: rgba(255, 176, 32, .08); color: var(--text); cursor: pointer; text-align: left; }
+.acct-chip .face-av { width: 40px; height: 40px; flex: none; }
+.acct-chip span { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.acct-chip b { font-size: 16px; }
+.acct-chip small { font-size: 12px; color: var(--muted); }
+.acct-chip > svg { width: 22px; height: 22px; color: var(--amber); flex: none; }
+.acct-form { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 10px; }
+.acct-form #acct-pin { letter-spacing: .5em; font-size: 22px; }
+.acct-err { color: #ff7a7a; font-weight: 600; margin: 0; }
+.prof-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.prof-head h2 { margin: 0; }
+.prof-head p { margin: 2px 0 0; }
+.prof-head .face-av { width: 56px; height: 56px; flex: none; }
+.prof-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 4px 0 8px; }
+.prof-nums div, .prof-stats div { display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); }
+.prof-nums b { font-size: 20px; color: var(--amber); }
+.prof-nums small, .prof-stats small { font-size: 11px; color: var(--muted); text-align: center; line-height: 1.2; }
+.prof-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.prof-stats b { font-size: 16px; }
+.prof-awards { display: flex; flex-wrap: wrap; gap: 6px; }
+.prof-awards .pa { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); font-size: 13px; }
+.prof-awards .pa svg { width: 15px; height: 15px; color: var(--amber); }
+.prof-recent { display: flex; flex-direction: column; gap: 4px; }
+.prof-recent .pr { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; background: var(--panel2); font-size: 13px; }
+.prof-recent .pr b { width: 40px; color: #ff8a8a; }
+.prof-recent .pr.win b { color: #7ee08a; }
+.prof-recent .pr span { flex: 1; color: var(--muted); }
+.prof-recent .pr em { font-style: normal; font-weight: 700; }
+.lb { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }
+.lb-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; text-align: left; min-height: 48px; }
+.lb-row .face-av { width: 32px; height: 32px; flex: none; }
+.lb-rank { width: 26px; text-align: center; font-weight: 800; color: var(--muted); }
+.lb-row.top1 .lb-rank { color: #ffd34d; }
+.lb-row.top2 .lb-rank { color: #d6dde8; }
+.lb-row.top3 .lb-rank { color: #e0a06a; }
+.lb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb-wg { font-size: 12px; color: var(--muted); }
+.lb-rt { width: 48px; text-align: right; color: var(--amber); }
+.lb-row.me { border-color: var(--amber); background: rgba(255, 176, 32, .1); }
+.seg.lens button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; height: 54px; }
+.seg.lens button b { font-size: 15px; }
+.seg.lens button small { font-size: 11px; font-weight: 600; color: var(--muted); }
+.seg.lens button.on small { color: inherit; opacity: .8; }
