@@ -36,6 +36,26 @@ const NARRATION = [
   ['intro/vo-5-grid', 'Build your crew. Take the city. Bring the grid back.'],
 ];
 
+// The walkthrough: the narrator talks the player through every step (one line per step id).
+const TOUR = [
+  ['tour/goal', "Listen up. The grid is down, and every crew wants it back. First crew to ten points wins. Camps are worth one, strongholds two."],
+  ['tour/board', "This is the city. Every hex is a zone, and each one makes something. The number on it is the roll that makes it pay."],
+  ['tour/hand', "These are your cards. Fuel, parts, water, food and power. Everything you build, you pay for with these."],
+  ['tour/order', "First, who goes first. Your die is on the board. Press and hold it, give it a shake, and let it fly."],
+  ['tour/layout', "Highest roll lays out the city. Tap a spot to drop the next zone, or place the rest at random."],
+  ['tour/setup-1', "Now claim your ground. Tap a glowing corner to drop your first camp."],
+  ['tour/setup-2', "You get two camps to start. Your second one pays out right away, so pick a good spot."],
+  ['tour/roll', "Every turn starts with a roll. Hold the dice, shake them, and let go."],
+  ['tour/production', "See that? Every zone with that number pays every crew with a camp on it. Even on someone else's turn."],
+  ['tour/raid', "Roll a seven, and the raiders come. Move them onto a zone, shut it down, and steal a card."],
+  ['tour/discard', "Holding eight cards or more when a seven hits? You drop half. Spend before the raiders show."],
+  ['tour/trade', "Short on something? Trade. Four of one card gets you one of anything, or make a deal with another crew."],
+  ['tour/build', "Routes, camps, strongholds, radio cards. If you can't afford it yet, the button tells you why."],
+  ['tour/cards', "Radio cards. Guards, convoys, supply drops. Play one a turn, but never the turn you buy it."],
+  ['tour/bonus', "Longest supply line and toughest crew are worth two points each. Hold them, or take them."],
+  ['tour/end', "Done for now? Tap end turn."],
+  ['tour/done', "That's the game. Now go get your city's lights back on."],
+];
 // Spoken hints when a player sits idle on their own move.
 const HINTS = [
   ['hints/order', 'Hold the screen, shake the die, and let go.'],
@@ -142,8 +162,8 @@ const has = (name) => existsSync(join(OUT, `${name}.mp3`));
 
 async function main() {
   const list = process.argv.includes('--list');
-  const todo = [...NARRATION, ...HINTS, ...SFX, ...CINE, ...MUSIC].filter(([n]) => !has(n));
-  const chars = [...NARRATION, ...HINTS].filter(([n]) => !has(n)).reduce((a, [, t]) => a + t.length, 0);
+  const todo = [...NARRATION, ...TOUR, ...HINTS, ...SFX, ...CINE, ...MUSIC].filter(([n]) => !has(n));
+  const chars = [...NARRATION, ...TOUR, ...HINTS].filter(([n]) => !has(n)).reduce((a, [, t]) => a + t.length, 0);
   const secs = [...SFX, ...CINE].filter(([n]) => !has(n)).reduce((a, [, , s]) => a + s, 0);
   const mus = MUSIC.filter(([n]) => !has(n)).reduce((a, [, , s]) => a + s, 0);
   console.log(`${todo.length} to make: ${chars} characters of speech, ${secs.toFixed(1)}s of sound effects, ${mus}s of music`);
@@ -169,6 +189,7 @@ async function main() {
   };
 
   for (const [name, text] of NARRATION) await speak(name, text, NARRATION_VOICE);
+  for (const [name, text] of TOUR) await speak(name, text, NARRATION_VOICE);
   for (const [name, text] of HINTS) await speak(name, text, HINT_VOICE);
   for (const [name, text, seconds, loop] of [...SFX, ...CINE]) {
     if (has(name)) continue;
@@ -185,7 +206,7 @@ async function main() {
   writeFileSync(join(OUT, 'manifest.json'), JSON.stringify({
     made: new Date().toISOString(),
     narrator: voice || NARRATOR[0], model: TTS_MODEL,
-    narration: NARRATION, hints: HINTS, sfx: SFX, cine: CINE, music: MUSIC,
+    narration: NARRATION, tour: TOUR, hints: HINTS, sfx: SFX, cine: CINE, music: MUSIC,
   }, null, 2));
   console.log(`done. narrator voice: ${voice ? voice.name : 'n/a'}`);
 }

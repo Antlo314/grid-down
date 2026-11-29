@@ -8,7 +8,7 @@ import { boardSVG, tileBackSVG } from './ui/boardView.js';
 import { createRoller } from './ui/rollDie.js';
 import { icon } from './ui/icons.js';
 import { resArt, cardArt, bonusArt, backArt, keyArt, miniCard } from './ui/art.js';
-import { sfx, unlock, setMusic, audio, setSfxOn, setMusicOn, setVolume, playCue, speak, stopSpeech } from './ui/sound.js'; // AUDIO-WIRED
+import { sfx, unlock, setMusic, audio, setSfxOn, setMusicOn, setVolume, playCue, speak, stopSpeech, preload } from './ui/sound.js'; // AUDIO-WIRED
 import { $, esc, store, toast, vibrate, copyText } from './ui/dom.js';
 import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
@@ -3318,7 +3318,7 @@ setInterval(() => {
 // ui/tutorial.js for the steps). It never saves, never touches a saved game, and never
 // changes how a real game plays.
 
-const TOUR = { on: false, i: 0, data: null, timers: [], watch: 0, seq: null, tried: false };
+const TOUR = { on: false, i: 0, data: null, timers: [], watch: 0, seq: null, tried: false, said: 0 };
 
 // A step's "try it" part (the player does it for real on the practice board), if any.
 const tryOf = (step) => step && step.try;
@@ -3366,6 +3366,7 @@ function startTour() {
   closeTourOffer();
   store.set(TOUR_KEY, 'done');
   TOUR.data = buildTutorial();
+  preload(TOUR_STEPS.map((st) => ['tour', st.id])); // the narrator's line for every step
   const game = new LocalGame({ saved: { hotseat: false, viewer: TOUR_VIEWER, state: JSON.parse(JSON.stringify(TOUR.data.states.setup)) } });
   // The walkthrough board is scripted: no CPU turns, and nothing saved over a real game.
   game.tutorial = true;
@@ -3412,6 +3413,7 @@ function tourGo(i) {
   if (step.sheet) G.sheet = { type: step.sheet };
   s.emit();
   renderTourCard(step, i);
+  tourSay(step);
   clearInterval(TOUR.watch);
   TOUR.tried = false;
   TOUR.seq = s.state.seq;
@@ -3541,9 +3543,18 @@ function tourLayout() {
   }
 }
 
+// The narrator reads each step out loud (sound on). A newer step cuts off the last line.
+function tourSay(step) {
+  const n = ++TOUR.said;
+  stopSpeech();
+  speak('tour', step.id).then(() => { if (!TOUR.on || TOUR.said !== n) stopSpeech(); });
+}
+
 function endTour(then = null) {
   if (!TOUR.on) return;
   TOUR.on = false;
+  TOUR.said++;
+  stopSpeech();
   document.body.classList.remove('tour-on');
   document.body.style.removeProperty('--tour-top');
   document.body.style.removeProperty('--tour-bot');
