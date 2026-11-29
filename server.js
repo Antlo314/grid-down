@@ -13,6 +13,7 @@ import { cleanAvatar } from './public/js/shared/board.js';
 import { createProfiles, memoryStore, neonStore } from './server/profiles.js';
 import { createAdminApi } from './server/admin.js';
 import { createGoogleVerifier } from './server/google.js';
+import { createSocial } from './server/social.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -40,15 +41,17 @@ const TYPES = {
 // On Cloud Run (K_SERVICE is set) profiles stay off until there is a database, so nobody
 // signs up into memory that disappears when the server sleeps.
 let profiles = null;
+// The admin's Social tab (posts through Zernio). Its API key is kept in the same database,
+// sealed with a key made from DATABASE_URL.
+let social = null;
 // "Continue with Google" is on once GOOGLE_CLIENT_ID is set (a public ID, not a secret).
 const googleAuth = createGoogleVerifier({ clientId: (process.env.GOOGLE_CLIENT_ID || '').trim() || null });
 try {
   if (!process.env.DATABASE_URL && process.env.K_SERVICE && !process.env.PROFILES_MEMORY) throw new Error('no DATABASE_URL set');
+  const store = process.env.DATABASE_URL ? await neonStore(process.env.DATABASE_URL) : memoryStore();
   // ADMIN_EMAILS: Google accounts that get the admin screen (comma-separated).
-  profiles = createProfiles({
-    store: process.env.DATABASE_URL ? await neonStore(process.env.DATABASE_URL) : memoryStore(),
-    adminEmails: (process.env.ADMIN_EMAILS || '').split(','),
-  });
+  profiles = createProfiles({ store, adminEmails: (process.env.ADMIN_EMAILS || '').split(',') });
+  social = createSocial({ store, secret: process.env.DATABASE_URL || '' });
   if (!process.env.DATABASE_URL) console.log('profiles: no DATABASE_URL, keeping them in memory only');
 } catch (err) {
   console.error(`profiles: could not reach the database, profiles are off: ${err && err.message ? err.message : err}`);
@@ -69,7 +72,7 @@ const hub = createHub({
   idleMs: (Number(process.env.IDLE_MINUTES) || 15) * 60_000,
 });
 
-const adminApi = createAdminApi({ profiles, hub });
+const adminApi = createAdminApi({ profiles, hub, social });
 
 const server = http.createServer((req, res) => {
   let url;

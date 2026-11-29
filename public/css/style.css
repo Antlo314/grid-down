@@ -1623,6 +1623,51 @@ body:not(.tour-on) .game.big-board .rcard b { font-size: 19px; background: none;
 .adm-search input { flex: 1; min-width: 0; height: 46px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(0, 0, 0, .25); color: var(--text); padding: 0 12px; font-size: 16px; }
 .adm-search .btn { flex: none; width: 46px; padding: 0; }
 .adm-help { margin-top: 10px; }
+.adm-help a, .adm-steps a, .adm-zlinks a, .adm-body .acct-err a { color: var(--amber); }
+/* four tabs on a small phone: a little tighter so each label fits on one line */
+@media (max-width: 420px) {
+  .adm-tabs { gap: 4px; }
+  .adm-tabs button { gap: 3px; padding: 0 2px; font-size: 13px; }
+  .adm-tabs .ic { width: 15px; height: 15px; }
+}
+
+/* ---- Admin → Social (posting through Zernio) ---- */
+.adm-steps { margin: 2px 0 8px; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.45; color: #d9dee6; }
+.adm-key .btn { width: auto; padding: 0 16px; }
+.adm-key input { font-family: var(--mono); }
+.adm-zhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.adm-zprof { min-height: 40px; max-width: 100%; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .16); background: var(--panel2); color: var(--text); padding: 0 10px; font: inherit; font-weight: 700; }
+.adm-zaccts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.adm-zacct { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); cursor: pointer; min-width: 0; }
+.adm-zacct:has(input:checked) { border-color: rgba(255, 176, 32, .55); background: rgba(255, 176, 32, .08); }
+.adm-zacct.off { opacity: .55; cursor: not-allowed; }
+.adm-zacct input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--amber); }
+.adm-zacct span { display: flex; flex-direction: column; min-width: 0; }
+.adm-zacct b { font-size: 14px; }
+.adm-zacct small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.adm-zchip { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--c); color: #fff; font: 900 12px/1 var(--display); text-transform: uppercase; }
+.adm-ztext { display: block; width: 100%; min-height: 128px; resize: vertical; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(0, 0, 0, .25); color: var(--text); font: inherit; font-size: 16px; line-height: 1.4; }
+.adm-zrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.adm-zrow .adm-btn { display: inline-flex; align-items: center; gap: 6px; }
+.adm-zrow .ic, .adm-zmedia .ic { width: 16px; height: 16px; }
+.adm-zpick { width: 100%; justify-content: center; gap: 8px; cursor: pointer; }
+.adm-zpick.off { opacity: .5; pointer-events: none; }
+.adm-zmedia { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.adm-zmedia img, .adm-zmedia video { display: block; max-width: 100%; max-height: 280px; border-radius: 12px; border: 1px solid var(--line); background: #000; }
+.adm-zmedia .adm-btn { display: inline-flex; align-items: center; gap: 6px; }
+.adm-zup { display: flex; flex-direction: column; gap: 4px; }
+.adm-zbar { height: 10px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, .08); border: 1px solid var(--line); }
+.adm-zbar i { display: block; height: 100%; background: var(--amber); transition: width .2s; }
+.adm-zwhen { margin: 0; }
+.adm-zat { display: flex; flex-direction: column; gap: 4px; }
+.adm-zat input { min-height: 46px; padding: 0 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(0, 0, 0, .25); color: var(--text); font: inherit; font-size: 16px; color-scheme: dark; }
+.adm-zgo { width: 100%; margin-top: 4px; }
+.adm-zpost { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); }
+.adm-zpost .adm-line { gap: 8px; }
+.adm-zpost .adm-btn { margin-left: auto; min-height: 32px; }
+.adm-zpost p { margin: 0; font-size: 14px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.adm-zlinks { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.adm-zlinks .bad { color: #ff9a9a; }
 
 /* ---- Download the app (on for the admin, greyed out for everyone else) ---- */
 .btn.dl { width: 100%; justify-content: flex-start; gap: 12px; padding: 10px 14px; text-align: left; border-color: rgba(80, 220, 140, .45); background: rgba(80, 220, 140, .09); color: #d6ffe8; }

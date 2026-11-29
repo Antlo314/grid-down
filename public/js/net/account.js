@@ -80,6 +80,10 @@ export const adminPlayers = (q = '') => call(`admin/players?q=${encodeURICompone
 // action: kick | mute | unmute | ban | unban | supporter | unsupporter | close.
 // id = profile id, conn = a connection, code = a room.
 export const adminAct = (action, target = {}) => call('admin/act', { body: { action, ...target }, auth: true });
+// Admin → Social (Zernio): connected?, the accounts and the latest posts. Then what = connect |
+// forget | pick | presign | post | cancel (server/social.js).
+export const adminSocial = () => call('admin/social', { auth: true });
+export const adminSocialDo = (what, extra = {}) => call('admin/social', { body: { do: what, ...extra }, auth: true });
 
 export const leaders = () => call('leaders?n=50');
 // Whether this game server keeps profiles (it doesn't until it has a database).

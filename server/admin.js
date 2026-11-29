@@ -5,14 +5,20 @@
 //   GET  live              everyone on right now: the lobby and every room
 //   GET  players?q=        every profile (newest seen first), with emails, flags and who's online
 //   POST act { action, id | conn | code }   kick, mute, unmute, ban, unban, supporter, unsupporter, close (a room)
+//   GET  social            Zernio: connected?, the profile, its social accounts, the latest posts
+//   POST social { do, … }  connect, forget, pick, presign, post, cancel (server/social.js)
 
-export function createAdminApi({ profiles, hub, log = (...a) => console.log(...a) }) {
+export function createAdminApi({ profiles, hub, social = null, log = (...a) => console.log(...a) }) {
   return async function adminApi(what, { post = false, body = null, query = new URLSearchParams(), token = null } = {}) {
     const admin = profiles && await profiles.adminFor(token);
     if (!admin) return { ok: false, error: 'Admins only' };
     if (!post && what === 'stats') return { ...(await profiles.adminStats()), online: hub.stats() };
     if (!post && what === 'export') return profiles.adminExport();
     if (!post && what === 'live') return { ...hub.admin.live(), stats: hub.stats() };
+    if (what === 'social') {
+      if (!social) return { ok: false, error: 'Social posting is off on this server' };
+      return post ? social.act(admin, body) : social.status();
+    }
     if (!post && what === 'players') {
       const r = await profiles.adminList(query.get('q') || '', 100);
       const on = new Set([...hub.conns.values()].map((c) => c.profile).filter(Boolean));

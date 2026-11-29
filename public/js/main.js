@@ -17,8 +17,8 @@ import { Online, serverConfigured } from './net/online.js';
 import { buildTutorial, TOUR_STEPS, TOUR_VIEWER } from './ui/tutorial.js';
 import { playIntro, shouldAutoPlay } from './ui/intro.js';
 import { gameAwards, recordGame, record, BADGES, GAME_AWARDS, mergeRecord, badgeSummary } from './ui/awards.js';
-import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profileStatus, googleSignIn, isAdmin, isSupporter, noteSupporter, adminLive, adminPlayers, adminAct, adminStats, adminExport, pingPlay } from './net/account.js';
-import { adminPanelHTML } from './ui/admin.js';
+import { account, signup, signin, signout, me as myProfile, leaders, player, pushBadges, noteRecord, profileStatus, googleSignIn, isAdmin, isSupporter, noteSupporter, adminLive, adminPlayers, adminAct, adminStats, adminExport, pingPlay, adminSocial, adminSocialDo } from './net/account.js';
+import { adminPanelHTML, NEEDS_MEDIA, platName, whenText, localInput } from './ui/admin.js';
 import { mountGoogleButton } from './net/google-button.js';
 import {
   attachVoice, detachVoice, onVoice, joinVoice, leaveVoice, setVoiceMuted, setVoiceVolume,
@@ -160,7 +160,7 @@ function renderHome() {
     </div>` : `<div class="card home-main">
       ${store.get('gd.tour') !== 'done' ? `<button class="btn tour-new" data-act="tour-start">${icon('dice')}<span><b>New here? Start with the walkthrough.</b><small>2 minutes on a practice board: rolls, building, trading, the Raiders. Everyone who skips it gets lost.</small></span></button>` : ''}
       ${acctStrip()}
-      ${isAdmin() ? `<button class="btn admin-btn" data-act="admin">${icon('shield', 'line')} Admin tools<small>Players, kick, mute, block</small></button>
+      ${isAdmin() ? `<button class="btn admin-btn" data-act="admin">${icon('shield', 'line')} Admin tools<small>Stats, players, social posts</small></button>
       <button class="btn admin-btn" data-act="share-lobby">${icon('share')} Share lobby link<small>Opens the lobby</small></button>` : ''}
       ${account() && S.pro ? `<input id="name" type="hidden" value="${esc(account().name)}">` : `<label class="field"><span>Your crew name</span><input id="name" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Eastside" value="${esc(name)}"></label>`}
       <div class="field"><span>Your face</span><div class="faces" role="radiogroup" aria-label="Your face">${CREWS.map((c) => `<button class="face-pick${myAvatar() === c ? ' on' : ''}" data-act="pick-face" data-c="${c}" role="radio" aria-checked="${myAvatar() === c}" aria-label="${c}" style="background-image:url(${crewUrl(c)})"></button>`).join('')}</div></div>
@@ -716,13 +716,202 @@ async function adminLoad() {
   if (!st) return;
   st.error = '';
   const tab = st.tab;
-  const r = tab === 'players' ? await adminPlayers(st.q || '') : tab === 'live' ? await adminLive() : await adminStats();
+  const r = tab === 'players' ? await adminPlayers(st.q || '') : tab === 'live' ? await adminLive() : tab === 'social' ? await adminSocial() : await adminStats();
   if (S.adm !== st || st.tab !== tab || S.panel !== 'admin') return;
   if (!r.ok) st.error = r.error || "Couldn't load that";
   else if (tab === 'players') st.players = r;
   else if (tab === 'live') st.live = r;
+  else if (tab === 'social') zLoaded(st, r);
   else st.stats = r;
   adminRender();
+}
+
+// ---- Admin → Social: post to the Lumen Labs accounts through Zernio. The phone sends a photo
+// or video straight to Zernio's storage (the server only hands out the upload link); the
+// server checks and sends the post. Every post takes two taps.
+
+const zFresh = () => ({ text: '', ids: null, media: null, up: null, upName: '', when: 'now', at: '', salt: Math.random().toString(36).slice(2, 10).padEnd(8, '0') });
+function zLoaded(st, r) {
+  st.social = r;
+  if (!st.post) st.post = zFresh();
+  const have = new Set((r.accounts || []).map((a) => a.id));
+  if (st.post.ids) st.post.ids = st.post.ids.filter((id) => have.has(id));
+}
+// The same post gets the same key, so a double tap or a retry can't post it twice.
+const zHash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
+const Z_GAME_LINK = 'https://lumenlabsatl.com/griddown?lobby=1';
+const Z_VIDEO = { mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/x-m4v', webm: 'video/webm' };
+
+// Two taps for anything that can't be taken back: the first one turns the button red.
+function zArm(st, key, ask) {
+  clearTimeout(admArmTimer);
+  if (st.arm === key) { st.arm = null; return true; }
+  st.arm = key;
+  adminRender();
+  toast(ask);
+  admArmTimer = setTimeout(() => { if (S.adm === st && st.arm === key) { st.arm = null; adminRender(); } }, 5000);
+  return false;
+}
+
+async function zConnect() {
+  const st = S.adm;
+  const input = $('adm-zkey');
+  const key = (input?.value || '').trim();
+  if (input) input.value = ''; // the key doesn't stay on the screen
+  if (!st || st.busy) return;
+  if (!key) { toast('Paste the key first', 'error'); return; }
+  st.busy = true;
+  adminRender();
+  const r = await adminSocialDo('connect', { key });
+  st.busy = false;
+  if (S.adm !== st) return;
+  if (!r.ok) { adminRender(); toast(esc(r.error || "Couldn't connect"), 'error'); return; }
+  st.post = null;
+  zLoaded(st, r);
+  adminRender();
+  toast(`${icon('check')} Zernio connected${r.profile ? `, posting as ${esc(r.profile.name)}` : ''}`);
+}
+
+// Instagram takes feed photos from 9:16 (tall) to 1.91:1 (wide), up to 8 MB. Every photo goes up
+// as a JPG inside that shape (a tall phone screenshot gets dark bars on its sides), at most 2160
+// px on its long side. iPhone photos (HEIC) come out as a JPG too.
+async function zPhoto(file) {
+  let img;
+  let url = null;
+  try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch {
+    url = URL.createObjectURL(file);
+    img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+  }
+  try {
+    const w0 = img.naturalWidth || img.width;
+    const h0 = img.naturalHeight || img.height;
+    if (!w0 || !h0) throw new Error('empty image');
+    const k = Math.min(1, 2160 / Math.max(w0, h0));
+    const w = Math.round(w0 * k);
+    const h = Math.round(h0 * k);
+    const cw = w / h < 9 / 16 ? Math.ceil((h * 9) / 16) : w;
+    const ch = w / h > 1.91 ? Math.ceil(w / 1.91) : h;
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const g = c.getContext('2d');
+    g.fillStyle = '#07080b';
+    g.fillRect(0, 0, cw, ch);
+    g.drawImage(img, Math.round((cw - w) / 2), Math.round((ch - h) / 2), w, h);
+    const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+    if (!blob) throw new Error('no JPG');
+    return blob;
+  } finally {
+    if (img && img.close) img.close();
+    if (url) URL.revokeObjectURL(url);
+  }
+}
+
+function zPut(url, blob, type, onPct) {
+  return new Promise((resolve) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', url);
+    x.setRequestHeader('Content-Type', type);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onPct(Math.min(99, Math.round((e.loaded / e.total) * 100))); };
+    x.onload = () => resolve(x.status >= 200 && x.status < 300);
+    x.onerror = x.ontimeout = x.onabort = () => resolve(false);
+    x.send(blob);
+  });
+}
+
+async function zUpload(file) {
+  const st = S.adm;
+  const p = st && st.post;
+  if (!p || !file || p.up != null || st.busy) return;
+  let blob = file;
+  let type = file.type || Z_VIDEO[(/\.([a-z0-9]+)$/i.exec(file.name || '') || [])[1]?.toLowerCase()] || '';
+  if (type.startsWith('image/')) {
+    try { blob = await zPhoto(file); type = 'image/jpeg'; } catch { toast("Couldn't read that photo. Try a screenshot or a JPG.", 'error'); return; }
+  } else if (!Object.values(Z_VIDEO).includes(type)) { toast('Use a photo, or a video (MP4 or MOV)', 'error'); return; }
+  if (blob.size > 1024 ** 3) { toast('That video is over 1 GB. Trim it first.', 'error'); return; }
+  p.up = 0;
+  p.upName = file.name || (type.startsWith('video') ? 'your video' : 'your photo');
+  adminRender();
+  const pre = await adminSocialDo('presign', { name: file.name || 'griddown', type, size: blob.size });
+  if (S.adm !== st) return;
+  if (!pre.ok) { p.up = null; adminRender(); toast(esc(pre.error || "Couldn't upload that"), 'error'); return; }
+  const ok = await zPut(pre.uploadUrl, blob, type, (pct) => {
+    p.up = pct;
+    const bar = document.querySelector('.adm-zbar i');
+    if (bar) bar.style.width = `${Math.max(3, pct)}%`;
+    const t = $('adm-zpct');
+    if (t) t.textContent = `${pct}%`;
+  });
+  p.up = null;
+  if (S.adm !== st) return;
+  if (!ok) { adminRender(); toast("The upload didn't finish. Try again.", 'error'); return; }
+  if (p.media) URL.revokeObjectURL(p.media.preview);
+  p.media = { kind: pre.kind, url: pre.publicUrl, preview: URL.createObjectURL(blob) };
+  adminRender();
+}
+
+async function zPost() {
+  const st = S.adm;
+  const z = st && st.social;
+  const p = st && st.post;
+  if (!z || !p || st.busy || p.up != null) return;
+  const accts = (z.accounts || []).filter((a) => a.ready);
+  const ids = (p.ids || accts.map((a) => a.id)).filter((id) => accts.some((a) => a.id === id));
+  const text = (p.text || '').trim();
+  if (!ids.length) { toast('Pick an account to post to', 'error'); return; }
+  if (!text && !p.media) { toast('Write something or add a photo or video', 'error'); return; }
+  const needs = accts.filter((a) => ids.includes(a.id) && NEEDS_MEDIA.has(a.platform));
+  if (needs.length && !p.media) { toast(`${esc(needs.map((a) => platName(a.platform)).join(' and '))} needs a photo or video`, 'error'); return; }
+  let at = null;
+  if (p.when === 'later') {
+    const t = new Date(p.at || '').getTime();
+    if (!Number.isFinite(t)) { toast('Pick a day and time', 'error'); return; }
+    if (t < Date.now() + 3 * 60_000) { toast('Pick a time at least a few minutes from now', 'error'); return; }
+    at = new Date(t).toISOString();
+  }
+  if (!zArm(st, 'zpost', at ? 'Tap again to schedule it' : 'Tap again to post it. It goes out right away.')) return;
+  st.busy = true;
+  st.posting = true;
+  adminRender();
+  const media = p.media ? [{ kind: p.media.kind, url: p.media.url }] : [];
+  const idem = `${p.salt}-${zHash(JSON.stringify([text, ids, media, at]))}`;
+  let tz = 'America/New_York';
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch { /* old browser */ }
+  const r = await adminSocialDo('post', { text, accounts: ids, media, at, tz, idem });
+  st.busy = false;
+  st.posting = false;
+  if (S.adm !== st) return;
+  if (!r.ok) { adminRender(); toast(esc(r.error || "That didn't post"), 'error'); return; }
+  const where = accts.filter((a) => ids.includes(a.id)).map((a) => platName(a.platform)).join(' and ');
+  const why = (r.failed || []).map((f) => `${f.platform}: ${f.error}`).join('; ');
+  if (r.outcome === 'failed') {
+    p.salt = zFresh().salt; // trying again after a fix is a new post
+    adminRender();
+    toast(`That didn't post. ${esc(why)}`, 'error');
+    await adminLoad();
+    return;
+  }
+  if (r.outcome === 'scheduled') toast(`${icon('check')} Scheduled for ${esc(whenText(r.at))}`);
+  else if (r.outcome === 'partial') toast(`Posted, but not everywhere. ${esc(why)}`, 'error');
+  else if (r.outcome === 'again') toast('That one already went out');
+  else toast(`${icon('check')} Posted to ${esc(where)}`);
+  if (p.media) URL.revokeObjectURL(p.media.preview);
+  st.post = { ...zFresh(), ids: p.ids };
+  await adminLoad();
+}
+
+async function zDo(what, extra, done) {
+  const st = S.adm;
+  if (!st || st.busy) return;
+  st.busy = true;
+  adminRender();
+  const r = await adminSocialDo(what, extra);
+  st.busy = false;
+  if (S.adm !== st) return;
+  if (!r.ok) { adminRender(); toast(esc(r.error || "That didn't work"), 'error'); return; }
+  zLoaded(st, r);
+  adminRender();
+  if (done) toast(done);
 }
 
 // Stats: the news emails on the clipboard, or every player as a spreadsheet (CSV, opens in Excel,
@@ -3890,6 +4079,44 @@ const ACTIONS = {
   'adm-refresh': () => adminLoad(),
   'adm-search': () => { if (!S.adm) return; S.adm.q = ($('adm-q')?.value || '').trim(); S.adm.players = null; adminRender(); adminLoad(); },
   'adm-act': (el) => adminDo(el),
+  // Admin → Social (Zernio)
+  'adm-zwhen': (el) => {
+    const p = S.adm && S.adm.post;
+    if (!p) return;
+    p.when = el.dataset.w === 'later' ? 'later' : 'now';
+    if (p.when === 'later' && !p.at) p.at = localInput(Math.ceil((Date.now() + 60 * 60_000) / (15 * 60_000)) * 15 * 60_000); // an hour out, on the quarter hour
+    S.adm.arm = null;
+    adminRender();
+  },
+  'adm-zlink': () => {
+    const p = S.adm && S.adm.post;
+    if (!p || (p.text || '').includes(Z_GAME_LINK)) return;
+    const t = (p.text || '').trimEnd();
+    p.text = `${t}${t ? '\n\n' : ''}Play Grid Down free: ${Z_GAME_LINK}`.slice(0, 2200);
+    adminRender();
+  },
+  'adm-zdrop': () => {
+    const p = S.adm && S.adm.post;
+    if (!p || !p.media) return;
+    URL.revokeObjectURL(p.media.preview);
+    p.media = null;
+    adminRender();
+  },
+  'adm-zpost': () => zPost(),
+  'adm-zcancel': (el) => {
+    const st = S.adm;
+    const id = el.dataset.id;
+    if (!st || st.busy || !id) return;
+    const verb = el.textContent.trim().startsWith('Cancel') ? 'cancel' : 'remove';
+    if (!zArm(st, `zcancel:${id}`, `Tap again to ${verb} it`)) return;
+    zDo('cancel', { id }, verb === 'cancel' ? 'Canceled. It won\'t go out.' : 'Removed');
+  },
+  'adm-zforget': () => {
+    const st = S.adm;
+    if (!st || st.busy) return;
+    if (!zArm(st, 'zforget', 'Tap again to disconnect Zernio')) return;
+    zDo('forget', {}, 'Disconnected. To switch the key off for good, delete it on Zernio\'s API keys page too.');
+  },
   download: () => installApp(),
   'download-soon': () => { S.panel = 'early'; renderHomePanel(); },
   'awards-panel': () => { S.panel = 'awards'; renderHomePanel(); },
@@ -4018,7 +4245,23 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('change', (e) => {
-  if (e.target.matches && e.target.matches('[data-setup-news]') && S.acct && S.acct.mode === 'setup') S.acct.news = e.target.checked;
+  const t = e.target;
+  if (!t.matches) return;
+  if (t.matches('[data-setup-news]') && S.acct && S.acct.mode === 'setup') S.acct.news = t.checked;
+  // Admin → Social
+  const p = S.adm && S.adm.post;
+  if (t.matches('[data-zfile]')) {
+    const f = t.files && t.files[0];
+    t.value = ''; // the same file can be picked again
+    if (f) zUpload(f);
+  } else if (t.matches('[data-zacct]') && p) {
+    p.ids = [...document.querySelectorAll('[data-zacct]:checked')].map((x) => x.dataset.zacct);
+    S.adm.arm = null;
+    adminRender();
+  } else if (t.matches('[data-zprofile]') && p) {
+    p.ids = null;
+    zDo('pick', { profile: t.value }, null);
+  } else if (t.matches('[data-zat]') && p) p.at = t.value;
 });
 
 document.addEventListener('submit', (e) => {
@@ -4030,6 +4273,11 @@ document.addEventListener('submit', (e) => {
   if (e.target.closest('[data-form="adm-search"]')) {
     e.preventDefault();
     ACTIONS['adm-search']();
+    return;
+  }
+  if (e.target.closest('[data-form="adm-zkey"]')) {
+    e.preventDefault();
+    zConnect();
     return;
   }
   if (e.target.closest('[data-form="lobbychat"]')) {
@@ -4053,6 +4301,13 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  if (e.target.dataset && e.target.dataset.ztext !== undefined && S.adm && S.adm.post) {
+    S.adm.post.text = e.target.value;
+    const n = $('adm-zlen');
+    if (n) n.textContent = `${e.target.value.length}/2200`;
+    return;
+  }
+  if (e.target.dataset && e.target.dataset.zat !== undefined && S.adm && S.adm.post) { S.adm.post.at = e.target.value; return; }
   if (e.target.dataset && e.target.dataset.vol !== undefined) { setVolume(Number(e.target.value) / 100); return; }
   if (e.target.dataset && e.target.dataset.voiceVol !== undefined) { setVoiceVolume(Number(e.target.value) / 100); return; }
   if (e.target.dataset && e.target.dataset.peerVol !== undefined) { setPeerVolume(e.target.dataset.peerVol, Number(e.target.value) / 100); return; }

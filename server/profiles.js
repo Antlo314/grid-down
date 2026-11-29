@@ -48,9 +48,13 @@ export function memoryStore() {
   const games = [];
   let gamesTotal = 0;
   const days = new Map(); // 'YYYY-MM-DD|profile id' → seconds played that day
+  const settings = new Map(); // server settings (the admin's Zernio connection): name → text
   const copy = (p) => (p ? JSON.parse(JSON.stringify(p)) : null);
   return {
     kind: 'memory',
+    async getSetting(k) { return settings.has(k) ? settings.get(k) : null; },
+    async setSetting(k, v) { settings.set(k, String(v)); },
+    async delSetting(k) { settings.delete(k); },
     async byKey(key) { for (const p of byId.values()) if (p.key === key) return copy(p); return null; },
     async byId(id) { return copy(byId.get(id)); },
     async byGoogle(sub) { for (const p of byId.values()) if (p.google === sub) return copy(p); return null; },
@@ -154,6 +158,8 @@ export async function neonStore(url, { log = console.log } = {}) {
     id bigserial primary key, ts bigint not null, room text, rules text, rounds integer, players jsonb not null)`);
   // seconds each profile played each day (the admin's Stats); day = 'YYYY-MM-DD' where the admin is
   await sql.query('create table if not exists gd_play_days (day text not null, profile text not null, secs integer not null default 0, primary key (day, profile))');
+  // server settings: the admin's Zernio connection (the API key is sealed first, server/social.js)
+  await sql.query('create table if not exists gd_settings (k text primary key, v text not null, t bigint not null default 0)');
   log('profiles: using Neon');
   const row = (r) => (r ? {
     id: r.id, name: r.name, key: r.name_key, pin: r.pin, google: r.google || null, email: r.email || null, news: !!r.news, avatar: r.avatar ? JSON.parse(r.avatar) : null,
@@ -163,6 +169,11 @@ export async function neonStore(url, { log = console.log } = {}) {
   } : null);
   return {
     kind: 'neon',
+    async getSetting(k) { const r = await sql.query('select v from gd_settings where k = $1', [k]); return r[0] ? r[0].v : null; },
+    async setSetting(k, v) {
+      await sql.query('insert into gd_settings (k, v, t) values ($1, $2, $3) on conflict (k) do update set v = excluded.v, t = excluded.t', [k, String(v), Date.now()]);
+    },
+    async delSetting(k) { await sql.query('delete from gd_settings where k = $1', [k]); },
     async byKey(key) { return row((await sql.query('select * from gd_profiles where name_key = $1', [key]))[0]); },
     async byId(id) { return row((await sql.query('select * from gd_profiles where id = $1', [id]))[0]); },
     async byGoogle(sub) { return row((await sql.query('select * from gd_profiles where google = $1', [sub]))[0]); },
