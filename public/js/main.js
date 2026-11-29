@@ -111,6 +111,8 @@ const faceHTML = (p, cls = '') => {
 const myAvatar = () => cleanAvatar(store.get('gd.avatar', ''));
 // A supporter's gold heart, next to their name wherever it shows.
 const supMark = (on) => (on ? `<i class="sup-mark" title="Supporter" role="img" aria-label="Supporter">${icon('heart')}</i>` : '');
+// A name that may be cut short ("Longnamecr…") with the supporter heart kept in view after it.
+const nameSup = (name, on) => `<span class="nm-t">${esc(name)}</span>${supMark(on)}`;
 const sess = () => S.session;
 const view = () => (S.session ? S.session.view() : null);
 const meIdx = (v) => v.me;
@@ -180,6 +182,7 @@ function renderHome() {
       ${S.pro ? `<button class="link" data-act="leaders">${icon('crown')} Leaderboard</button>` : ''}
     </div>
     ${supportBtn('ghost')}
+    ${supportPerk()}
     <footer>A Lumen Labs game<br><a class="built" href="${STUDIO_URL}" target="_blank" rel="noopener noreferrer">Built by Lumen Labs. Want a game like this? Let's talk</a></footer>
   </div>
   <div id="home-sheet"></div>
@@ -678,7 +681,7 @@ async function adminLoad() {
   adminRender();
 }
 
-const ADM_DONE = { kick: 'Kicked', mute: 'Muted', unmute: 'Unmuted', ban: 'Blocked', unban: 'Unblocked', close: 'Room closed' };
+const ADM_DONE = { kick: 'Kicked', mute: 'Muted', unmute: 'Unmuted', ban: 'Blocked', unban: 'Unblocked', supporter: 'Now a supporter', unsupporter: 'No longer a supporter', close: 'Room closed' };
 const ADM_TWO_TAP = new Set(['kick', 'ban', 'close']);
 let admArmTimer = null;
 async function adminDo(el) {
@@ -885,7 +888,7 @@ function updateStreet() {
   const L = o.lobby;
   const people = L.people || [];
   $('st-people').innerHTML = `<div class="st-count"><b>${people.length}</b> here now${L.playing ? ` · <b>${L.playing}</b> in games` : ''}</div>
-    <div class="st-faces">${people.slice(0, 30).map((p) => `<span class="st-face${p.n === o.lobbyMe ? ' me' : ''}${p.voice ? ' onmic' : ''}" data-vp="L${p.n}">${faceHTML(p)}${p.voice ? `<i class="st-micdot">${icon(p.muted ? 'mute' : 'mic')}</i>` : ''}<small>${esc(p.name)}${supMark(p.sup)}</small></span>`).join('')}</div>`;
+    <div class="st-faces">${people.slice(0, 30).map((p) => `<span class="st-face${p.n === o.lobbyMe ? ' me' : ''}${p.voice ? ' onmic' : ''}" data-vp="L${p.n}">${faceHTML(p)}${p.voice ? `<i class="st-micdot">${icon(p.muted ? 'mute' : 'mic')}</i>` : ''}<small>${nameSup(p.name, p.sup)}</small></span>`).join('')}</div>`;
   const onMic = people.filter((p) => p.voice).length;
   const mic = $('st-mic');
   if (mic) mic.innerHTML = onMic ? `${icon('mic')} ${onMic}/${L.voiceMax || 8} on the mic` : voiceSnapshot().joined ? '' : 'Tap the mic to talk';
@@ -961,7 +964,7 @@ function renderLobby() {
     const p = room.players[k];
     if (!p) { seats.push(`<div class="seat empty"><i class="dot"></i><span>Open seat</span></div>`); continue; }
     const tags = [p.id === o.pid ? '<em>you</em>' : '', p.id === room.hostId ? `<em class="host">${icon('crown')}host</em>` : '', p.isBot ? `<em>${icon('cpu')}cpu</em>` : '', !p.connected ? '<em class="away">away</em>' : ''].join('');
-    seats.push(`<div class="seat" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}">${faceHTML(p)}<span class="nm">${esc(p.name)}${supMark(p.sup)}</span>${tags}${voicePeerBtn(p)}${isHost && p.id !== o.pid ? `<button class="iconbtn" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove">${icon('x')}</button>` : ''}</div>`);
+    seats.push(`<div class="seat" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}">${faceHTML(p)}<span class="nm">${nameSup(p.name, p.sup)}</span>${tags}${voicePeerBtn(p)}${isHost && p.id !== o.pid ? `<button class="iconbtn" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove">${icon('x')}</button>` : ''}</div>`);
   }
   const n = room.players.length;
   app.innerHTML = `
@@ -3129,7 +3132,7 @@ function leadersPanel() {
   const mine = account() && account().name.toLowerCase();
   const rows = st.players || [];
   return `${head}<p class="muted">Ranked by rating from online games. Beat a higher-rated crew to climb faster.</p>
-    ${rows.length ? `<div class="lb">${rows.map((p) => `<button class="lb-row${p.name.toLowerCase() === mine ? ' me' : ''}${p.rank <= 3 ? ` top${p.rank}` : ''}" data-act="profile-of" data-name="${esc(p.name)}"><span class="lb-rank">${p.rank}</span>${faceHTML(p)}<b class="lb-name">${esc(p.name)}${supMark(p.supporter)}</b><span class="lb-wg">${p.wins}W · ${p.games}G</span><b class="lb-rt">${p.rating}</b></button>`).join('')}</div>` : '<p class="muted">Nobody is ranked yet. Win an online game to get on the board first.</p>'}
+    ${rows.length ? `<div class="lb">${rows.map((p) => `<button class="lb-row${p.name.toLowerCase() === mine ? ' me' : ''}${p.rank <= 3 ? ` top${p.rank}` : ''}" data-act="profile-of" data-name="${esc(p.name)}"><span class="lb-rank">${p.rank}</span>${faceHTML(p)}<b class="lb-name">${nameSup(p.name, p.supporter)}</b><span class="lb-wg">${p.wins}W · ${p.games}G</span><b class="lb-rt">${p.rating}</b></button>`).join('')}</div>` : '<p class="muted">Nobody is ranked yet. Win an online game to get on the board first.</p>'}
     <p class="muted small">${st.total || 0} profile${st.total === 1 ? '' : 's'} so far.</p>
     ${account() ? '' : `<button class="btn primary" data-act="acct-open" data-m="signup">${icon('crown')} Make your profile</button>`}`;
 }
@@ -3162,7 +3165,7 @@ function sheetOver(v) {
     </div>
     <div class="standings">${rows.map((r, k) => `
       <div class="stand${r.j === v.winner ? ' win' : ''}" style="--pc:${colorHex(r.p.color)}">
-        <span class="rank">${k + 1}</span>${faceHTML(r.p)}<b class="nm">${esc(r.p.name)}</b>
+        <span class="rank">${k + 1}</span>${faceHTML(r.p)}<b class="nm">${nameSup(r.p.name, s.kind === 'online' && s.room && (s.room.players.find((rp) => rp.id === r.p.id) || {}).sup)}</b>
         <small>${plural(r.camps, R.pieces.camp.name)} · ${plural(r.strong, R.pieces.stronghold.name)}${v.longest === r.j ? ` · ${esc(R.bonuses.longest.name.toLowerCase())}` : ''}${v.army === r.j ? ` · ${esc(R.bonuses.army.name.toLowerCase())}` : ''}${r.blocks ? ` · ${r.blocks} secret point card${r.blocks > 1 ? 's' : ''}` : ''}</small>
         <b class="pts">${r.pts}</b>
       </div>`).join('')}</div>
@@ -3174,6 +3177,7 @@ function sheetOver(v) {
       <button class="btn big" data-act="home">${icon('home')} Home</button>
     </div>
     ${supportBtn('ghost')}
+    ${supportPerk()}
     <button class="link" data-act="close-sheet">See the final map</button>
     <a class="built" href="${STUDIO_URL}" target="_blank" rel="noopener noreferrer">Built by Lumen Labs. Want a game like this? Let's talk</a>`;
 }
@@ -4022,6 +4026,10 @@ if (params.has('shots')) window.__gd = { B3, S, TOUR, SHOW, sess, paint, tourGo,
 const DONATE_URL = 'https://donate.stripe.com/bJefZi9Po4MW6cr9Nb8EM0g';
 const STUDIO_URL = 'https://lumenlabsatl.com';
 const supportBtn = (cls = '') => `<a class="btn support ${cls}" href="${DONATE_URL}" target="_blank" rel="noopener noreferrer" data-donate>${icon('heart')} Support the game</a>`;
+// Under the Support button: what giving gets you (thanks instead, once you're a supporter).
+const supportPerk = () => `<p class="support-perk">${isSupporter()
+  ? `You're a supporter <span class="sup-inline">${icon('heart')}</span> Thank you!`
+  : `Give any amount and get a <span class="nw">gold heart <span class="sup-inline">${icon('heart')}</span></span> by your name, plus the app first.`}</p>`;
 
 // Back from the Stripe page with ?thanks=1: say thanks once, then tidy the address bar.
 function thanksToast() {

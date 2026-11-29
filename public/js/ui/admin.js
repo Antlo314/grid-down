@@ -16,7 +16,7 @@ export function ago(ms, now = Date.now()) {
 }
 
 const tag = (text, cls = '') => `<span class="adm-tag ${cls}">${text}</span>`;
-const sup = (on) => (on ? tag('supporter', 'sup') : '');
+const sup = (on) => (on ? tag('supporter', 'adm-gold') : '');
 
 // One button. Kick, block and close take two taps: the first one turns it red ("Kick?").
 function btn(st, action, label, target, danger = false, cls = '') {
@@ -64,10 +64,10 @@ function playersTab(st, me, face) {
       p.admin ? tag('admin', 'you') : '',
       p.muted ? tag('muted', 'warn') : '',
       p.banned ? tag('blocked', 'bad') : '',
-      p.supporter ? tag('supporter', 'sup') : '',
+      p.supporter ? tag('supporter', 'adm-gold') : '',
       p.news ? tag('news') : '',
     ].join('');
-    const supBtn = p.supporter ? btn(st, 'unsupporter', 'Remove supporter', { id: p.id }) : btn(st, 'supporter', 'Make supporter', { id: p.id }, false, 'sup');
+    const supBtn = p.supporter ? btn(st, 'unsupporter', 'Remove supporter', { id: p.id }) : btn(st, 'supporter', 'Make supporter', { id: p.id }, false, 'adm-gold');
     const btns = mine || p.admin ? supBtn : [
       supBtn,
       p.muted ? btn(st, 'unmute', 'Unmute', { id: p.id }) : btn(st, 'mute', 'Mute', { id: p.id }),
