@@ -1462,3 +1462,23 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .card.wall > .muted { margin: 4px 0 8px; }
 .news-box { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #d9cfb8; cursor: pointer; min-height: 36px; }
 .news-box input { width: 20px; height: 20px; accent-color: var(--amber); flex: none; }
+
+/* walkthrough: video headers and try-it steps */
+.tour-shot.clip video { display: block; width: 100%; height: 96px; object-fit: cover; object-position: center 45%; opacity: 0; transition: opacity .3s; background: #000; }
+.tour-shot.clip video.in { opacity: 1; }
+@media (max-height: 700px) { .tour-shot.clip video { height: 72px; } }
+@media (min-width: 640px) { .tour-shot.clip video { height: 132px; } }
+.tour-try { display: flex; align-items: flex-start; gap: 8px; margin: -4px 0 14px !important; padding: 10px 12px; border-radius: 12px; background: rgba(255, 176, 32, .12); border: 1px solid rgba(255, 176, 32, .45); color: #ffe2a8 !important; font-size: 14px !important; }
+.tour-try svg { width: 20px; height: 20px; flex: none; color: var(--amber); }
+.tour-try b { color: var(--amber) !important; }
+.tour-try.ok { background: rgba(80, 200, 120, .14); border-color: rgba(80, 200, 120, .55); color: #c9f5d6 !important; }
+.tour-try.ok svg { color: #5fd88a; fill: none; stroke: currentColor; stroke-width: 2.4; }
+.tour.live .tour-spot { animation-duration: .9s; }
+.s-tour .tour-offer-clip { display: block; width: calc(100% + 32px); margin: -16px -16px 12px; height: 140px; object-fit: cover; object-position: center 40%; border-radius: 18px 18px 0 0; opacity: 0; transition: opacity .4s; }
+.s-tour .tour-offer-clip.in { opacity: 1; }
+.over-head { position: relative; overflow: hidden; border-radius: 16px; }
+.over-head > :not(.over-clip) { position: relative; z-index: 1; }
+.over-clip { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .8s; z-index: 0; }
+.over-clip.in { opacity: .38; }
+.tour.live { pointer-events: none; }
+.tour.live .tour-block, .tour.live .tour-card { pointer-events: auto; }

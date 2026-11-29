@@ -22,13 +22,16 @@ export function buildTutorial() {
   // so you're laying out the city (a few zones down, the rest still face down).
   let opening = null;
   let layout = null;
+  let orderTry = null; // the same game a moment earlier: your die still waiting for you to throw it
   for (let seed = 20260; seed < 20500 && !layout; seed++) {
-    const o = act(createGame(seats, { rules: 'base', seed }), TOUR_VIEWER, { type: 'ROLL_ORDER' }).state;
+    const pre = createGame(seats, { rules: 'base', seed });
+    const o = act(pre, TOUR_VIEWER, { type: 'ROLL_ORDER' }).state;
     let st = o;
     for (let k = 0; k < 20 && st.phase === 'order'; k++) st = act(st, st.players[st.turn].id, { type: 'ROLL_ORDER' }).state;
-    if (st.phase === 'layout' && st.first === 0) { opening = o; layout = st; }
+    if (st.phase === 'layout' && st.first === 0) { opening = o; layout = st; orderTry = pre; }
   }
   opening.ev = [];
+  orderTry.ev = [];
   for (const h of [7, 3, 12, 8, 16, 0, 11]) layout = act(layout, TOUR_VIEWER, { type: 'PLACE_TILE', at: h }).state;
   layout.ev = [];
   const setup = createGame(seats, { rules: 'base', seed: 20260, order: false });
@@ -83,7 +86,7 @@ export function buildTutorial() {
   discard.discard = { 0: 6, 1: 5 };
   discard.log.push({ n: discard.seq, text: 'RAID! You drop 6, Maya drops 5.' });
 
-  return { states: { order: opening, layout, setup: clone(setup), roll, main, raiders, discard }, flash, n, res };
+  return { states: { order: opening, orderTry, layout, setup: clone(setup), roll, main, raiders, discard }, flash, n, res };
 }
 
 // One entry per step.
@@ -94,24 +97,28 @@ export function buildTutorial() {
 //   flash   light up the zones carrying the number that was "rolled"
 //   shot    an in-game picture of it, public/assets/tour/<shot>.webp (scripts/tour-shots.js takes them)
 //   text    may be a function of { n, res } (the number rolled in the example)
+//   clip    a short silent video for the card's header, public/assets/clips/<clip>.mp4 (the shot stays as the fallback)
+//   try     the player does it for real on the practice board: { say, state, target, ok(state) → what to say after }
+//           the step moves on by itself once they've done it (Next still skips it)
 export const TOUR_STEPS = [
   {
-    id: 'goal', shot: 'goal', state: 'roll', target: '#g-players', place: 'bottom',
+    id: 'goal', shot: 'goal', clip: 'grid-on', state: 'roll', target: '#g-players', place: 'bottom',
     title: 'The goal: 10 points',
     text: () => 'The grid is down and every crew wants it back. Be the <b>first to 10 points</b> and you win. Camps are worth 1 point, strongholds 2, and a couple of bonuses give 2 more. Everyone\'s score sits up here.',
   },
   {
-    id: 'board', shot: 'board', state: 'roll', target: '#g-board', place: 'top',
+    id: 'board', shot: 'board', clip: 'dice', state: 'roll', target: '#g-board', place: 'top',
     title: 'The city: zones and numbers',
     text: () => 'The city is laid out fresh every game. Each hex is a <b>zone</b>. Gas Stations make Fuel, Junkyards Parts, Reservoirs Water, Gardens Food and Substations Power. The number on it is the dice roll that makes it pay out. 6 and 8 come up most; the red <b>Dead Zone</b> makes nothing and is where the Raiders start. The small signs around the edge are <b>trading posts</b>.',
   },
   {
-    id: 'hand', shot: 'hand', state: 'main', target: '#g-hand', place: 'top',
+    id: 'hand', shot: 'hand', clip: 'crew', state: 'main', target: '#g-hand', place: 'top',
     title: 'Your resource cards',
     text: () => 'These five cards are everything you build and trade with. Zones hand them out when their number is rolled. Keep an eye on what each build costs.',
   },
   {
     id: 'order', shot: 'order', state: 'order', target: '#g-players', place: 'bottom',
+    try: { say: 'Your die is waiting on the board. Press and hold it, shake, and let go.', state: 'orderTry', target: '#g-boardwrap', place: 'top' },
     title: 'Who goes first? Roll one die',
     text: () => 'Every game starts with <b>each crew rolling one die</b>. On your roll the die waits in the middle of the board: <b>press and hold</b>, shake it, and <b>let go</b> to throw it. Every roll in the game works this way. Each roll shows on that crew\'s chip up here, and a tie at the top rolls again.',
   },
@@ -122,6 +129,7 @@ export const TOUR_STEPS = [
   },
   {
     id: 'setup-1', shot: 'setup-1', state: 'setup', target: '#g-board', place: 'top',
+    try: { say: 'Tap one of the glowing corners to put your first camp down.', target: '#g-boardwrap', place: 'top', ok: () => "Camp down! In a game you'd now add a route touching it." },
     title: 'Setup: a camp, then a route',
     text: () => 'Every game starts the same way. Take your turn to tap a glowing corner for a <b>camp</b>, then a street touching it for a <b>supply route</b>. Camps must sit at least two streets away from any other camp.',
   },
@@ -132,16 +140,17 @@ export const TOUR_STEPS = [
   },
   {
     id: 'roll', shot: 'roll', state: 'roll', target: '#g-actions', place: 'top',
+    try: { say: 'Your turn. Press and hold the dice, shake, and let go.', target: '#g-boardwrap', place: 'top' },
     title: 'Every turn starts with a roll',
     text: () => 'When it\'s your turn two dice wait in the middle of the board, just like the opening roll: <b>press and hold</b>, shake, and <b>let go</b>. You can\'t build or trade until you roll, but you <b>can play a Radio card first</b> (Guards to chase the Raiders off your zone, say).',
   },
   {
-    id: 'production', shot: 'production', state: 'main', target: '#g-boardwrap', place: 'bottom', flash: true,
+    id: 'production', shot: 'production', clip: 'routes', state: 'main', target: '#g-boardwrap', place: 'bottom', flash: true,
     title: 'Production: the number pays',
     text: ({ n }) => `The dice came up <b>${n}</b>. Every zone showing ${n} lights up and pays <b>everyone</b> with a camp on its corner: 1 card per camp, 2 per stronghold. It pays on <i>every</i> player's roll, not only yours.`,
   },
   {
-    id: 'raid', shot: 'raid', state: 'raiders', target: '#g-actions', place: 'top',
+    id: 'raid', shot: 'raid', clip: 'raiders', state: 'raiders', target: '#g-actions', place: 'top',
     title: 'Roll a 7: the Raiders',
     text: () => 'A 7 pays nobody. Instead the roller <b>moves the Raiders</b> onto any other zone, which stops paying while they sit there. Then the roller <b>picks one face-down card</b> from a crew with a camp on that zone.',
   },
@@ -172,11 +181,12 @@ export const TOUR_STEPS = [
   },
   {
     id: 'end', state: 'main', target: '[data-act="end"]', place: 'top',
+    try: { say: 'Tap End turn now.', ok: () => "That's a whole turn. Maya is up next." },
     title: 'End your turn',
     text: () => 'When you\'re done, tap <b>End turn</b>. If you could still build something, or have unplaced Convoy routes, it will ask first. Play passes clockwise, and the first crew to 10 points on its own turn wins.',
   },
   {
-    id: 'done', state: 'roll', target: null, place: 'center', last: true,
+    id: 'done', clip: 'grid-on', state: 'roll', target: null, place: 'center', last: true,
     title: 'You\'re ready',
     text: () => 'That\'s the whole game. You can replay this walkthrough any time from <b>How to play → Walkthrough</b> on the home screen, or from the in-game menu.',
   },

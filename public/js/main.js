@@ -902,7 +902,9 @@ function renderRollZone(v) {
   const s = sess();
   const phase = v.status === 'playing' && myTurn(v) ? v.phase : null;
   const ready = phase === 'order' || (phase === 'roll' && !G.mode && !(G.sheet && G.sheet.type !== 'over'));
-  const mine = ready && !SHOW.busy && !G.coverFor && !G.rollThrown && !TOUR.on && !(s && s.tutorial);
+  // the walkthrough's board only rolls on a try-it step
+  const tourHolds = TOUR.on ? !tryOf(TOUR_STEPS[TOUR.i]) || TOUR.tried : !!(s && s.tutorial);
+  const mine = ready && !SHOW.busy && !G.coverFor && !G.rollThrown && !tourHolds;
   if (mine) {
     const hot = s && s.kind === 'local' && s.hotseat;
     G.rollFor = phase;
@@ -2793,6 +2795,7 @@ function sheetOver(v) {
   const w = v.players[v.winner];
   const isHost = s.kind === 'online' && s.room && s.room.hostId === s.pid;
   return `<div class="over-head" style="--pc:${colorHex(w.color)}">
+      ${clipHTML('grid-on', 'over-clip')}
       <img class="trophy" src="${window.GD_UI || 'assets/ui/'}trophy.webp" alt="">
       <div class="tape"><span>LIGHTS ON</span></div>
       <h2>${faceHTML(w, 'big')}${esc(w.name)}</h2><p>got the grid back on and runs the city.</p>
@@ -2985,7 +2988,7 @@ const ACTIONS = {
   cards: () => openSheet('cards'),
   end: () => {
     const v = view();
-    if (v && leftoverMoves(v).length) { openSheet('end'); return; }
+    if (v && leftoverMoves(v).length && !TOUR.on) { openSheet('end'); return; } // the walkthrough's practice turn just ends
     G.mode = null;
     G.skipFree = false;
     sfx.endTurn();
@@ -3315,7 +3318,17 @@ setInterval(() => {
 // ui/tutorial.js for the steps). It never saves, never touches a saved game, and never
 // changes how a real game plays.
 
-const TOUR = { on: false, i: 0, data: null, timers: [] };
+const TOUR = { on: false, i: 0, data: null, timers: [], watch: 0, seq: null, tried: false };
+
+// A step's "try it" part (the player does it for real on the practice board), if any.
+const tryOf = (step) => step && step.try;
+// What the card points at and where it sits: a try-it step points at where you do it.
+const tourTarget = (step) => (tryOf(step) && tryOf(step).target) || step.target;
+const tourPlace = (step) => (tryOf(step) && tryOf(step).place) || step.place;
+// Short silent clips for the walkthrough and the win screen (assets/clips/), skipped when motion is turned down or data is saved.
+const clipsOk = () => !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) && !(navigator.connection && navigator.connection.saveData);
+const clipBase = () => (window.GD_UI ? window.GD_UI.replace(/ui\/?$/, 'clips/') : 'assets/clips/');
+const clipHTML = (name, cls = '') => (clipsOk() ? `<video class="${cls}" src="${clipBase()}${name}.mp4" poster="${clipBase()}${name}.webp" autoplay muted loop playsinline preload="auto" disablepictureinpicture aria-hidden="true" oncanplay="this.classList.add('in')"></video>` : '');
 const TOUR_KEY = 'gd.tour';
 
 const tourButton = () => `<button class="btn primary big tour-cta" data-act="tour-start">${icon('dice')} Take the walkthrough</button>`;
@@ -3335,8 +3348,9 @@ function tourOffer() {
   host.id = 'tour-offer';
   host.innerHTML = `<div class="sheet-bg" data-act="tour-later"></div>
     <div class="sheet s-tour">
+      ${clipHTML('dice', 'tour-offer-clip')}
       <h2>${icon('dice')} First time playing?</h2>
-      <p>Grid Down is simple once you've seen one turn. The walkthrough shows you on a practice board: rolling, collecting, building, trading and the Raiders. <b>About 2 minutes.</b> You can leave it any time.</p>
+      <p>Grid Down is simple once you've seen one turn. The walkthrough puts you on a practice board: you <b>throw the dice, drop a camp and end a turn yourself</b>, and it shows you collecting, building, trading and the Raiders. <b>About 2 minutes.</b> You can leave it any time.</p>
       <button class="btn primary big" data-act="tour-start">${icon('dice')} Show me how to play</button>
       <button class="btn ghost" data-act="tour-later">Skip, I know how to play</button>
     </div>`;
@@ -3376,11 +3390,13 @@ function tourGo(i) {
   const last = TOUR_STEPS.length - 1;
   i = Math.max(0, Math.min(last, i));
   TOUR.i = i;
+  TOUR.tried = false;
   const step = TOUR_STEPS[i];
   const s = sess();
   if (!s || !s.tutorial) { endTour(); return; }
   stopPresent();
-  s.state = JSON.parse(JSON.stringify(TOUR.data.states[step.state]));
+  const tr = tryOf(step);
+  s.state = JSON.parse(JSON.stringify(TOUR.data.states[(tr && tr.state) || step.state]));
   s.viewer = TOUR_VIEWER;
   R = rulesOf(s.state);
   G.sheet = null;
@@ -3388,12 +3404,20 @@ function tourGo(i) {
   G.lastSeq = null;
   G.skipFree = false;
   G.tradeTab = 'supply';
+  G.rollThrown = false;
+  if (G.roll && G.roll.hide) G.roll.hide();
   resetDrafts();
   G.flash = new Set(step.flash ? TOUR.data.flash : []);
   G.boardKey = '';
   if (step.sheet) G.sheet = { type: step.sheet };
   s.emit();
   renderTourCard(step, i);
+  clearInterval(TOUR.watch);
+  TOUR.tried = false;
+  TOUR.seq = s.state.seq;
+  const host = document.getElementById('tour');
+  if (host) host.classList.toggle('live', !!tr);
+  if (tr) TOUR.watch = setInterval(() => tourWatch(i), 250);
   TOUR.timers.forEach(clearTimeout);
   TOUR.timers = [setTimeout(tourLayout, 30), setTimeout(tourLayout, 450), setTimeout(tourLayout, 1100)];
   tourLayout();
@@ -3407,13 +3431,39 @@ function renderTourCard(step, i) {
   const first = i === 0;
   const finish = !!step.last;
   // an in-game picture of the thing the step is about, with the title over it
-  const shot = step.shot ? `<figure class="tour-shot"><img src="${window.GD_UI ? window.GD_UI.replace(/ui\/?$/, 'tour/') : 'assets/tour/'}${step.shot}.webp" alt="" onload="this.parentNode.classList.add('in')" onerror="this.parentNode.replaceWith(this.parentNode.querySelector('h3'))"><h3>${step.title}</h3></figure>` : '';
+  const tr = tryOf(step);
+  // a try-it step keeps its card short, so the board has room for the dice or the tap
+  const clip = step.clip && !tr ? clipHTML(step.clip) : '';
+  const tryLine = tr ? `<p class="tour-try" id="tour-try">${icon('dice')} <span><b>Try it:</b> ${tr.say}</span></p>` : '';
+  const shot = clip ? `<figure class="tour-shot clip">${clip}<h3>${step.title}</h3></figure>` : step.shot && !tr ? `<figure class="tour-shot"><img src=""${window.GD_UI ? window.GD_UI.replace(/ui\/?$/, 'tour/') : 'assets/tour/'}${step.shot}.webp" alt="" onload="this.parentNode.classList.add('in')" onerror="this.parentNode.replaceWith(this.parentNode.querySelector('h3'))"><h3>${step.title}</h3></figure>` : '';
   card.innerHTML = `<div class="tour-top"><span class="tour-count">${i + 1} / ${total}</span><div class="tour-bar"><i style="width:${Math.round(((i + 1) / total) * 100)}%"></i></div><button class="link tour-skip" data-act="${finish ? 'tour-done' : 'tour-skip'}">${finish ? 'Close' : 'Skip'}</button></div>
     ${shot || `<h3>${step.title}</h3>`}
     <p>${text}</p>
+    ${tryLine}
     <div class="tour-nav">${finish
     ? `<button class="btn" data-act="tour-back">Back</button><button class="btn primary" data-act="tour-play">${icon('cpu')} Play practice</button>`
-    : `${first ? '<span></span>' : '<button class="btn" data-act="tour-back">Back</button>'}<button class="btn primary" data-act="tour-next">Next</button>`}</div>`;
+    : `${first ? '<span></span>' : '<button class="btn" data-act="tour-back">Back</button>'}<button class="btn ${tr ? '' : 'primary'}" data-act="tour-next" id="tour-next">${tr ? 'Skip this' : 'Next'}</button>`}</div>`;
+}
+
+// A try-it step: once the player's move lands (and the dice have finished), say well done and move on.
+function tourWatch(i) {
+  const s = sess();
+  const step = TOUR_STEPS[i];
+  if (!TOUR.on || TOUR.i !== i || !s || !tryOf(step)) { clearInterval(TOUR.watch); return; }
+  if (TOUR.tried || s.state.seq === TOUR.seq || SHOW.busy) return;
+  TOUR.tried = true;
+  clearInterval(TOUR.watch);
+  const tr = tryOf(step);
+  const last = (s.state.log || []).slice(-1)[0];
+  const said = tr.ok ? tr.ok(s.state) : `Nice! ${last && last.text ? esc(last.text) : ''}`;
+  const line = $('tour-try');
+  if (line) { line.className = 'tour-try ok'; line.innerHTML = `${icon('check')} <span>${said}</span>`; }
+  const next = $('tour-next');
+  if (next) { next.textContent = 'Next'; next.classList.add('primary'); }
+  const host = document.getElementById('tour');
+  if (host) host.classList.remove('live');
+  sfx.bonus && sfx.bonus(1);
+  TOUR.timers.push(setTimeout(() => { if (TOUR.on && TOUR.i === i) tourGo(i + 1); }, 2600));
 }
 
 // Where the card goes: on whichever side of the highlighted part has room for it, so the
@@ -3432,7 +3482,8 @@ function tourLayout() {
   };
   const H = window.innerHeight;
   const gap = 12;
-  const target = step.target ? document.querySelector(step.target) : null;
+  const tsel = tourTarget(step);
+  const target = tsel ? document.querySelector(tsel) : null;
   const find = () => {
     const r = target ? target.getBoundingClientRect() : null;
     return r && r.width > 0 && r.height > 0 ? r : null;
@@ -3446,12 +3497,15 @@ function tourLayout() {
   if (!r) {
     spot.classList.add('none');
     card.className = 'tour-card center';
+    const block = document.querySelector('#tour .tour-block');
+    if (block) block.style.clipPath = '';
     return;
   }
-  card.className = `tour-card ${step.place === 'top' ? 'at-top' : 'at-bottom'}`;
+  const want = tourPlace(step);
+  card.className = `tour-card ${want === 'top' ? 'at-top' : 'at-bottom'}`;
   const need = card.offsetHeight + gap * 2;
   const room = { top: r.top, bottom: H - r.bottom };
-  let place = step.place === 'top' ? 'top' : 'bottom';
+  let place = want === 'top' ? 'top' : 'bottom';
   if (room[place] < need) {
     const other = place === 'top' ? 'bottom' : 'top';
     if (room[other] >= need) place = other;
@@ -3476,6 +3530,15 @@ function tourLayout() {
   spot.style.top = `${top}px`;
   spot.style.width = `${Math.min(window.innerWidth - left - 2, r.width + pad * 2)}px`;
   spot.style.height = `${Math.max(24, bottom - top)}px`;
+  // a try-it step lets taps through to the lit-up part only
+  const block = document.querySelector('#tour .tour-block');
+  if (block) {
+    const w = Math.min(window.innerWidth - left - 2, r.width + pad * 2);
+    const h = Math.max(24, bottom - top);
+    block.style.clipPath = tryOf(step) && !TOUR.tried
+      ? `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${left}px ${top}px, ${left + w}px ${top}px, ${left + w}px ${top + h}px, ${left}px ${top + h}px, ${left}px ${top}px)`
+      : '';
+  }
 }
 
 function endTour(then = null) {
@@ -3487,6 +3550,7 @@ function endTour(then = null) {
   document.querySelectorAll('.tour-tuck').forEach((el) => el.classList.remove('tour-tuck'));
   TOUR.timers.forEach(clearTimeout);
   TOUR.timers = [];
+  clearInterval(TOUR.watch);
   const host = document.getElementById('tour');
   if (host) host.remove();
   exitToHome();

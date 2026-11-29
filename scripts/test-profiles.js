@@ -119,7 +119,8 @@ const P = createProfiles({ store: memoryStore(), now, log: () => {} });
   assert.equal(m1.games, 1);
   assert.equal(m2.games, 1);
   assert.equal(m1.wins + m2.wins, ['pid-one-11111', 'pid-two-22222'].includes(winPid) ? 1 : 0);
-  assert.ok(m1.stats.camps + m1.stats.strongholds > 0, 'lifetime stats add up');
+  // bots can finish a game without building (setup camps aren't counted), but every game has rolls
+  assert.ok(m1.stats.rolls + m2.stats.rolls > 0 && Object.values(m1.stats).every((n) => Number.isFinite(n)), 'lifetime stats add up');
   assert.equal(m1.recent.length, 1);
   // a second look at the same finished state doesn't count it twice
   hub.message('c1', { t: 'act', move: { type: 'END_TURN' } });
