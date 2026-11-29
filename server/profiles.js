@@ -86,6 +86,8 @@ export async function neonStore(url, { log = console.log } = {}) {
     rating integer not null default ${START_RATING}, games integer not null default 0, wins integer not null default 0,
     data jsonb not null default '{}'::jsonb)`);
   await sql.query('alter table gd_profiles add column if not exists google text');
+  await sql.query('alter table gd_profiles add column if not exists email text');
+  await sql.query('alter table gd_profiles add column if not exists news boolean not null default false');
   await sql.query('create unique index if not exists gd_profiles_google on gd_profiles (google) where google is not null');
   await sql.query('create index if not exists gd_profiles_rank on gd_profiles (rating desc, wins desc, created)');
   await sql.query('create table if not exists gd_sessions (token text primary key, profile text not null, created bigint not null)');
@@ -93,7 +95,7 @@ export async function neonStore(url, { log = console.log } = {}) {
     id bigserial primary key, ts bigint not null, room text, rules text, rounds integer, players jsonb not null)`);
   log('profiles: using Neon');
   const row = (r) => (r ? {
-    id: r.id, name: r.name, key: r.name_key, pin: r.pin, google: r.google || null, avatar: r.avatar ? JSON.parse(r.avatar) : null,
+    id: r.id, name: r.name, key: r.name_key, pin: r.pin, google: r.google || null, email: r.email || null, news: !!r.news, avatar: r.avatar ? JSON.parse(r.avatar) : null,
     created: Number(r.created), seen: Number(r.seen), rating: r.rating, games: r.games, wins: r.wins, data: r.data || {},
   } : null);
   return {
@@ -103,16 +105,16 @@ export async function neonStore(url, { log = console.log } = {}) {
     async byGoogle(sub) { return row((await sql.query('select * from gd_profiles where google = $1', [sub]))[0]); },
     async insert(p) {
       const r = await sql.query(
-        `insert into gd_profiles (id, name, name_key, pin, avatar, created, seen, rating, games, wins, data, google)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict do nothing returning id`,
-        [p.id, p.name, p.key, p.pin, p.avatar ? JSON.stringify(p.avatar) : null, p.created, p.seen, p.rating, p.games, p.wins, JSON.stringify(p.data), p.google || null],
+        `insert into gd_profiles (id, name, name_key, pin, avatar, created, seen, rating, games, wins, data, google, email, news)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) on conflict do nothing returning id`,
+        [p.id, p.name, p.key, p.pin, p.avatar ? JSON.stringify(p.avatar) : null, p.created, p.seen, p.rating, p.games, p.wins, JSON.stringify(p.data), p.google || null, p.email || null, !!p.news],
       );
       return r.length > 0;
     },
     async save(p) {
       await sql.query(
-        'update gd_profiles set name=$2, avatar=$3, seen=$4, rating=$5, games=$6, wins=$7, data=$8, pin=$9, google=$10 where id=$1',
-        [p.id, p.name, p.avatar ? JSON.stringify(p.avatar) : null, p.seen, p.rating, p.games, p.wins, JSON.stringify(p.data), p.pin, p.google || null],
+        'update gd_profiles set name=$2, avatar=$3, seen=$4, rating=$5, games=$6, wins=$7, data=$8, pin=$9, google=$10, email=$11, news=$12 where id=$1',
+        [p.id, p.name, p.avatar ? JSON.stringify(p.avatar) : null, p.seen, p.rating, p.games, p.wins, JSON.stringify(p.data), p.pin, p.google || null, p.email || null, !!p.news],
       );
     },
     async top(limit) {
@@ -170,12 +172,12 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     return token;
   }
 
-  async function signup(name, pin, { avatar = null, badges = null, google = null } = {}) {
+  async function signup(name, pin, { avatar = null, badges = null, google = null, email = null, news = false } = {}) {
     const clean = cleanProfileName(name);
     if (clean.length < 2) return fail('Pick a name with at least 2 letters');
     if (!google && !/^\d{4}$/.test(String(pin || ''))) return fail('Your PIN is 4 numbers');
     const p = {
-      id: crypto.randomUUID(), name: clean, key: nameKey(clean), pin: google ? '' : hashPin(pin), google, avatar,
+      id: crypto.randomUUID(), name: clean, key: nameKey(clean), pin: google ? '' : hashPin(pin), google, email: email || null, news: !!news, avatar,
       created: now(), seen: now(), rating: START_RATING, games: 0, wins: 0, data: blankData(),
     };
     if (badges) p.data.badges = mergeBadges(p.data.badges, badges);
@@ -214,18 +216,20 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     const id = await idFor(token);
     const p = id && await store.byId(id);
     if (!p) return fail('Signed out', { signedOut: true });
-    return { ok: true, profile: { ...(await card(p)), google: !!p.google, pin: !!p.pin } };
+    return { ok: true, profile: { ...(await card(p)), google: !!p.google, pin: !!p.pin, email: p.email || null, news: !!p.news } };
   }
 
   // "Continue with Google", after server/google.js has checked the token (g = { sub, name }).
   //   A Google account we know → signs in to its profile.
   //   Signed in already (token) → adds Google to that profile, so either way works from then on.
   //   New → needs a crew name first: { needName, suggest }, then the page sends it again with name.
-  async function google(g, { token = null, name = '', avatar = null, badges = null } = {}) {
+  // news: they ticked "email me about tournaments and updates" (a later sign-in never un-ticks it).
+  async function google(g, { token = null, name = '', avatar = null, badges = null, news = false } = {}) {
     if (!g || !g.sub) return fail("Google sign-in didn't work");
+    const touch = (p) => { if (g.email) p.email = g.email; if (news) p.news = true; p.seen = now(); };
     const known = await store.byGoogle(g.sub);
     if (known) {
-      known.seen = now();
+      touch(known);
       await store.save(known);
       return { ok: true, token: await session(known), profile: await card(known) };
     }
@@ -234,13 +238,13 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     if (mine) {
       if (mine.google) return fail('This profile is already linked to another Google account');
       mine.google = g.sub;
-      mine.seen = now();
+      touch(mine);
       await store.save(mine);
       log(`profiles: ${mine.name} linked Google`);
       return { ok: true, linked: true, token: await session(mine), profile: await card(mine) };
     }
     if (!cleanProfileName(name)) return { ok: false, needName: true, suggest: cleanProfileName(g.name).split(' ')[0] || '' };
-    return signup(name, '', { avatar, badges, google: g.sub });
+    return signup(name, '', { avatar, badges, google: g.sub, email: g.email || null, news });
   }
 
   async function signout(token) {

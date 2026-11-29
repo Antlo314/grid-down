@@ -28,6 +28,9 @@ const ONLINE_OK = serverConfigured();
 const params = new URLSearchParams(location.search);
 const INVITE = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
 
+// Online builds ask everyone to sign in (Google, or a name + PIN) before they play.
+// S.pro: undefined while we ask the server, false if it keeps no profiles (then nobody is walled off).
+const walled = () => ONLINE_OK && S.pro !== false && !account();
 const S = { screen: null, session: null, panel: null, cpus: 2, pass: ['', ''], joining: false, map: store.get('gd.map', 'base'), len: cleanLength(store.get('gd.len', 10)) };
 // The rules pack on screen right now (the game's, the lobby's, or the one picked on home).
 let R = getRules(S.map);
@@ -139,7 +142,11 @@ function renderHome() {
       <p class="tag">A solar storm knocked out the power across the whole city. No lights, no gas, no signal. Build supply routes, set up camps, trade, and survive the Raiders. <b>First crew to 10 points gets the grid back on.</b></p>
     </div>
     ${invite ? `<div class="invite-card">${icon('wifi')}<div><b>You're invited.</b> Room <span class="mono">${esc(INVITE)}</span> is waiting on you.</div></div>` : ''}
-    <div class="card">
+    ${walled() ? `<div class="card wall">
+      <h2>Sign in to play</h2>
+      <p class="muted">Your wins, badges and rank follow you to any phone.</p>
+      ${S.pro === undefined ? '<p class="muted"><span class="pulse"></span> Connecting to the city…</p>' : accountPanel({ wall: true })}
+    </div>` : `<div class="card">
       ${store.get('gd.tour') !== 'done' ? `<button class="btn tour-new" data-act="tour-start">${icon('dice')}<span><b>New here? Start with the walkthrough.</b><small>2 minutes on a practice board: rolls, building, trading, the Raiders. Everyone who skips it gets lost.</small></span></button>` : ''}
       ${acctStrip()}
       ${account() && S.pro ? `<input id="name" type="hidden" value="${esc(account().name)}">` : `<label class="field"><span>Your crew name</span><input id="name" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Eastside" value="${esc(name)}"></label>`}
@@ -156,7 +163,7 @@ function renderHome() {
         <button class="btn" data-act="pass">${icon('cards')} Pass &amp; play</button>
       </div>
       ${saved ? `<button class="btn ghost" data-act="resume">${icon('back')} Resume your ${saved.hotseat ? 'pass &amp; play' : 'practice'} game${saved.state.rules && saved.state.rules !== 'base' ? ` (${esc(getRules(saved.state.rules).short)})` : ''} · round ${saved.state.round || 1}</button>` : ''}
-    </div>
+    </div>`}
     <div class="home-links">
       <button class="link" data-act="rules">${icon('info')} How to play</button>
       <button class="link tour-link" data-act="tour-start">${icon('dice')} Walkthrough</button>
@@ -172,6 +179,7 @@ function renderHome() {
   <div id="home-sheet"></div>
 </main>`;
   renderHomePanel();
+  if (walled()) mountGoogle();
 }
 
 // Sound & music settings (saved in localStorage by the audio manager).
@@ -2573,31 +2581,43 @@ function acctStrip() {
   return `<button class="acct-chip" data-act="profile-me">${faceHTML({ name: a.name, avatar: myAvatar() })}<span><b>${esc(a.name)}</b><small>Rating ${a.rating ?? 1000}${a.rank ? ` · #${a.rank}` : ''} · tap for your profile</small></span>${icon('crown')}</button>`;
 }
 
-function accountPanel() {
+// The sign-in forms: in the home sheet, or (wall) right on the home screen before anyone can play.
+function accountPanel({ wall = false } = {}) {
   const st = S.acct || { mode: 'signup' };
   if (st.mode === 'gname') {
     return `<h2>Pick your crew name</h2>
     <p class="muted">You're signed in with Google. This is the name people see on the leaderboard.</p>
     <form class="acct-form" data-form="acct" autocomplete="off">
       <label class="field"><span>Name</span><input id="acct-name" maxlength="14" spellcheck="false" placeholder="Eastside" value="${esc(st.suggest || '')}"></label>
+      ${newsBox()}
       ${st.error ? `<p class="acct-err">${esc(st.error)}</p>` : ''}
       <button class="btn primary big" data-act="acct-submit" ${st.busy ? 'disabled' : ''}>${st.busy ? '<span class="pulse"></span> One moment…' : 'Make my profile'}</button>
     </form>
     <button class="link" data-act="acct-mode" data-m="signup">Use a name and PIN instead</button>`;
   }
   const up = st.mode === 'signup';
-  const g = S.google ? `<div class="g-wrap"><div class="g-btn" data-g="${up ? 'signup_with' : 'signin_with'}"></div>${st.error && st.gerr ? `<p class="acct-err">${esc(st.error)}</p>` : ''}<p class="g-or"><span>or use a name and PIN</span></p></div>` : '';
-  return `<h2>${up ? 'Make your profile' : 'Sign in'}</h2>
+  const g = S.google ? `<div class="g-wrap"><div class="g-btn" data-g="${wall ? 'continue_with' : up ? 'signup_with' : 'signin_with'}"></div>${newsBox()}${st.error && st.gerr ? `<p class="acct-err">${esc(st.error)}</p>` : ''}<p class="g-or"><span>or use a name and PIN</span></p></div>` : '';
+  return `${wall ? '' : `<h2>${up ? 'Make your profile' : 'Sign in'}</h2>`}
     ${g}
     <div class="seg" style="--n:2"><button class="${up ? 'on' : ''}" data-act="acct-mode" data-m="signup">New profile</button><button class="${up ? '' : 'on'}" data-act="acct-mode" data-m="signin">Sign in</button></div>
     <p class="muted">${up ? 'Your name is how people find you on the leaderboard. Pick a PIN you will remember: there is no email to reset it.' : 'Use the name and PIN you picked. You can be signed in on more than one phone.'}</p>
     <form class="acct-form" data-form="acct" autocomplete="off">
-      <label class="field"><span>Name</span><input id="acct-name" maxlength="14" autocomplete="username" spellcheck="false" placeholder="Eastside" value="${esc(up ? store.get('gd.name', '') : '')}"></label>
+      <label class="field"><span>Name</span><input id="acct-name" maxlength="14" autocomplete="username" spellcheck="false" placeholder="Eastside" value="${esc(st.name ?? (up ? store.get('gd.name', '') : ''))}"></label>
       <label class="field"><span>4-digit PIN</span><input id="acct-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="${up ? 'new-password' : 'current-password'}" placeholder="••••"></label>
       ${st.error && !st.gerr ? `<p class="acct-err">${esc(st.error)}</p>` : ''}
       <button class="btn primary big" data-act="acct-submit" ${st.busy ? 'disabled' : ''}>${st.busy ? '<span class="pulse"></span> One moment…' : up ? 'Make my profile' : 'Sign in'}</button>
     </form>
-    <p class="muted small">Only online games count toward your rating. Practice games still count for badges.</p>`;
+    <p class="muted small">Only online games count toward your rating. Practice games still count for badges.${wall ? ' <a class="link" href="https://lumenlabsatl.com/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>' : ''}</p>`;
+}
+
+// "Email me about tournaments and updates": only asked of Google sign-ins (that's where the email comes from).
+function newsBox() {
+  return `<label class="news-box"><input type="checkbox" id="acct-news" ${S.news ? 'checked' : ''} data-news><span>Email me about tournaments and updates</span></label>`;
+}
+
+// Redraw wherever the sign-in forms are: the home sheet, or the wall on the home screen.
+function acctRender() {
+  if (S.panel) renderHomePanel(); else renderHome();
 }
 
 async function acctSubmit() {
@@ -2605,27 +2625,28 @@ async function acctSubmit() {
   if (st.busy) return;
   const name = ($('acct-name')?.value || '').trim();
   if (st.mode === 'gname') {
-    if (name.length < 2) { st.error = 'Type a name (2 letters or more)'; renderHomePanel(); return; }
+    if (name.length < 2) { st.error = 'Type a name (2 letters or more)'; acctRender(); return; }
     st.busy = true; st.error = ''; st.suggest = name;
-    renderHomePanel();
-    const r = await googleSignIn(st.gcred, { name, avatar: myAvatar(), badges: badgeSummary() });
+    acctRender();
+    const r = await googleSignIn(st.gcred, { name, avatar: myAvatar(), badges: badgeSummary(), news: !!S.news });
     st.busy = false;
-    if (!r.ok) { st.error = r.error || "That didn't work"; renderHomePanel(); return; }
+    if (!r.ok) { st.error = r.error || "That didn't work"; acctRender(); return; }
     acctDone(r, `Profile made. Welcome, ${esc(r.profile.name)}`);
     return;
   }
   st.gerr = false;
+  st.name = name;
   const pin = ($('acct-pin')?.value || '').trim();
-  if (name.length < 2) { st.error = 'Type a name (2 letters or more)'; renderHomePanel(); return; }
-  if (!/^\d{4}$/.test(pin)) { st.error = 'Your PIN is 4 numbers'; renderHomePanel(); return; }
+  if (name.length < 2) { st.error = 'Type a name (2 letters or more)'; acctRender(); return; }
+  if (!/^\d{4}$/.test(pin)) { st.error = 'Your PIN is 4 numbers'; acctRender(); return; }
   st.busy = true;
   st.error = '';
-  renderHomePanel();
+  acctRender();
   const r = st.mode === 'signup' ? await signup(name, pin, { avatar: myAvatar(), badges: badgeSummary() }) : await signin(name, pin);
   st.busy = false;
   if (!r.ok) {
     st.error = r.error || "That didn't work";
-    renderHomePanel();
+    acctRender();
     const pinEl = $('acct-pin');
     if (pinEl) pinEl.value = '';
     return;
@@ -2634,6 +2655,7 @@ async function acctSubmit() {
 }
 
 function acctDone(r, msg) {
+  const wall = !S.panel || !!(S.acct && S.acct.fromWall); // signed in from the wall on the home screen
   S.acct = null;
   store.set('gd.name', r.profile.name);
   if (r.profile.avatar && !myAvatar()) store.set('gd.avatar', r.profile.avatar);
@@ -2643,13 +2665,18 @@ function acctDone(r, msg) {
   toast(msg);
   S.prof = { data: r.profile, own: true };
   renderHome();
+  if (wall) {
+    // straight to the game; a brand-new player gets the walkthrough offer
+    if (!store.get(TOUR_KEY)) setTimeout(() => { if (S.screen === 'home' && !S.panel) { store.set(TOUR_KEY, 'offered'); tourOffer(); } }, 600);
+    return;
+  }
   S.panel = 'profile';
   renderHomePanel();
 }
 
 // Google's button, wherever a panel left a .g-btn spot for it.
 function mountGoogle() {
-  const el = document.querySelector('#home-sheet .g-btn');
+  const el = document.querySelector('#home-sheet .g-btn') || document.querySelector('.wall .g-btn');
   if (!el || !S.google) return;
   mountGoogleButton(el, S.google, googleDone, { text: el.dataset.g || 'continue_with' }).then((ok) => {
     if (!ok && el.isConnected) el.innerHTML = '<p class="muted small">Google sign-in is blocked on this browser. Use a name and PIN.</p>';
@@ -2661,10 +2688,10 @@ async function googleDone(credential) {
   const st = S.acct || (S.acct = { mode: 'signup' });
   if (st.busy) return;
   st.busy = true;
-  const r = await googleSignIn(credential, { avatar: myAvatar(), badges: badgeSummary() });
+  const r = await googleSignIn(credential, { avatar: myAvatar(), badges: badgeSummary(), news: !!S.news });
   st.busy = false;
   if (r.needName) {
-    S.acct = { mode: 'gname', gcred: credential, suggest: store.get('gd.name', '') || r.suggest || '', busy: false, error: '' };
+    S.acct = { mode: 'gname', gcred: credential, suggest: store.get('gd.name', '') || r.suggest || '', busy: false, error: '', fromWall: !S.panel };
     S.panel = 'account';
     renderHomePanel();
     setTimeout(() => $('acct-name')?.focus(), 50);
@@ -2674,7 +2701,7 @@ async function googleDone(credential) {
     if (linking) { toast(esc(r.error || "That didn't work")); return; }
     st.error = r.error || "That didn't work";
     st.gerr = true;
-    renderHomePanel();
+    acctRender();
     return;
   }
   acctDone(r, r.linked ? 'Google added. Sign in with it on any phone.' : `Signed in as ${esc(r.profile.name)}`);
@@ -3122,7 +3149,7 @@ const ACTIONS = {
   'sound-panel': () => { S.panel = 'sound'; renderHomePanel(); },
   'awards-panel': () => { S.panel = 'awards'; renderHomePanel(); },
   'acct-open': (el) => { S.acct = { mode: el.dataset.m || 'signup', busy: false, error: '' }; S.panel = 'account'; renderHomePanel(); setTimeout(() => $('acct-name')?.focus(), 50); },
-  'acct-mode': (el) => { S.acct = { mode: el.dataset.m, busy: false, error: '' }; renderHomePanel(); },
+  'acct-mode': (el) => { S.acct = { mode: el.dataset.m, busy: false, error: '' }; acctRender(); },
   'acct-submit': () => acctSubmit(),
   'acct-out': async () => { await signout(); toast('Signed out on this device'); S.panel = null; renderHome(); },
   'profile-me': () => showProfile(null),
@@ -3195,6 +3222,7 @@ async function build(what, at) {
 const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
 
 const NO_CLICK = new Set(['end-confirm', 'decline', 'bank-go', 'roll']); // these have their own sounds
+const NEED_SIGNIN = new Set(['create', 'join', 'join-invite', 'practice', 'pass', 'street', 'resume', 'tour-start']);
 
 document.addEventListener('click', (e) => {
   unlock();
@@ -3210,12 +3238,17 @@ document.addEventListener('click', (e) => {
   if (!el || el.disabled) return;
   const act = el.dataset.act;
   if (SHOW.busy && S.screen === 'game' && !FREE_ACTS.has(act) && !act.startsWith('tour')) { e.preventDefault(); return; }
+  if (NEED_SIGNIN.has(act) && walled()) { e.preventDefault(); toast('Sign in first. It takes a few seconds.'); if (S.screen === 'home' && S.panel) { S.panel = null; renderHomePanel(); } return; }
   const fn = ACTIONS[act];
   if (fn) {
     if (!NO_CLICK.has(act)) sfx.click();
     e.preventDefault();
     fn(el, e);
   }
+});
+
+document.addEventListener('change', (e) => {
+  if (e.target.matches && e.target.matches('[data-news]')) S.news = e.target.checked;
 });
 
 document.addEventListener('submit', (e) => {
@@ -3491,10 +3524,10 @@ function thanksToast() {
 function boot() {
   renderHome();
   // Profiles show once the game server says it keeps them.
-  if (ONLINE_OK) profileStatus().then((st) => { S.pro = !!st.ok; S.google = (st.ok && st.google) || null; if (S.pro && S.screen === 'home' && !S.panel) renderHome(); });
+  if (ONLINE_OK) profileStatus().then((st) => { S.pro = !!st.ok; S.google = (st.ok && st.google) || null; if (S.screen === 'home' && !S.panel) renderHome(); });
   // First visit (invite links too): the opening cutscene, then the walkthrough offer. ?intro=0 skips it for dev.
   // a first visit gets the walkthrough offer once on the home screen (and again before their first game)
-  const firstOffer = () => { if (!store.get(TOUR_KEY) && !INVITE && S.screen === 'home') { store.set(TOUR_KEY, 'offered'); tourOffer(); } };
+  const firstOffer = () => { if (!store.get(TOUR_KEY) && !INVITE && S.screen === 'home' && !walled()) { store.set(TOUR_KEY, 'offered'); tourOffer(); } };
   if (shouldAutoPlay()) playIntro().then(() => { thanksToast(); setTimeout(firstOffer, 400); });
   else { thanksToast(); setTimeout(firstOffer, 600); }
   // Start fetching the 3D city now, so it's there by the time a game starts.

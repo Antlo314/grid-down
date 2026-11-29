@@ -1458,3 +1458,7 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .g-btn { min-height: 44px; display: flex; justify-content: center; }
 .g-or { display: flex; align-items: center; gap: 10px; margin: 2px 0 0; color: var(--muted, #9aa3b2); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
 .g-or::before, .g-or::after { content: ''; flex: 1; height: 1px; background: var(--line, rgba(255,255,255,.14)); }
+.card.wall h2 { margin: 0; font: 900 26px/1.1 var(--display); letter-spacing: .02em; }
+.card.wall > .muted { margin: 4px 0 8px; }
+.news-box { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #d9cfb8; cursor: pointer; min-height: 36px; }
+.news-box input { width: 20px; height: 20px; accent-color: var(--amber); flex: none; }

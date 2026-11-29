@@ -68,8 +68,13 @@ Pass & play seats have no face picker yet; they show initials.
 - Reduced motion or data saver still get the old five stills with beds and score. The old 5s clips were removed.
 
 ## Continue with Google (Nov 28)
-- Off until the Cloud Run service has `GOOGLE_CLIENT_ID` (a public Web client ID from Google Cloud, no secret). `/api/p/status` hands it to the page, which then shows Google's button on the profile screens.
-- server/google.js checks the ID token (Google's keys, our client ID, issuer, expiry). Only the Google account number (`google` column on gd_profiles) is kept. No email.
+- Client ID: 463412067652-nsive3vqtjo5ggcc65rp9sdavshm54nh.apps.googleusercontent.com (public). Off until the Cloud Run service has `GOOGLE_CLIENT_ID` (a public Web client ID from Google Cloud, no secret). `/api/p/status` hands it to the page, which then shows Google's button on the profile screens.
+- server/google.js checks the ID token (Google's keys, our client ID, issuer, expiry). Keeps the Google account number and the verified email (`google`, `email` columns), plus `news` (ticked "Email me about tournaments and updates"). Only email players with news = true, and give them a way to stop.
 - New Google account → pick a crew name → profile with no PIN. Signed-in PIN profiles can add Google from their profile screen. PIN sign-in on a Google-only profile says to use Google.
 - Authorized JavaScript origins on the client ID must include https://lumenlabsatl.com, https://www.lumenlabsatl.com, https://grid-down-iota.vercel.app (and http://localhost:3000 for testing).
 - Google blocks its sign-in inside some in-app browsers (Instagram, TikTok); name + PIN still works there.
+
+## Sign-in wall (Nov 28)
+- Online builds: nobody plays until they sign in (Google or name + PIN). `walled()` in main.js; play buttons are swapped for the sign-in card and `NEED_SIGNIN` actions are blocked.
+- While /api/p/status is loading the card says "Connecting to the city…" (Cloud Run cold start). If the server keeps no profiles (S.pro false), there's no wall.
+- Privacy page (lumenlabsatl.com/privacy, Lumen repo app/privacy/page.js) has a Grid Down section.

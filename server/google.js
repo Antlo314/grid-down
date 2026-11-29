@@ -1,8 +1,8 @@
 // "Continue with Google": checks the ID token that Google's sign-in button hands the page.
 // The page sends it to us; we check Google's signature (their public keys, cached), that it
 // was made for our client ID (GOOGLE_CLIENT_ID), and that it hasn't run out. No client
-// secret is needed for this, and nothing about the player beyond their Google account
-// number (sub) and first name is kept.
+// secret is needed for this. We keep the Google account number (sub) and the email
+// (only when Google says it's verified), so Ant can reach players who said yes to news.
 
 import crypto from 'node:crypto';
 
@@ -21,7 +21,7 @@ export function createGoogleVerifier({ clientId, fetchKeys = defaultFetchKeys, n
     return keys.byKid.get(kid) || null;
   }
 
-  // Returns { sub, name } or throws with a short reason.
+  // Returns { sub, name, email } or throws with a short reason.
   async function verify(credential) {
     if (!clientId) throw new Error('google sign-in is off');
     const parts = typeof credential === 'string' && credential.length < 4096 ? credential.split('.') : [];
@@ -37,7 +37,8 @@ export function createGoogleVerifier({ clientId, fetchKeys = defaultFetchKeys, n
     if (!ISSUERS.has(claims.iss)) throw new Error('token is not from Google');
     if (!(Number(claims.exp) * 1000 > now())) throw new Error('token ran out');
     if (!claims.sub) throw new Error('no account');
-    return { sub: String(claims.sub), name: String(claims.given_name || claims.name || '') };
+    const email = claims.email_verified === true || claims.email_verified === 'true' ? String(claims.email || '').slice(0, 254) : '';
+    return { sub: String(claims.sub), name: String(claims.given_name || claims.name || ''), email };
   }
 
   return { on: !!clientId, clientId: clientId || null, verify };

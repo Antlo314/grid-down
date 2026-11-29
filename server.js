@@ -174,7 +174,7 @@ async function profileApi(req, res, url) {
         console.log(`profiles: google token refused: ${err && err.message}`);
         return out(200, { ok: false, error: "Google sign-in didn't work. Try again." });
       }
-      return out(200, await profiles.google(g, { token, name: b.name, avatar: cleanAvatarSafe(b.avatar), badges: b.badges }));
+      return out(200, await profiles.google(g, { token, name: b.name, avatar: cleanAvatarSafe(b.avatar), badges: b.badges, news: b.news === true }));
     }
     if (post && route === 'signout') return out(200, await profiles.signout(token));
     if (post && route === 'badges') {
