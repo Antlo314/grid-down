@@ -758,7 +758,8 @@ footer { text-align: center; color: #b7c0cc; font-size: 12px; letter-spacing: .0
 .tour-count { font: 800 13px var(--display); letter-spacing: .1em; color: var(--amber); white-space: nowrap; }
 .tour-bar { flex: 1; height: 4px; border-radius: 3px; background: rgba(255, 255, 255, .1); overflow: hidden; }
 .tour-bar i { display: block; height: 100%; background: var(--amber); border-radius: 3px; transition: width .25s; }
-.tour-skip { padding: 4px 6px; font-size: 13px; }
+.tour-skip { display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px 6px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); color: #e8ecf3; font: 700 13px var(--body, inherit); white-space: nowrap; cursor: pointer; }
+.tour-skip svg { width: 14px; height: 14px; }
 .tour-card h3 { margin: 0 0 6px; font: 900 clamp(20px, 5.4vw, 24px)/1.15 var(--display); letter-spacing: .02em; color: #fff; }
 .tour-card p { margin: 0 0 14px; color: #d5dbe6; font-size: 15px; line-height: 1.45; }
 .tour-card p b { color: #fff; }
@@ -1146,13 +1147,8 @@ footer { text-align: center; color: #b7c0cc; font-size: 12px; letter-spacing: .0
 .tour-on .game { padding-top: calc(env(safe-area-inset-top) + var(--tour-top, 0px)); padding-bottom: calc(env(safe-area-inset-bottom) + var(--tour-bot, 0px)); }
 .tour-on .sheet { max-height: calc(100dvh - var(--tour-top, 0px) - var(--tour-bot, 0px) - 8px); }
 .tour-card { max-height: min(58vh, 460px); }
-.tour-shot { position: relative; margin: 0 -16px 8px; height: auto; overflow: hidden; background: transparent; border-top: 1px solid rgba(255, 176, 32, .25); }
-.tour-shot img { display: block; width: 100%; height: 96px; object-fit: cover; object-position: center 42%; opacity: 0; transition: opacity .25s; }
-.tour-shot.in img { opacity: 1; }
 /* title sits on the card, under the picture, so it never crosses the preview */
-.tour-shot h3 { position: static; margin: 0; padding: 10px 16px 0; background: transparent; color: #fff; text-shadow: none; }
-@media (max-height: 700px) { .tour-shot img { height: 72px; } .tour-card p { font-size: 14px; } }
-@media (min-width: 640px) { .tour-shot img { height: 132px; } }
+@media (max-height: 700px) { .tour-card p { font-size: 14px; } }
 .tour-on .tour-tuck { display: none !important; }
 
 /* AUDIO-WIRED: sound & music settings */
@@ -1464,17 +1460,13 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .news-box input { width: 20px; height: 20px; accent-color: var(--amber); flex: none; }
 
 /* walkthrough: video headers and try-it steps */
-.tour-shot.clip video { display: block; width: 100%; height: 96px; object-fit: cover; object-position: center 45%; opacity: 0; transition: opacity .3s; background: #000; }
-.tour-shot.clip video.in { opacity: 1; }
-@media (max-height: 700px) { .tour-shot.clip video { height: 72px; } }
-@media (min-width: 640px) { .tour-shot.clip video { height: 132px; } }
 .tour-try { display: flex; align-items: flex-start; gap: 8px; margin: -4px 0 14px !important; padding: 10px 12px; border-radius: 12px; background: rgba(255, 176, 32, .12); border: 1px solid rgba(255, 176, 32, .45); color: #ffe2a8 !important; font-size: 14px !important; }
 .tour-try svg { width: 20px; height: 20px; flex: none; color: var(--amber); }
 .tour-try b { color: var(--amber) !important; }
 .tour-try.ok { background: rgba(80, 200, 120, .14); border-color: rgba(80, 200, 120, .55); color: #c9f5d6 !important; }
 .tour-try.ok svg { color: #5fd88a; fill: none; stroke: currentColor; stroke-width: 2.4; }
 .tour.live .tour-spot { animation-duration: .9s; }
-.s-tour .tour-offer-clip { display: block; width: calc(100% + 32px); margin: -16px -16px 12px; height: 140px; object-fit: cover; object-position: center 40%; border-radius: 18px 18px 0 0; opacity: 0; transition: opacity .4s; }
+.s-tour .tour-offer-clip { display: block; width: calc(100% + 32px); margin: -16px -16px 12px; height: min(34vh, 260px); object-fit: cover; object-position: center 40%; border-radius: 18px 18px 0 0; opacity: 0; transition: opacity .4s; }
 .s-tour .tour-offer-clip.in { opacity: 1; }
 .over-head { position: relative; overflow: hidden; border-radius: 16px; }
 .over-head > :not(.over-clip) { position: relative; z-index: 1; }
@@ -1482,3 +1474,24 @@ a.link:hover, a.link:focus-visible { color: var(--amber); outline: none; }
 .over-clip.in { opacity: .38; }
 .tour.live { pointer-events: none; }
 .tour.live .tour-block, .tour.live .tour-card { pointer-events: auto; }
+
+/* Walkthrough video scenes: the clip fills the screen (the clips are phone-shaped), the text sits over its foot. */
+.tour-film { position: absolute; inset: 0; background: #000; overflow: hidden; }
+.tour-film video, .tour-film img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 40%; opacity: 0; transition: opacity .5s; }
+.tour-film .in { opacity: 1; }
+.tour-film::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, rgba(0, 0, 0, .45) 0, rgba(0, 0, 0, 0) 16%, rgba(0, 0, 0, 0) 40%, rgba(3, 4, 8, .82) 62%, rgba(3, 4, 8, .96) 100%); }
+.tour-card.film { top: auto; bottom: 0; width: min(100%, 560px); max-height: none; padding: 14px 18px calc(18px + env(safe-area-inset-bottom)); border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.tour-card.film h3 { font-size: clamp(26px, 7.4vw, 34px); text-shadow: 0 2px 14px #000; }
+.tour-card.film p { color: #eef1f6; font-size: 16px; text-shadow: 0 1px 10px #000; }
+.tour-card.film .tour-top { margin-bottom: 12px; }
+@media (min-width: 760px) { .tour-film video, .tour-film img { object-fit: contain; } }
+
+/* The narrator: his on/off switch, and the How to play section he is reading. */
+.tour-narr { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); color: #e8ecf3; cursor: pointer; padding: 0; }
+.tour-narr svg { width: 17px; height: 17px; }
+.narr-bar { display: flex; justify-content: flex-end; margin: 0 0 8px; }
+.rules .rsec { border-radius: 12px; transition: background .3s, box-shadow .3s; }
+.rules .rsec.speaking { background: rgba(255, 176, 32, .07); box-shadow: inset 3px 0 0 var(--amber); padding-left: 10px; }
+.rules h3 { display: flex; align-items: center; gap: 8px; }
+.rules .rsay { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 176, 32, .35); background: transparent; color: var(--amber); cursor: pointer; flex: none; }
+.rules .rsay svg { width: 14px; height: 14px; }

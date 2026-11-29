@@ -18,8 +18,16 @@ Live: https://grid-down-iota.vercel.app (Vercel deploys `main`).
   CPUs and timed-out players place the rest. Pacing is `layPlan()` in `shared/pace.js`.
 - **Walkthrough.** The card goes on whichever side of the highlight has room. If neither side
   does, the game squeezes into the rest of the screen (and tucks away the status bar, ticker,
-  hand and actions unless the step is about them), so the glow is never covered. Each step has
-  an in-game picture in `public/assets/tour/`, taken by `scripts/tour-shots.js`.
+  hand and actions unless the step is about them), so the glow is never covered. Steps with
+  `film` (goal, raid, bonus, done) are full-screen video scenes from `public/assets/clips/`.
+  A player who has never finished an online game gets the walkthrough right after signing in
+  (once per profile per phone; not when they came from an invite link). "Skip tour" ends it.
+- **Narrator.** He reads every walkthrough card (plus its Try it and "Nice!" lines) and the How to
+  play sheet, section by section. The script is built in `public/js/ui/narration.js` from the
+  same text the screen shows. After changing that text, run `node scripts/eleven/generate.mjs`
+  (re-records only lines whose text changed) and `node scripts/eleven/import.mjs --only walk/`
+  (or `rules/`); `npm test` fails if a line has no recording. One on/off switch (`gd.narrator`)
+  on the walkthrough card, the How to play sheet and in Sound.
 - Tests cover the face-down start, one-die rolls, layout moves (bad spots, wrong player, the
   rest at random, numbers and Raiders after), the bots' layout move, and the simulator checks
   that no view leaks the pile.

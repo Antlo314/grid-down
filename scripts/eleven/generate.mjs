@@ -12,6 +12,9 @@ import { writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { walkLines, rulesLines } from '../../public/js/ui/narration.js';
+import { listRules } from '../../public/js/shared/rules/index.js';
 
 const outArg = process.argv.indexOf('--out');
 const OUT = outArg > 0 ? process.argv[outArg + 1] : join(dirname(fileURLToPath(import.meta.url)), '../../../eleven-audio');
@@ -36,26 +39,11 @@ const NARRATION = [
   ['intro/vo-5-grid', 'Build your crew. Take the city. Bring the grid back.'],
 ];
 
-// The walkthrough: the narrator talks the player through every step (one line per step id).
-const TOUR = [
-  ['tour/goal', "Listen up. The grid is down, and every crew wants it back. First crew to ten points wins. Camps are worth one, strongholds two."],
-  ['tour/board', "This is the city. Every hex is a zone, and each one makes something. The number on it is the roll that makes it pay."],
-  ['tour/hand', "These are your cards. Fuel, parts, water, food and power. Everything you build, you pay for with these."],
-  ['tour/order', "First, who goes first. Your die is on the board. Press and hold it, give it a shake, and let it fly."],
-  ['tour/layout', "Highest roll lays out the city. Tap a spot to drop the next zone, or place the rest at random."],
-  ['tour/setup-1', "Now claim your ground. Tap a glowing corner to drop your first camp."],
-  ['tour/setup-2', "You get two camps to start. Your second one pays out right away, so pick a good spot."],
-  ['tour/roll', "Every turn starts with a roll. Hold the dice, shake them, and let go."],
-  ['tour/production', "See that? Every zone with that number pays every crew with a camp on it. Even on someone else's turn."],
-  ['tour/raid', "Roll a seven, and the raiders come. Move them onto a zone, shut it down, and steal a card."],
-  ['tour/discard', "Holding eight cards or more when a seven hits? You drop half. Spend before the raiders show."],
-  ['tour/trade', "Short on something? Trade. Four of one card gets you one of anything, or make a deal with another crew."],
-  ['tour/build', "Routes, camps, strongholds, radio cards. If you can't afford it yet, the button tells you why."],
-  ['tour/cards', "Radio cards. Guards, convoys, supply drops. Play one a turn, but never the turn you buy it."],
-  ['tour/bonus', "Longest supply line and toughest crew are worth two points each. Hold them, or take them."],
-  ['tour/end', "Done for now? Tap end turn."],
-  ['tour/done', "That's the game. Now go get your city's lights back on."],
-];
+// The walkthrough and How to play: the narrator reads every word on the card or sheet.
+// The script lives in public/js/ui/narration.js, built from the same text the screen shows.
+// These lines are re-recorded whenever their text changes (the text of each take is kept next to it).
+const WALK = walkLines();
+const RULES = rulesLines(listRules());
 // Spoken hints when a player sits idle on their own move.
 const HINTS = [
   ['hints/order', 'Hold the screen, shake the die, and let go.'],
@@ -159,11 +147,15 @@ function save(name, buf) {
 }
 
 const has = (name) => existsSync(join(OUT, `${name}.mp3`));
+// A read-aloud line counts as made only if it was recorded from the text it has now.
+const SCRIPTED = new Map([...WALK, ...RULES]);
+const takeText = (name) => { try { return readFileSync(join(OUT, `${name}.txt`), 'utf8'); } catch { return null; } };
+const current = (name) => has(name) && (!SCRIPTED.has(name) || takeText(name) === SCRIPTED.get(name));
 
 async function main() {
   const list = process.argv.includes('--list');
-  const todo = [...NARRATION, ...TOUR, ...HINTS, ...SFX, ...CINE, ...MUSIC].filter(([n]) => !has(n));
-  const chars = [...NARRATION, ...TOUR, ...HINTS].filter(([n]) => !has(n)).reduce((a, [, t]) => a + t.length, 0);
+  const todo = [...NARRATION, ...WALK, ...RULES, ...HINTS, ...SFX, ...CINE, ...MUSIC].filter(([n]) => !current(n));
+  const chars = [...NARRATION, ...WALK, ...RULES, ...HINTS].filter(([n]) => !current(n)).reduce((a, [, t]) => a + t.length, 0);
   const secs = [...SFX, ...CINE].filter(([n]) => !has(n)).reduce((a, [, , s]) => a + s, 0);
   const mus = MUSIC.filter(([n]) => !has(n)).reduce((a, [, , s]) => a + s, 0);
   console.log(`${todo.length} to make: ${chars} characters of speech, ${secs.toFixed(1)}s of sound effects, ${mus}s of music`);
@@ -173,13 +165,14 @@ async function main() {
   const key = apiKey();
   let voice = null;
   const speak = async (name, text, settings) => {
-    if (has(name)) return;
+    if (current(name)) return;
     for (const v of voice ? [voice] : NARRATOR) {
       try {
         const buf = await post(key, `/text-to-speech/${v.id}?output_format=mp3_44100_128`,
           { text, model_id: TTS_MODEL, voice_settings: settings });
         voice = v;
         save(name, buf);
+        if (SCRIPTED.has(name)) writeFileSync(join(OUT, `${name}.txt`), text);
         return;
       } catch (e) {
         if (voice || ![400, 404, 422].includes(e.status)) throw e; // only fall through on "no such voice"
@@ -189,7 +182,7 @@ async function main() {
   };
 
   for (const [name, text] of NARRATION) await speak(name, text, NARRATION_VOICE);
-  for (const [name, text] of TOUR) await speak(name, text, NARRATION_VOICE);
+  for (const [name, text] of [...WALK, ...RULES]) await speak(name, text, NARRATION_VOICE);
   for (const [name, text] of HINTS) await speak(name, text, HINT_VOICE);
   for (const [name, text, seconds, loop] of [...SFX, ...CINE]) {
     if (has(name)) continue;
@@ -206,7 +199,7 @@ async function main() {
   writeFileSync(join(OUT, 'manifest.json'), JSON.stringify({
     made: new Date().toISOString(),
     narrator: voice || NARRATOR[0], model: TTS_MODEL,
-    narration: NARRATION, tour: TOUR, hints: HINTS, sfx: SFX, cine: CINE, music: MUSIC,
+    narration: NARRATION, walk: WALK, rules: RULES, hints: HINTS, sfx: SFX, cine: CINE, music: MUSIC,
   }, null, 2));
   console.log(`done. narrator voice: ${voice ? voice.name : 'n/a'}`);
 }

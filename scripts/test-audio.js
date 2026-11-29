@@ -59,5 +59,22 @@ for (const n of ['route', 'camp', 'stronghold']) check(defined.has(n), `sfx.${n}
 for (const needle of ["setMusic('menu')", "setMusic('game')", 'sfx-toggle', 'music-toggle', 'data-vol', 'sfx.endTurn()', 'sfx.draw(', 'sfx.card(', 'sfx.lose()']) check(main.includes(needle), `main.js missing: ${needle}`);
 for (const needle of ["'gd.sfx'", "'gd.music'", "'gd.vol'", 'linearRampToValueAtTime']) check(sound.includes(needle), `sound.js missing: ${needle}`);
 
+// the narrator: every walkthrough and How to play line has its recording
+const { walkLines, rulesLines, rulesSections, walkName } = await import('../public/js/ui/narration.js');
+const { listRules } = await import('../public/js/shared/rules/index.js');
+const { TOUR_STEPS, buildTutorial } = await import('../public/js/ui/tutorial.js');
+const lines = [...walkLines(), ...rulesLines(listRules())];
+for (const [n] of lines) check(fs.existsSync(path.join(root, 'public/assets/audio', `${n}.mp3`)), `missing narrator line ${n}.mp3 (run scripts/eleven/generate.mjs, then import.mjs)`);
+// the walkthrough's example roll has its own production line
+const tut = buildTutorial();
+check(lines.some(([n]) => n === `walk/${walkName(TOUR_STEPS.find((st) => st.id === 'production'), tut)}`), `no production line for the walkthrough's roll of ${tut.n}`);
+// a line shared by every rules pack must read the same for each of them
+const shared = new Map();
+for (const R of listRules()) for (const sec of rulesSections(R)) {
+  if (shared.has(sec.file)) check(shared.get(sec.file) === sec.text, `${sec.file} reads differently for ${R.id}: give it its own file`);
+  else shared.set(sec.file, sec.text);
+}
+for (const needle of ["'narrator-toggle'", 'rulesRead(0)', 'tourSay(']) check(main.includes(needle), `main.js missing: ${needle}`);
+
 if (bad) { console.error(`${bad} audio check(s) failed`); process.exit(1); }
-console.log(`audio ok: ${sfxFiles.length} sfx, ${musicFiles.length} music, ${used.size} sfx calls wired`);
+console.log(`audio ok: ${sfxFiles.length} sfx, ${musicFiles.length} music, ${used.size} sfx calls wired, ${lines.length} narrator lines`);

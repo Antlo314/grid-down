@@ -9,6 +9,7 @@ import { createRoller } from './ui/rollDie.js';
 import { icon } from './ui/icons.js';
 import { resArt, cardArt, bonusArt, backArt, keyArt, miniCard } from './ui/art.js';
 import { sfx, unlock, setMusic, audio, setSfxOn, setMusicOn, setVolume, playCue, speak, stopSpeech, preload } from './ui/sound.js'; // AUDIO-WIRED
+import { walkName, walkOkName, rulesSections } from './ui/narration.js';
 import { $, esc, store, toast, vibrate, copyText } from './ui/dom.js';
 import { LocalGame, loadSaved, clearSaved } from './net/local.js';
 import { Online, serverConfigured } from './net/online.js';
@@ -188,6 +189,7 @@ function soundControls() {
   return `<div class="snd">
     <button class="btn" data-act="sfx-toggle">${icon(a.sfx ? 'sound' : 'mute')} Sound effects: ${a.sfx ? 'on' : 'off'}</button>
     <button class="btn" data-act="music-toggle">${icon(a.music ? 'sound' : 'mute')} Music: ${a.music ? 'on' : 'off'}</button>
+    ${narrBtn('btn')}
     <button class="btn" data-act="hints-toggle">${icon(hintsOn() ? 'sound' : 'mute')} Spoken hints: ${hintsOn() ? 'on' : 'off'}</button>
     <label class="snd-vol"><span>Volume</span><input type="range" min="0" max="100" step="5" value="${Math.round(a.vol * 100)}" data-vol aria-label="Volume"></label>
   </div>`;
@@ -398,33 +400,36 @@ function rulesHTML() {
   const zones = Object.values(R.zones).map((z) => `<li style="--rc:${z.color}">${icon(z.icon)}<span><b>${esc(z.name)}</b> → ${z.makes ? rname(z.makes) : `nothing.${z.raiders ? ' The Raiders start here.' : ''}`}${z.count > 1 ? ` <span class="muted">×${z.count}</span>` : ''}</span></li>`).join('');
   const row = (k, extra) => `<tr><td><b>${esc(pieceName(k))}</b>${extra ? `<small>${extra}</small>` : ''}</td><td>${costChips(pieceCost(k))}</td></tr>`;
   const knight = Object.values(R.cards).find((c) => c.effect === 'knight');
+  const h = (sec, title) => `<h3>${title}<button class="rsay" data-act="rules-say" data-sec="${sec}" aria-label="Read this part out loud">${icon('sound')}</button></h3>`;
+  const on = (sec) => (RS.on && RS.sec === sec ? ' speaking' : '');
   return `<div class="rules">
-  <p class="lead"><b>${esc(R.name)}.</b> A solar storm took out the power across the city. Crews race to rebuild. First to <b>${R.winPoints} points</b> gets the grid back on and runs the city. ${esc(R.blurb)}</p>
-  <h3>The city</h3><p>Every game the zones, their numbers and the trading posts are shuffled and laid out in front of everyone.</p><ul class="zones">${zones}</ul>
-  <h3>Your turn</h3>
+  <div class="narr-bar">${narrBtn('btn ghost')}</div>
+  <section class="rsec${on('lead')}" data-sec="lead"><p class="lead"><b>${esc(R.name)}.</b> A solar storm took out the power across the city. Crews race to rebuild. First to <b>${rulesWin()} points</b> gets the grid back on and runs the city. ${esc(R.blurb)}</p></section>
+  <section class="rsec${on('city')}" data-sec="city">${h('city', 'The city')}<p>Every game the zones, their numbers and the trading posts are shuffled and laid out in front of everyone.</p><ul class="zones">${zones}</ul></section>
+  <section class="rsec${on('turn')}" data-sec="turn">${h('turn', 'Your turn')}
   <ol>
     <li><b>Roll.</b> Every zone with that number pays the crews around it: ${P.camp.yield} card per ${lower(P.camp.name)}, ${P.stronghold.yield} per ${lower(P.stronghold.name)}. You can play a ${esc(lower(R.cardName))} first.</li>
     <li><b>Trade.</b> Make deals with other crews, or trade with the supply at ${R.config.bankRate} for 1. Trading posts on the edge of the map get you ${R.config.anyPortRate} for 1, or ${R.config.portRate} for 1 on one resource.</li>
     <li><b>Build.</b> Spend your cards, then end your turn.</li>
-  </ol>
-  <h3>What things cost</h3>
-  <table class="costs">${row('route', '')}${row('camp', `${P.camp.points} point${P.camp.points === 1 ? '' : 's'}`)}${row('stronghold', `${P.stronghold.points} points · upgrades a ${lower(P.camp.name)}`)}${row('radio', 'draw a card')}</table>
-  <h3>Building</h3>
+  </ol></section>
+  <section class="rsec${on('costs')}" data-sec="costs">${h('costs', 'What things cost')}
+  <table class="costs">${row('route', '')}${row('camp', `${P.camp.points} point${P.camp.points === 1 ? '' : 's'}`)}${row('stronghold', `${P.stronghold.points} points · upgrades a ${lower(P.camp.name)}`)}${row('radio', 'draw a card')}</table></section>
+  <section class="rsec${on('building')}" data-sec="building">${h('building', 'Building')}
   <ul>
     <li>${esc(P.route.name)}s run along the streets and have to connect to your ${lower(P.camp.name)}s or routes.</li>
     <li>${esc(P.camp.name)}s go on intersections your routes touch, at least 2 streets away from any other ${lower(P.camp.name)}.</li>
-    <li>To start, every crew rolls the dice: the highest roll places first (a tie rolls again). Then everyone places 2 ${lower(P.camp.name)}s, each with a route, going around and back so the first crew places last in round two. Your second one pays out right away, and the first crew takes the first turn.</li>
-  </ul>
-  <h3>Raids</h3>
-  <p>Roll a 7 and it's a raid. Anyone holding ${R.config.raidLimit + 1} or more cards drops half. Then you move the Raiders onto a zone: it stops paying out, and you pick one face-down card from a crew there.</p>
-  <h3>${esc(R.cardName)}s</h3>
+    <li>To start, every crew rolls one die: the highest roll places first (a tie rolls again). Then everyone places 2 ${lower(P.camp.name)}s, each with a route, going around and back so the first crew places last in round two. Your second one pays out right away, and the first crew takes the first turn.</li>
+  </ul></section>
+  <section class="rsec${on('raids')}" data-sec="raids">${h('raids', 'Raids')}
+  <p>Roll a 7 and it's a raid. Anyone holding ${R.config.raidLimit + 1} or more cards drops half. Then you move the Raiders onto a zone: it stops paying out, and you pick one face-down card from a crew there.</p></section>
+  <section class="rsec${on('cards')}" data-sec="cards">${h('cards', `${esc(R.cardName)}s`)}
   <ul class="cardlist">${Object.entries(R.cards).map(([k, c]) => `<li>${miniCard(cardArt(R, k), 'thumb') || icon(c.icon)}<span><b>${esc(c.name)}</b> ${esc(c.text)}${c.count ? ` <span class="muted">(${c.count} in the deck)</span>` : ''}</span></li>`).join('')}</ul>
-  <p class="muted">The deck is shuffled at the start; buying a card means picking one face down. You can play one card per turn, even before you roll, but not on the turn you got it.</p>
-  <h3>Bonuses</h3>
+  <p class="muted">The deck is shuffled at the start; buying a card means picking one face down. You can play one card per turn, even before you roll, but not on the turn you got it.</p></section>
+  <section class="rsec${on('bonuses')}" data-sec="bonuses">${h('bonuses', 'Bonuses')}
   <ul class="cardlist">
     <li>${miniCard(bonusArt(R, 'longest'), 'thumb')}<span><b>${esc(R.bonuses.longest.name)}</b> (+${R.bonuses.longest.points}): first to ${R.bonuses.longest.min}+ routes in a row. Someone with a longer line takes it.</span></li>
     <li>${miniCard(bonusArt(R, 'army'), 'thumb')}<span><b>${esc(R.bonuses.army.name)}</b> (+${R.bonuses.army.points}): first to play ${R.bonuses.army.min} ${esc(knight ? knight.name : 'knight')} cards. Someone who plays more takes it.</span></li>
-  </ul>
+  </ul></section>
 </div>`;
 }
 
@@ -992,6 +997,61 @@ function paint(v = SHOW.shown || view()) {
 // One line per step, never more often than every 30 seconds. Off in the menu ("Spoken hints").
 const HINTS_KEY = 'gd.hints';
 const hintsOn = () => store.get(HINTS_KEY) !== '0';
+
+// ---- the narrator: reads the walkthrough and How to play out loud --------------------------------
+// One switch for both, kept on this phone. It shows on the walkthrough card, the How to play sheet
+// and in Sound.
+const NARR_KEY = 'gd.narrator';
+const narratorOn = () => store.get(NARR_KEY) !== '0';
+const narrBtn = (cls) => (cls === 'icon'
+  ? `<button class="tour-narr" data-act="narrator-toggle" data-narr="icon" aria-label="Narrator ${narratorOn() ? 'on' : 'off'}" title="Narrator ${narratorOn() ? 'on' : 'off'}">${icon(narratorOn() ? 'sound' : 'mute')}</button>`
+  : `<button class="${cls}" data-act="narrator-toggle" data-narr="${cls}">${icon(narratorOn() ? 'sound' : 'mute')} Narrator: ${narratorOn() ? 'on' : 'off'}</button>`);
+function narratorToggle() {
+  store.set(NARR_KEY, narratorOn() ? '0' : '1');
+  document.querySelectorAll('[data-act="narrator-toggle"]').forEach((b) => { b.outerHTML = narrBtn(b.dataset.narr); });
+  if (!narratorOn()) { rulesStop(); TOUR.said++; stopSpeech(); return; }
+  if (TOUR.on) tourSay(TOUR_STEPS[TOUR.i]);
+  else if (document.querySelector('.rules')) rulesRead(0);
+}
+
+// How to play, read section by section. The section being read is lit up; a section's speaker
+// button reads from there. Closing the sheet stops him.
+const RS = { on: false, n: 0, sec: '', timer: 0, watch: 0 };
+const rulesWin = () => (S.screen === 'game' && sess() && sess().state && sess().state.winPoints) || R.winPoints;
+function rulesMark() {
+  document.querySelectorAll('.rules .rsec').forEach((el) => el.classList.toggle('speaking', RS.on && el.dataset.sec === RS.sec));
+}
+function rulesStop() {
+  RS.n++;
+  clearTimeout(RS.timer);
+  clearInterval(RS.watch);
+  if (RS.on) stopSpeech();
+  RS.on = false;
+  RS.sec = '';
+  rulesMark();
+}
+function rulesRead(from) {
+  rulesStop();
+  if (!narratorOn() || !document.querySelector('.rules')) return;
+  const secs = rulesSections(R, rulesWin());
+  const n = RS.n;
+  RS.on = true;
+  // the sheet can close any number of ways; when it's gone, so is the voice
+  RS.watch = setInterval(() => { if (!document.querySelector('.rules')) rulesStop(); }, 400);
+  const say = (i) => {
+    if (RS.n !== n) return;
+    if (i >= secs.length || !audio().sfx) { rulesStop(); return; }
+    RS.sec = secs[i].id;
+    rulesMark();
+    const kn = (f) => [f.slice(0, f.indexOf('/')), f.slice(f.indexOf('/') + 1)];
+    preload(secs.slice(i + 1, i + 2).map((x) => kn(x.file)));
+    speak(...kn(secs[i].file)).then((ms) => {
+      if (RS.n !== n) return;
+      RS.timer = setTimeout(() => say(i + 1), ms ? ms + 450 : 300);
+    });
+  };
+  say(Math.max(0, from));
+}
 const HINT = { idleMs: 20000, gapMs: 30000, id: '', key: null, timer: 0, lastAt: -1e9, said: new Set() };
 
 function hintFor(v) {
@@ -1016,7 +1076,7 @@ function hintFor(v) {
 
 function armHint(v) {
   const s = sess();
-  const quiet = !hintsOn() || !audio().sfx || TOUR.on || (s && s.tutorial) || S.screen !== 'game' || SHOW.busy || G.coverFor || (G.build && G.build.big);
+  const quiet = !hintsOn() || !audio().sfx || TOUR.on || RS.on || (s && s.tutorial) || S.screen !== 'game' || SHOW.busy || G.coverFor || (G.build && G.build.big);
   const key = quiet ? null : hintFor(v);
   const id = key ? `${key}:${v.phase}:${v.turn}:${v.round}:${v.seq}` : '';
   if (id === HINT.id) return;
@@ -2668,8 +2728,15 @@ function acctDone(r, msg) {
   S.prof = { data: r.profile, own: true };
   renderHome();
   if (wall) {
-    // straight to the game; a brand-new player gets the walkthrough offer
-    if (!store.get(TOUR_KEY)) setTimeout(() => { if (S.screen === 'home' && !S.panel) { store.set(TOUR_KEY, 'offered'); tourOffer(); } }, 600);
+    // A player who has never finished an online game gets the walkthrough straight away, once per
+    // profile on this phone (Skip tour is right there). Someone who came from an invite link is
+    // offered it when they tap Join instead, so their friends aren't left waiting.
+    const p = r.profile || {};
+    const seen = `gd.tour.${p.id}`;
+    if (!p.games && !store.get(seen) && !INVITE) {
+      store.set(seen, '1');
+      setTimeout(() => { if (S.screen === 'home' && !TOUR.on) { S.panel = null; startTour(); } }, 600);
+    } else if (!store.get(TOUR_KEY)) setTimeout(() => { if (S.screen === 'home' && !S.panel) { store.set(TOUR_KEY, 'offered'); tourOffer(); } }, 600);
     return;
   }
   S.panel = 'profile';
@@ -2862,9 +2929,12 @@ const ACTIONS = {
     S.panel = 'pass';
     renderHomePanel();
   },
+  'narrator-toggle': () => narratorToggle(),
+  'rules-say': (el) => { const i = rulesSections(R, rulesWin()).findIndex((x) => x.id === el.dataset.sec); if (!narratorOn()) narratorToggle(); rulesRead(i); },
   rules: () => {
     if (S.screen === 'game') openSheet('rules');
     else { S.panel = 'rules'; renderHomePanel(); }
+    setTimeout(() => rulesRead(0), 250);
   },
   'close-panel': () => { S.panel = null; renderHomePanel(); },
   'intro-replay': () => { playIntro(); },
@@ -3222,7 +3292,7 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
+const FREE_ACTS = new Set(['narrator-toggle', 'rules-say', 'menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
 
 const NO_CLICK = new Set(['end-confirm', 'decline', 'bank-go', 'roll']); // these have their own sounds
 const NEED_SIGNIN = new Set(['create', 'join', 'join-invite', 'practice', 'pass', 'street', 'resume', 'tour-start']);
@@ -3366,7 +3436,7 @@ function startTour() {
   closeTourOffer();
   store.set(TOUR_KEY, 'done');
   TOUR.data = buildTutorial();
-  preload(TOUR_STEPS.map((st) => ['tour', st.id])); // the narrator's line for every step
+  rulesStop();
   const game = new LocalGame({ saved: { hotseat: false, viewer: TOUR_VIEWER, state: JSON.parse(JSON.stringify(TOUR.data.states.setup)) } });
   // The walkthrough board is scripted: no CPU turns, and nothing saved over a real game.
   game.tutorial = true;
@@ -3432,19 +3502,46 @@ function renderTourCard(step, i) {
   const text = typeof step.text === 'function' ? step.text(TOUR.data) : step.text;
   const first = i === 0;
   const finish = !!step.last;
-  // an in-game picture of the thing the step is about, with the title over it
   const tr = tryOf(step);
-  // a try-it step keeps its card short, so the board has room for the dice or the tap
-  const clip = step.clip && !tr ? clipHTML(step.clip) : '';
   const tryLine = tr ? `<p class="tour-try" id="tour-try">${icon('dice')} <span><b>Try it:</b> ${tr.say}</span></p>` : '';
-  const shot = clip ? `<figure class="tour-shot clip">${clip}<h3>${step.title}</h3></figure>` : step.shot && !tr ? `<figure class="tour-shot"><img src=""${window.GD_UI ? window.GD_UI.replace(/ui\/?$/, 'tour/') : 'assets/tour/'}${step.shot}.webp" alt="" onload="this.parentNode.classList.add('in')" onerror="this.parentNode.replaceWith(this.parentNode.querySelector('h3'))"><h3>${step.title}</h3></figure>` : '';
-  card.innerHTML = `<div class="tour-top"><span class="tour-count">${i + 1} / ${total}</span><div class="tour-bar"><i style="width:${Math.round(((i + 1) / total) * 100)}%"></i></div><button class="link tour-skip" data-act="${finish ? 'tour-done' : 'tour-skip'}">${finish ? 'Close' : 'Skip'}</button></div>
-    ${shot || `<h3>${step.title}</h3>`}
+  tourFilm(step);
+  card.innerHTML = `<div class="tour-top"><span class="tour-count">${i + 1} / ${total}</span><div class="tour-bar"><i style="width:${Math.round(((i + 1) / total) * 100)}%"></i></div>${narrBtn('icon')}<button class="tour-skip" data-act="${finish ? 'tour-done' : 'tour-skip'}">${finish ? 'Close' : `Skip tour ${icon('x')}`}</button></div>
+    <h3>${step.title}</h3>
     <p>${text}</p>
     ${tryLine}
     <div class="tour-nav">${finish
     ? `<button class="btn" data-act="tour-back">Back</button><button class="btn primary" data-act="tour-play">${icon('cpu')} Play practice</button>`
     : `${first ? '<span></span>' : '<button class="btn" data-act="tour-back">Back</button>'}<button class="btn ${tr ? '' : 'primary'}" data-act="tour-next" id="tour-next">${tr ? 'Skip this' : 'Next'}</button>`}</div>`;
+}
+
+// A video scene: the clips fill the screen (they're phone-shaped), one after another, looping.
+const filmOf = (step) => (step && step.film && step.film.length ? step.film : null);
+function tourFilm(step) {
+  const host = $('tour');
+  if (!host) return;
+  const list = filmOf(step);
+  host.classList.toggle('film', !!list);
+  let el = $('tour-film');
+  const key = list ? list.join(',') : '';
+  if (el && el.dataset.key === key) return;
+  if (el) el.remove();
+  if (!list) return;
+  el = document.createElement('div');
+  el.id = 'tour-film';
+  el.className = 'tour-film';
+  el.dataset.key = key;
+  const src = (name, ext) => `${clipBase()}${name}.${ext}`;
+  if (clipsOk()) {
+    el.innerHTML = `<video src="${src(list[0], 'mp4')}" poster="${src(list[0], 'webp')}" autoplay muted playsinline ${list.length === 1 ? 'loop' : ''} preload="auto" disablepictureinpicture aria-hidden="true"></video>`;
+    const v = el.querySelector('video');
+    v.muted = true;
+    let k = 0;
+    v.addEventListener('canplay', () => v.classList.add('in'));
+    v.addEventListener('ended', () => { k = (k + 1) % list.length; v.src = src(list[k], 'mp4'); v.play().catch(() => {}); });
+  } else {
+    el.innerHTML = `<img class="in" src="${src(list[0], 'webp')}" alt="">`;
+  }
+  host.insertBefore(el, $('tour-card'));
 }
 
 // A try-it step: once the player's move lands (and the dice have finished), say well done and move on.
@@ -3465,7 +3562,11 @@ function tourWatch(i) {
   const host = document.getElementById('tour');
   if (host) host.classList.remove('live');
   sfx.bonus && sfx.bonus(1);
-  TOUR.timers.push(setTimeout(() => { if (TOUR.on && TOUR.i === i) tourGo(i + 1); }, 2600));
+  // the narrator says it too; the walkthrough moves on once he's finished
+  const go = (ms) => TOUR.timers.push(setTimeout(() => { if (TOUR.on && TOUR.i === i) tourGo(i + 1); }, Math.max(2600, ms + 700)));
+  if (!narratorOn()) { go(0); return; }
+  TOUR.said++;
+  speak('walk', walkOkName(step)).then((ms) => go(ms || 0));
 }
 
 // Where the card goes: on whichever side of the highlighted part has room for it, so the
@@ -3495,6 +3596,13 @@ function tourLayout() {
   const tuck = () => extras.forEach((el) => el.classList.add('tour-tuck'));
   reserve(0, 0);
   document.querySelectorAll('.tour-tuck').forEach((el) => el.classList.remove('tour-tuck'));
+  if (filmOf(step)) {
+    spot.classList.add('none');
+    card.className = 'tour-card film';
+    const block = document.querySelector('#tour .tour-block');
+    if (block) block.style.clipPath = '';
+    return;
+  }
   let r = find();
   if (!r) {
     spot.classList.add('none');
@@ -3547,7 +3655,14 @@ function tourLayout() {
 function tourSay(step) {
   const n = ++TOUR.said;
   stopSpeech();
-  speak('tour', step.id).then(() => { if (!TOUR.on || TOUR.said !== n) stopSpeech(); });
+  if (!narratorOn()) return;
+  // fetch this step's line and the next one's, not the whole walkthrough at once (phone data)
+  const next = TOUR_STEPS[TOUR_STEPS.indexOf(step) + 1];
+  preload([step, next].filter(Boolean).flatMap((st) => [['walk', walkName(st, TOUR.data)], ...(st.try ? [['walk', walkOkName(st)]] : [])]));
+  speak('walk', walkName(step, TOUR.data)).then((ms) => {
+    if (!TOUR.on || TOUR.said !== n) { stopSpeech(); return; }
+    if (!ms && audio().sfx) document.addEventListener('pointerdown', () => setTimeout(() => { if (TOUR.on && TOUR.said === n) tourSay(step); }, 150), { once: true });
+  });
 }
 
 function endTour(then = null) {

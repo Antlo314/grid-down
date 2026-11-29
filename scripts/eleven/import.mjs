@@ -4,6 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { walkLines, rulesLines } from '../../public/js/ui/narration.js';
+import { listRules } from '../../public/js/shared/rules/index.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const fromArg = process.argv.indexOf('--from');
@@ -23,8 +25,8 @@ const MAP = [
   ...['intro_city', 'intro_blackout', 'intro_survivors', 'intro_raiders', 'intro_power_up', 'logo_slam']
     .map((n) => [`cine/${n}`, `intro/${n.replace('intro_', '')}`, 'bed']),
   ...[1, 2, 3, 4, 5].map((k) => [`intro/vo-${k}-${['city', 'blackout', 'survivors', 'raiders', 'grid'][k - 1]}`, `intro/vo-${k}`, 'voice']),
-  ...['goal', 'board', 'hand', 'order', 'layout', 'setup-1', 'setup-2', 'roll', 'production', 'raid', 'discard', 'trade', 'build', 'cards', 'bonus', 'end', 'done']
-    .map((n) => [`tour/${n}`, `tour/${n}`, 'voice']),
+  // the narrator reading the walkthrough and How to play (public/js/ui/narration.js)
+  ...[...walkLines(), ...rulesLines(listRules())].map(([n]) => [n, n, 'voice']),
   ...['order', 'layout', 'setup-camp', 'setup-route', 'roll', 'build', 'trade', 'end', 'raiders', 'steal', 'discard']
     .map((n) => [`hints/${n}`, `hints/${n}`, 'voice']),
   ['music/menu_theme', 'music/menu_theme', 'loop'],
@@ -48,7 +50,7 @@ const TRIM_START = 'silenceremove=start_periods=1:start_threshold=-50dB:start_si
 const TRIM_BOTH = `${TRIM_START},areverse,${TRIM_START},areverse`;
 const TARGET = { sfx: -19, bed: -21, voice: -18 };
 
-// --only <prefix> imports just those files (e.g. --only tour/), leaving the rest as they are.
+// --only <prefix> imports just those files (e.g. --only walk/), leaving the rest as they are.
 const onlyArg = process.argv.indexOf('--only');
 const ONLY = onlyArg > 0 ? process.argv[onlyArg + 1] : '';
 for (const [src, dst, kind] of MAP.filter(([, d]) => d.startsWith(ONLY))) {
