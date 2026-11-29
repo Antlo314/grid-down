@@ -10,9 +10,11 @@
 //   const r = act(s, playerId, { type: 'ROLL' })   // { ok, state, events } or { ok:false, error }
 //   actors(s)            → player indexes the game is waiting on
 //   viewFor(s, playerId) → what that player may see (other hands hidden)
+// opts.mode = 'nightshift' plays the Night Shift mode on the same board (./nightshift.js).
 
 import { PLAYER_COLORS, buildTopology, cleanAvatar } from './board.js';
 import { getRules } from './rules/index.js';
+import * as NS from './nightshift.js';
 
 export const STATE_VERSION = 4;
 
@@ -57,12 +59,15 @@ export function createGame(seats, opts = {}) {
   if (seats.length < R.players.min || seats.length > R.players.max) {
     throw new Error(`${R.name} needs ${R.players.min}-${R.players.max} players`);
   }
+  if (opts.mode && opts.mode !== NS.MODE) throw new Error(`Unknown mode: ${opts.mode}`);
+  if (opts.mode && seats.length < NS.MIN_PLAYERS) throw new Error(`Night Shift needs at least ${NS.MIN_PLAYERS} players`);
   const T = buildTopology(R.board, R.ports.length);
   if (R.zoneCount !== T.hexes.length) throw new Error(`${R.id}: ${R.zoneCount} zones for ${T.hexes.length} hexes`);
   if (R.numbers.length !== R.numberedCount) throw new Error(`${R.id}: ${R.numbers.length} numbers for ${R.numberedCount} zones`);
   const s = {
     v: STATE_VERSION,
     rules: R.id,
+    mode: opts.mode || null,
     status: 'playing',
     phase: 'setup',
     rng: (opts.seed ?? Math.floor(Math.random() * 2 ** 32)) >>> 0,
@@ -129,6 +134,7 @@ export function createGame(seats, opts = {}) {
     s.turn = 0;
     log(s, 'The grid is down. Every crew rolls a die: the highest lays out the city and places first.');
   }
+  if (s.mode) NS.init(s, api(s));
   if (R.hooks.afterSetup) R.hooks.afterSetup(s, api(s));
   return s;
 }
@@ -415,6 +421,7 @@ function produce(s, sum, ev) {
     for (const v of T.hexes[h].v) {
       const b = s.verts[v];
       if (!b) continue;
+      if (s.mode && NS.isOut(s, b.p)) continue; // cut off the grid: their camps go quiet
       let n = levelYield(R, b.lvl);
       if (R.hooks.yieldOf) n = R.hooks.yieldOf(s, h, b, n);
       owed[b.p][t.res] += n;
@@ -886,11 +893,14 @@ const HANDLERS = {
     s.trade = null;
     s.tradesThisTurn = 0;
     s.turnActs = 0;
-    s.turn = (s.turn + 1) % s.players.length;
-    if (s.turn === (s.first || 0)) s.round++;
-    s.phase = 'roll';
-    log(s, `${nm(s, s.turn)}'s turn.`);
-    ev.push({ t: 'turn', p: s.turn });
+    if (s.mode) NS.nextTurn(s, ev, api(s));
+    else {
+      s.turn = (s.turn + 1) % s.players.length;
+      if (s.turn === (s.first || 0)) s.round++;
+      s.phase = 'roll';
+      log(s, `${nm(s, s.turn)}'s turn.`);
+      ev.push({ t: 'turn', p: s.turn });
+    }
     if (R.hooks.afterTurn) R.hooks.afterTurn(s, i, ev, api(s));
   },
 };
@@ -909,7 +919,7 @@ function swap(s, a, b, give, want) {
 }
 
 function checkWin(s, ev) {
-  if (s.status !== 'playing' || s.phase === 'setup') return;
+  if (s.status !== 'playing' || s.phase === 'setup' || s.mode) return; // Night Shift has its own (nightshift.js)
   const i = s.turn;
   if (pointsOf(s, i) >= s.winPoints) {
     s.status = 'over';
@@ -929,7 +939,9 @@ export function act(state, pid, move) {
   const R = rulesOf(state);
   const type = move && typeof move.type === 'string' ? move.type : '';
   const own = Object.prototype.hasOwnProperty;
-  const custom = R.hooks.moves && own.call(R.hooks.moves, type) ? R.hooks.moves[type] : null;
+  if (state.mode && NS.isOut(state, i)) return { ok: false, error: "You're off the grid. Watch how it ends." };
+  const modeMove = state.mode && own.call(NS.moves, type) ? NS.moves[type] : null;
+  const custom = modeMove || (R.hooks.moves && own.call(R.hooks.moves, type) ? R.hooks.moves[type] : null);
   const handler = custom || (own.call(HANDLERS, type) ? HANDLERS[type] : null);
   if (!handler) return { ok: false, error: 'Unknown move' };
   const s = clone(state);
@@ -938,6 +950,7 @@ export function act(state, pid, move) {
     if (custom) custom(s, i, move, ev, api(s));
     else handler(s, i, move, ev);
     if (R.hooks.afterAction) R.hooks.afterAction(s, i, move, ev, api(s));
+    if (s.mode) NS.afterAction(s);
   } catch (err) {
     if (err instanceof Oops) return { ok: false, error: err.message };
     throw err;
@@ -978,6 +991,7 @@ function tally(s, ev) {
 export function actors(s) {
   if (!s || s.status !== 'playing') return [];
   if (s.phase === 'discard' && s.discard) return Object.keys(s.discard).map(Number);
+  if (s.mode) { const a = NS.actors(s); if (a) return a; }
   const out = [s.turn];
   if (s.trade) {
     s.players.forEach((_, j) => {
@@ -1013,6 +1027,7 @@ export function viewFor(s, pid) {
     if (e.t === 'buy' && me !== e.p) { const { card, ...rest } = e; return rest; }
     return e;
   });
+  if (s.mode) NS.view(s, v, me);
   return v;
 }
 
