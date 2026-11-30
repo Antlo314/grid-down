@@ -29,6 +29,7 @@ import {
   nsOn, nsPhase, nsOutMe, nsStrip, nsStatus, nsActions, feedBtn, nsNightSheet, nsDawnSheet, nsVoteSheet,
   nsFeedSheet, nsRoleSheet, nsOverHead, nsWon, nsRulesHTML, nightLevel, nsWaitingOnMe,
 } from './ui/nightshift.js';
+import { howtoSheet, howtoCount } from './ui/howto.js';
 import { MIN_PLAYERS as NS_MIN, ROLE_NAMES } from './shared/nightshift.js';
 
 const app = $('app');
@@ -1496,7 +1497,7 @@ function renderRollZone(v) {
   if (!r) return;
   const s = sess();
   const phase = v.status === 'playing' && myTurn(v) ? v.phase : null;
-  const ready = phase === 'order' || (phase === 'roll' && !G.mode && !(G.sheet && G.sheet.type !== 'over'));
+  const ready = (phase === 'order' && !(G.sheet && G.sheet.type === 'howto')) || (phase === 'roll' && !G.mode && !(G.sheet && G.sheet.type !== 'over'));
   // the walkthrough's board only rolls on a try-it step
   const tourHolds = TOUR.on ? !tryOf(TOUR_STEPS[TOUR.i]) || TOUR.tried : !!(s && s.tutorial);
   const mine = ready && !SHOW.busy && !G.coverFor && !G.rollThrown && !tourHolds;
@@ -1916,6 +1917,13 @@ function autoSheet(v) {
     if (G.sheet && ['offer', 'discard', 'steal', 'market', 'plenty'].includes(G.sheet.type)) G.sheet = null;
     return;
   }
+  // Every new game opens with "How it works" (a few pages of text, Skip on each).
+  if (!G.howtoDone && ['order', 'layout', 'setup'].includes(v.phase)) {
+    G.howtoDone = true;
+    const s = sess();
+    if (!TOUR.on && !(s && (s.tutorial || s.tour))) { G.sheet = { type: 'howto', i: 0 }; return; }
+  }
+  if (type === 'howto' && ['order', 'layout', 'setup'].includes(v.phase)) return; // later, a trade or a raid takes the panel
   if (v.phase === 'discard' && v.discard && v.discard[me] !== undefined) {
     if (type !== 'discard') { G.sheet = { type: 'discard' }; G.discard = emptyHand(R); }
     return;
@@ -3040,7 +3048,7 @@ function renderSheet(v, force = false) {
     case 'market': body = sheetMarket(v); break;
     case 'log': body = sheetLog(v); break;
     case 'menu': body = sheetMenu(v); break;
-    case 'rules': body = `<h2>How to play</h2>${nsOn(v) ? nsRulesHTML(v) : ''}${sess() && sess().kind === 'local' && !nsOn(v) ? tourButton() : ''}${rulesHTML()}`; break;
+    case 'rules': body = `<h2>How to play</h2><button class="btn ht-open" data-act="howto-open">${icon('info')} Quick walkthrough</button>${nsOn(v) ? nsRulesHTML(v) : ''}${sess() && sess().kind === 'local' && !nsOn(v) ? tourButton() : ''}${rulesHTML()}`; break;
     case 'end': body = sheetEnd(v); break;
     case 'over': body = sheetOver(v); break;
     case 'ns-night': body = nsNightSheet(v, G.ns, faceHTML); break;
@@ -3048,6 +3056,7 @@ function renderSheet(v, force = false) {
     case 'ns-vote': body = nsVoteSheet(v, G.ns, faceHTML); break;
     case 'ns-feed': body = nsFeedSheet(v, G.ns.feed, R, (r, n) => rchip(r, n)); break;
     case 'ns-role': body = nsRoleSheet(v); break;
+    case 'howto': body = howtoSheet(v, R, sh.i); break;
     default: body = '';
   }
   // Keep the chat box (and what's typed in it) when the log refreshes.
@@ -3865,9 +3874,12 @@ function openDeck() {
   sfx.shuffle();
 }
 
+function scrollSheetTop() { const el = document.querySelector('#g-sheet .sheet'); if (el) el.scrollTop = 0; }
+
 function closeSheet() {
+  const was = G.sheet && G.sheet.type;
   G.sheet = null;
-  renderSheet(view());
+  if (was === 'howto' && S.screen === 'game') paint(); else renderSheet(view());
 }
 
 const ACTIONS = {
@@ -4096,6 +4108,10 @@ const ACTIONS = {
     paint();
   },
   'close-sheet': () => closeSheet(),
+  'howto-open': () => openSheet('howto', { i: 0 }),
+  'howto-next': () => { const v = view(); G.sheet = { type: 'howto', i: Math.min((G.sheet && G.sheet.i || 0) + 1, howtoCount(v, R) - 1) }; renderSheet(v, true); scrollSheetTop(); },
+  'howto-back': () => { G.sheet = { type: 'howto', i: Math.max((G.sheet && G.sheet.i || 0) - 1, 0) }; renderSheet(view(), true); scrollSheetTop(); },
+  'howto-skip': () => closeSheet(),
   'trade-tab': (el) => { G.tradeTab = el.dataset.tab; renderSheet(view(), true); },
   // "What are you trading for?": fill in the trade from what that build still needs
   'trade-goal': (el) => {
@@ -4367,7 +4383,7 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['autoend-toggle', 'bigboard', 'narrator-toggle', 'rules-say', 'menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
+const FREE_ACTS = new Set(['howto-open', 'howto-next', 'howto-back', 'howto-skip', 'autoend-toggle', 'bigboard', 'narrator-toggle', 'rules-say', 'menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
 
 // ---- playtime (the admin's Stats): a signed-in player with the game open and in use counts a
 // minute played, once a minute. A hidden tab never counts, and neither does a game left open

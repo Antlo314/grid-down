@@ -965,6 +965,25 @@ footer { text-align: center; color: #b7c0cc; font-size: 12px; letter-spacing: .0
 
 .actions .btn.act { padding: 0 12px; border-image-width: 0 20px; }
 .actions .btn.act span { white-space: normal; text-align: center; line-height: 1.05; }
+.actions .btn.act { min-width: 0; }
+/* five buttons (Night Shift adds Feed): slimmer plates so they all fit on a phone */
+.actions:has(> .btn.act:nth-of-type(5)) { gap: 3px; }
+.actions:has(> .btn.act:nth-of-type(5)) .btn.act { padding: 0 5px; border-image-width: 0 12px; font-size: 11px; }
+.actions:has(> .btn.act:nth-of-type(5)) .btn.act .ic { width: 20px; height: 20px; }
+/* How it works */
+.howto .ht-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; padding-right: 40px; }
+.howto .ht-tag { font-size: 11px; font-weight: 800; letter-spacing: .12em; color: var(--amber); }
+.howto .ht-n { font-size: 12px; color: var(--muted); font-weight: 700; }
+.howto h2 { margin: 4px 0 8px; }
+.howto .ht-body p { margin: 8px 0; font-size: 15.5px; line-height: 1.45; color: #dfe4ec; }
+.howto .ht-body b { color: #fff; }
+.howto .ht-body .ic { width: 17px; height: 17px; vertical-align: -3px; }
+.howto .ht-role { padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(120, 150, 255, .4); background: rgba(90, 120, 255, .1); }
+.howto .ht-role.looter { border-color: rgba(255, 59, 59, .5); background: rgba(255, 59, 59, .12); }
+.howto .ht-dots { display: flex; justify-content: center; gap: 6px; margin: 14px 0 4px; }
+.howto .ht-dots i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, .2); }
+.howto .ht-dots i.on { background: var(--amber); }
+.btn.ht-open { width: 100%; margin: 0 0 10px; }
 
 /* round tool buttons on the board */
 .board-tools .iconbtn { background: url(../assets/ui/btn-round.webp) center / contain no-repeat; border: 0; border-radius: 50%; width: 44px; height: 44px; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .5)); }

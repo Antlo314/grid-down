@@ -1,0 +1,76 @@
+// "How it works": a short text walkthrough that pops up at the start of every game
+// (Classic or Night Shift), a page at a time, with Skip on every page. Plain HTML
+// builders; main.js opens it (autoSheet) and turns the pages.
+
+import { icon } from './icons.js';
+import { esc } from './dom.js';
+
+// Pages for this game: [title, html]. R is the game's rules pack.
+export function howtoPages(v, R) {
+  const camp = esc(R.pieces.camp.name);
+  const strong = esc(R.pieces.stronghold.name);
+  const route = esc(R.pieces.route.name);
+  const goal = v.winPoints || R.winPoints || 10;
+  const limit = (R.config && R.config.raidLimit) || 7;
+  const yourTurn = ['Your turn', `<p><b>Roll the dice.</b> Every zone with that number pays a card to each ${camp} touching it (a ${strong} gets 2).</p>
+    <p>Then use the buttons at the bottom: <b>Build</b> (more routes and camps), <b>Trade</b> (swap with crews, or 4 for 1 with the supply; the 3:1 and 2:1 signs on the edge get you better deals) and <b>Cards</b>.</p>
+    <p>Your turn ends by itself after a short wait, or tap <b>End turn</b>.</p>`];
+  const raiders = ['Roll a 7: RAID', `<p>Nobody gets paid. Anyone holding more than ${limit} cards drops half.</p>
+    <p>The roller moves the <b>Raiders</b> onto a zone (it stops paying) and takes a card from a crew camped there.</p>`];
+
+  if (v.mode === 'nightshift' && v.ns) {
+    const ns = v.ns;
+    const role = ns.roles && v.me >= 0 ? ns.roles[v.me] : null;
+    const roleLine = role === 'looter'
+      ? '<p class="ht-role looter">You are a <b>LOOTER</b>. Keep it secret.</p>'
+      : role === 'watch' ? '<p class="ht-role">You are the <b>NIGHT WATCH</b>, a crew who sees more at night.</p>'
+        : role ? '<p class="ht-role">You are a <b>CREW</b>.</p>' : '';
+    return [
+      ['Night Shift', `<p>Same city, same building and trading. But <b>${ns.roles && ns.roles.filter((r) => r === 'looter').length > 1 ? 'two crews are' : 'one crew is'} secretly a Looter</b>, out to keep the city dark.</p>
+        ${roleLine}
+        <p>Tap your role at the top any time to see it again, plus what you saw at night.</p>`],
+      ['Getting set up', `<p>Everyone rolls to see who goes first. Then each crew places <b>2 ${camp}s</b>, each with a <b>${route}</b>.</p>`],
+      yourTurn,
+      ['Feed the generator', `<p>On your turn, tap <b>Feed</b> to put supplies into the City Generator. Each one adds 1 Power (Power cells add 2).</p>
+        <p>At <b>${ns.target}</b> the lights come on and the crews win. Everyone sees how much each crew feeds.</p>`],
+      ['When night falls', `<p>After everyone's turn, night falls. Everyone picks a move in secret:</p>
+        <p><b>Guard</b> a camp or the generator (stops a raid there) · <b>Patrol</b> someone (see if they leave home) · <b>Rest</b> (+1 supply).</p>
+        <p>Looters can also <b>Raid</b> a camp (takes 2 supplies) or <b>Sabotage</b> the generator.</p>`],
+      ['Dawn and the vote', `<p>At dawn, say what you saw, or say nothing. <b>Anyone can lie.</b> Talk it over in chat or on the mic.</p>
+        <p>Then vote someone off the grid, or skip. Most votes (more than the skips, no tie) is cut off and their role is shown.</p>`],
+      ['How to win', `<p><b>Crews:</b> fill the generator, or cut off every Looter.</p>
+        <p><b>Looters:</b> match the crews in number, or keep the city dark until night ${ns.nights} ends.</p>`],
+    ];
+  }
+
+  return [
+    ['The goal', `<p>A solar storm took out the power. <b>First crew to ${goal} points</b> gets the grid back on.</p>
+      <p>Points: each ${camp} is 1, each ${strong} is 2. ${esc(R.bonuses.longest.name)} and ${esc(R.bonuses.army.name)} are worth 2 more, and some cards are secret points.</p>`],
+    ['Getting set up', `<p>Everyone rolls to see who goes first. Then each crew places <b>2 ${camp}s</b>, each with a <b>${route}</b>.</p>
+      <p>Pick spots touching zones with good numbers (6 and 8 come up most) and different supplies.</p>`],
+    yourTurn,
+    raiders,
+    ['Any time', `<p>Tap <b>${icon('info')}</b> at the top for the full rules, and the chat bubble to talk with the table.</p>
+      <p>That's it. Good luck out there.</p>`],
+  ];
+}
+
+// The sheet for page i.
+export function howtoSheet(v, R, i) {
+  const pages = howtoPages(v, R);
+  const k = Math.max(0, Math.min(i || 0, pages.length - 1));
+  const [title, body] = pages[k];
+  const last = k === pages.length - 1;
+  return `<div class="howto">
+      <div class="ht-top"><span class="ht-tag">HOW IT WORKS${v.mode === 'nightshift' ? ' · NIGHT SHIFT' : ''}</span><span class="ht-n">${k + 1} / ${pages.length}</span></div>
+      <h2>${title}</h2>
+      <div class="ht-body">${body}</div>
+      <div class="ht-dots">${pages.map((_, j) => `<i class="${j === k ? 'on' : ''}"></i>`).join('')}</div>
+    </div>
+    <div class="row2">
+      ${last ? (k > 0 ? '<button class="btn" data-act="howto-back">Back</button>' : '') : '<button class="btn" data-act="howto-skip">Skip</button>'}
+      <button class="btn primary" data-act="${last ? 'howto-skip' : 'howto-next'}">${last ? "Let's play" : 'Next'}</button>
+    </div>`;
+}
+
+export const howtoCount = (v, R) => howtoPages(v, R).length;
