@@ -25,10 +25,11 @@ export function clearSaved() {
 }
 
 export class LocalGame {
-  constructor({ seats, hotseat = false, rules = 'base', winPoints = 10, saved = null }) {
+  constructor({ seats, hotseat = false, rules = 'base', winPoints = 10, mode = null, saved = null }) {
     this.kind = 'local';
     this.hotseat = saved ? !!saved.hotseat : hotseat;
-    this.state = saved ? saved.state : createGame(seats, { hotseat: this.hotseat, rules, winPoints });
+    // Night Shift has secrets, so it's practice only (never pass & play on one screen).
+    this.state = saved ? saved.state : createGame(seats, { hotseat: this.hotseat, rules, winPoints, mode: this.hotseat ? undefined : mode || undefined });
     this.viewer = (saved && saved.viewer) || this.nextHuman() || this.state.players.find((p) => !p.isBot).id;
     this.listeners = new Set();
     this.timer = null;
@@ -101,7 +102,7 @@ export class LocalGame {
 
   rematch() {
     const seats = this.state.players.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot }));
-    return new LocalGame({ seats: shuffleSeats(seats), hotseat: this.hotseat, rules: this.state.rules });
+    return new LocalGame({ seats: shuffleSeats(seats), hotseat: this.hotseat, rules: this.state.rules, winPoints: this.state.winPoints, mode: this.state.mode });
   }
 
   leave() {
@@ -128,5 +129,8 @@ function botDelay(s, move, shown = false) {
   if (s.phase === 'layout') think = 900;
   if (move.type === 'ROLL' || move.type === 'ROLL_ORDER') think += 150;
   if (move.type === 'ACCEPT' || move.type === 'DECLINE') think = 1100;
+  if (move.type === 'NIGHT' || move.type === 'VOTE') think = 700;
+  if (move.type === 'TALK') think = 1300; // long enough to read what each one says
+  if (move.type === 'FEED') think = 900;
   return think + (shown ? 0 : animMs(s.ev));
 }

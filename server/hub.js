@@ -14,6 +14,7 @@ import { botAction, timeoutMove } from '../public/js/shared/bot.js';
 import { animMs } from '../public/js/shared/pace.js';
 import { PLAYER_COLORS, BOT_NAMES, cleanAvatar } from '../public/js/shared/board.js';
 import { getRules, hasRules, cleanLength } from '../public/js/shared/rules/index.js';
+import { MODE as NIGHT_SHIFT, MIN_PLAYERS as NS_MIN } from '../public/js/shared/nightshift.js';
 
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -25,6 +26,8 @@ export function createHub(opts = {}) {
   const turnMs = (opts.turnSeconds ?? 120) * 1000;
   const answerMs = (opts.answerSeconds ?? 40) * 1000;
   const thinkMs = opts.thinkMs ?? 900;
+  // Night Shift: everyone acts at once, against one clock per phase.
+  const phaseMs = { dusk: 30000, dawn: 60000, vote: 30000, ...(opts.phaseMs || {}) };
   const awayMs = opts.awayMs ?? 3000;
   const closeAfterMs = opts.closeAfterMs ?? 10 * 60 * 1000;
   const lobbyGraceMs = opts.lobbyGraceMs ?? 15000;
@@ -66,12 +69,14 @@ export function createHub(opts = {}) {
   }
 
   const pickable = (id) => typeof id === 'string' && hasRules(id) && !getRules(id).hidden;
+  const cleanMode = (m) => (m === NIGHT_SHIFT ? NIGHT_SHIFT : null);
   const rulesFor = (room) => getRules(room.rules);
 
   function roomView(room) {
     return {
       code: room.code,
       rules: room.rules,
+      mode: room.mode || null,
       winPoints: room.winPoints || 10,
       hostId: room.hostId,
       status: room.state ? room.state.status : 'lobby',
@@ -124,6 +129,7 @@ export function createHub(opts = {}) {
       out.push({
         code: room.code,
         rules: room.rules,
+        mode: room.mode || null,
         winPoints: room.winPoints || 10,
         host: host ? host.name : people[0].name,
         names: room.players.map((p) => p.name).slice(0, 6),
@@ -230,6 +236,12 @@ export function createHub(opts = {}) {
     const extra = animMs(s.ev);
     const deadlines = {};
     let best = null;
+    // A Night Shift phase has one clock for everybody, set when the phase starts.
+    const together = !!(s.mode && phaseMs[s.phase]);
+    if (together) {
+      const key = `${s.ns.night}:${s.phase}`;
+      if (room.phaseKey !== key) { room.phaseKey = key; room.phaseEnd = t + phaseMs[s.phase] + extra; }
+    }
     for (const j of actors(s)) {
       const pid = s.players[j].id;
       const seat = room.players.find((p) => p.id === pid);
@@ -241,7 +253,7 @@ export function createHub(opts = {}) {
         delay = (seat && seat.isBot ? thinkMs : awayMs) + extra;
       } else {
         const answering = s.phase === 'discard' || (s.trade && j !== s.turn);
-        delay = (answering ? answerMs : turnMs) + extra;
+        delay = together ? Math.max(0, room.phaseEnd - t) : (answering ? answerMs : turnMs) + extra;
         deadlines[pid] = t + delay;
       }
       if (!best || delay < best.delay) best = { delay, pid, move };
@@ -399,7 +411,7 @@ export function createHub(opts = {}) {
       if (rooms.size >= maxRooms) return reply(connId, m.rid, { ok: false, error: 'Too many rooms open right now. Try again in a bit.' });
       leaveRoom(connId);
       const code = makeCode();
-      const room = { code, rules: pickable(m.rules) ? m.rules : 'base', hostId: null, players: [], state: null, timer: null, deadlines: null, createdAt: now(), open: m.open !== false, watchers: new Set(), winPoints: cleanLength(m.winPoints) };
+      const room = { code, rules: pickable(m.rules) ? m.rules : 'base', mode: cleanMode(m.mode), hostId: null, players: [], state: null, timer: null, deadlines: null, createdAt: now(), open: m.open !== false, watchers: new Set(), winPoints: cleanLength(m.winPoints) };
       rooms.set(code, room);
       log(`room ${code} opened`);
       joinRoom(connId, room, m.name, m.pid, m.rid, m.avatar);
@@ -499,6 +511,15 @@ export function createHub(opts = {}) {
       broadcastRoom(room);
     },
 
+    // Classic, or Night Shift (secret Looters, nights and votes; 4+ crews).
+    setMode(connId, m) {
+      const room = hostRoom(connId);
+      if (!room || room.state) return reply(connId, m.rid, { ok: false, error: 'Only the host can pick the game, before it starts' });
+      room.mode = cleanMode(m.mode);
+      reply(connId, m.rid, { ok: true });
+      broadcastRoom(room);
+    },
+
     setLength(connId, m) {
       const room = hostRoom(connId);
       if (!room || room.state) return reply(connId, m.rid, { ok: false, error: 'Only the host can pick the game length, before the game' });
@@ -530,15 +551,17 @@ export function createHub(opts = {}) {
       const R = rulesFor(room);
       if (room.players.length < R.players.min) return reply(connId, m.rid, { ok: false, error: `${R.name} needs at least ${R.players.min} crews` });
       if (room.players.length > R.players.max) return reply(connId, m.rid, { ok: false, error: `${R.name} fits ${R.players.max} crews at most` });
+      if (room.mode && room.players.length < NS_MIN) return reply(connId, m.rid, { ok: false, error: `Night Shift needs at least ${NS_MIN} crews. Add CPUs or wait for people.` });
       // random seating = random turn order
       const order = room.players.slice();
       for (let i = order.length - 1; i > 0; i--) {
         const j = crypto.randomInt(i + 1);
         [order[i], order[j]] = [order[j], order[i]];
       }
-      room.state = createGame(order.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar })), { rules: room.rules, winPoints: room.winPoints || 10, seed: crypto.randomInt(2 ** 31) });
+      room.state = createGame(order.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar })), { rules: room.rules, mode: room.mode || undefined, winPoints: room.winPoints || 10, seed: crypto.randomInt(2 ** 31) });
       room.startedAt = now();
-      log(`game started in ${room.code}: ${R.id}, ${room.players.length} crews (${room.players.filter((p) => p.isBot).length} CPU)`);
+      room.phaseKey = null;
+      log(`game started in ${room.code}: ${R.id}${room.mode ? ' night shift' : ''}, ${room.players.length} crews (${room.players.filter((p) => p.isBot).length} CPU)`);
       reply(connId, m.rid, { ok: true });
       broadcastRoom(room);
       schedule(room);
@@ -765,7 +788,7 @@ export function createHub(opts = {}) {
         return { conn: id, name: m.name, profile: (c && c.profile) || null, voice: !!m.voice, muted: !!nameOf(c).muted, sup: !!nameOf(c).supporter };
       }),
       rooms: [...rooms.values()].map((r) => ({
-        code: r.code, open: r.open !== false, rules: r.rules,
+        code: r.code, open: r.open !== false, rules: r.rules, mode: r.mode || null,
         status: !r.state ? 'waiting' : r.state.status === 'playing' ? 'playing' : 'over',
         round: r.state ? r.state.round : 0, watchers: r.watchers ? r.watchers.size : 0,
         players: r.players.map((p) => ({

@@ -393,7 +393,9 @@ class Board3D {
     scene.environmentIntensity = 0.2;
     pmrem.dispose();
 
-    scene.add(new THREE.HemisphereLight(0xb7c8ff, 0x2b231d, 0.65));
+    const hemi = new THREE.HemisphereLight(0xb7c8ff, 0x2b231d, 0.65);
+    scene.add(hemi);
+    this.hemi = hemi;
     const moon = new THREE.DirectionalLight(0xdfe6ff, 1.9);
     moon.position.set(-5.5, 11, 7);
     moon.castShadow = true;
@@ -549,6 +551,7 @@ class Board3D {
     this.ui = ui;
     this.R = R;
     this.T = T;
+    this.setNight(ui.night || 0);
 
     const zoneNames = [...new Set(v.tiles.filter(Boolean).map((t) => zoneModel(R, t.zone)))].filter((n) => this.models[n] === undefined);
     if (zoneNames.length) {
@@ -1499,6 +1502,45 @@ class Board3D {
     }
   }
 
+  // ---------------------------------------------------------------- Night Shift's night
+
+  // 0 = day, 1 = full night: the lights drop to a cold blue and a flashlight sweeps the city.
+  setNight(level) {
+    if (level === this.nightTarget || (this.nightTarget === undefined && !level)) return;
+    this.nightFrom = this.nightLevel || 0;
+    this.nightTarget = level;
+    this.nightT0 = now();
+    if (level > 0 && !this.torch) {
+      const torch = new THREE.SpotLight(0xfff0c4, 0, 0, 0.42, 0.6, 1.2);
+      this.scene.add(torch, torch.target);
+      this.torch = torch;
+    }
+    this.invalidate();
+  }
+
+  nightTick(t) {
+    if (this.nightTarget === undefined) return false;
+    const k = Math.min(1, (t - this.nightT0) / 1400);
+    const L = this.nightFrom + (this.nightTarget - this.nightFrom) * k * k * (3 - 2 * k);
+    this.nightLevel = L;
+    this.hemi.intensity = 0.65 - 0.5 * L;
+    this.hemi.color.setHex(0xb7c8ff).lerp(NIGHT_SKY, L);
+    this.moon.intensity = 1.9 - 1.5 * L;
+    this.renderer.toneMappingExposure = 0.86 - 0.1 * L;
+    this.scene.environmentIntensity = 0.2 * (1 - 0.7 * L);
+    let sweeping = false;
+    if (this.torch) {
+      const lit = L > 0.6 ? (L - 0.6) / 0.4 : 0;
+      const r = this.boardR || 4;
+      const a = t * 0.00045;
+      this.torch.intensity = 45 * lit;
+      this.torch.position.set(Math.cos(a) * r * 1.1, 3.4, Math.sin(a) * r * 1.1);
+      this.torch.target.position.set(Math.cos(a * 1.9 + 1) * r * 0.5, 0, Math.sin(a * 1.3 + 2) * r * 0.5);
+      sweeping = lit > 0;
+    }
+    return k < 1 || sweeping;
+  }
+
   // ---------------------------------------------------------------- drawing
 
   invalidate() {
@@ -1514,11 +1556,14 @@ class Board3D {
     if (this.build) this.applyBuild(t - this.build.t0);
     this.billboards();
     const pulsing = this.pulseSpots(t);
+    const night = this.nightTick(t);
     if (this.anims.length) this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
-    if (moving || pulsing || this.anims.length || t < this.animUntil) this.invalidate();
+    if (moving || pulsing || night || this.anims.length || t < this.animUntil) this.invalidate();
   }
 }
+
+const NIGHT_SKY = new THREE.Color(0x52669e);
 
 let instance = null;
 let failed = null;

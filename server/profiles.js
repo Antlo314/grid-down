@@ -12,6 +12,7 @@
 
 import crypto from 'node:crypto';
 import { pointsOf } from '../public/js/shared/engine.js';
+import { winners as nsWinners } from '../public/js/shared/nightshift.js';
 import { gameAwards } from '../public/js/ui/awards.js';
 
 const START_RATING = 1000;
@@ -435,10 +436,13 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     if (!loaded.length) return [];
     const awards = gameAwards(state);
     const winner = state.winner;
+    // Night Shift: everyone on the winning side won; it doesn't move ratings (they're for the classic game).
+    const team = state.mode ? nsWinners(state) : null;
+    const isWin = (seat) => (team ? team.includes(seat) : seat === winner);
     const K = 32;
     const delta = new Map(loaded.map((l) => [l.p.id, 0]));
     const w = loaded.find((l) => l.seat === winner);
-    if (w && loaded.length > 1) {
+    if (w && loaded.length > 1 && !team) {
       const k = K / (loaded.length - 1);
       for (const l of loaded) {
         if (l === w) continue;
@@ -452,7 +456,7 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     const t = now();
     for (const l of loaded) {
       const p = l.p;
-      const won = l.seat === winner;
+      const won = isWin(l.seat);
       const pts = pointsOf(state, l.seat);
       const st = state.players[l.seat].stats || {};
       p.games++;
@@ -462,7 +466,7 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
       for (const a of awards) if (a.who.includes(l.seat)) p.data.awards[a.id] = (p.data.awards[a.id] || 0) + 1;
       p.data.points += pts;
       p.data.best = Math.max(p.data.best || 0, pts);
-      p.data.recent = [...(p.data.recent || []).slice(-19), { t, won, pts, n: state.players.length, rules: state.rules, to: state.winPoints, change: delta.get(p.id) }];
+      p.data.recent = [...(p.data.recent || []).slice(-19), { t, won, pts, n: state.players.length, rules: state.rules, mode: state.mode || undefined, to: state.winPoints, change: delta.get(p.id) }];
       p.seen = t;
       await store.save(p);
       out.push({ profile: p.id, seat: l.seat, won, change: delta.get(p.id), rating: p.rating, games: p.games, wins: p.wins });
@@ -470,7 +474,7 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     try {
       await store.addGame({
         ts: t, room, rules: state.rules, rounds: state.round,
-        players: state.players.map((pl, j) => ({ name: pl.name, bot: !!pl.isBot, pts: pointsOf(state, j), won: j === winner, profile: (loaded.find((l) => l.seat === j) || {}).p?.id || null })),
+        players: state.players.map((pl, j) => ({ name: pl.name, bot: !!pl.isBot, pts: pointsOf(state, j), won: isWin(j), profile: (loaded.find((l) => l.seat === j) || {}).p?.id || null })),
       });
     } catch (err) { log(`profiles: could not save game: ${err}`); }
     log(`profiles: recorded game in ${room} for ${out.length} profile(s)`);

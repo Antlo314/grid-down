@@ -262,6 +262,7 @@ export class Online {
   addBot() { return this.request({ t: 'addBot' }); }
   setRules(rules) { return this.request({ t: 'setRules', rules }); }
   setLength(points) { return this.request({ t: 'setLength', points }); }
+  setMode(mode) { return this.request({ t: 'setMode', mode }); }
   kick(id) { return this.request({ t: 'kick', id }); }
   start() { return this.request({ t: 'start' }); }
   rematch() { return this.request({ t: 'rematch' }); }

@@ -444,4 +444,55 @@ console.log('ok  idle connections get hung up');
   console.log('ok  admin: mute stops chat and voice, kick sticks to the room, block hangs up, supporter mark, close room');
 }
 
+// ---------------------------------------------------------------- Night Shift room
+{
+  const N1 = 'connNS1';
+  const N2 = 'connNS2';
+  hub.connect(N1);
+  hub.connect(N2);
+  const made2 = ask(N1, { t: 'create', name: 'Host', pid: 'player-ns-0001', mode: 'nightshift' });
+  assert.ok(made2.ok);
+  assert.equal(last(N1, 'room').room.mode, 'nightshift');
+  assert.ok(ask(N2, { t: 'join', code: made2.code, name: 'Guest', pid: 'player-ns-0002' }).ok);
+  assert.equal(ask(N2, { t: 'setMode', mode: null }).ok, false, 'only the host picks the game');
+  assert.ok(ask(N1, { t: 'setMode', mode: 'nonsense' }).ok);
+  assert.equal(last(N1, 'room').room.mode, null, 'an unknown game is classic');
+  assert.ok(ask(N1, { t: 'setMode', mode: 'nightshift' }).ok);
+  assert.ok(ask(N1, { t: 'addBot' }).ok);
+  const short = ask(N1, { t: 'start' });
+  assert.equal(short.ok, false);
+  assert.match(short.error, /at least 4/);
+  assert.ok(ask(N1, { t: 'addBot' }).ok);
+  assert.ok(ask(N1, { t: 'start' }).ok);
+  let g1 = last(N1, 'game');
+  assert.equal(g1.state.mode, 'nightshift');
+  const me1 = g1.state.me;
+  g1.state.ns.roles.forEach((r, j) => { if (j !== me1 && g1.state.ns.roles[me1] !== 'looter') assert.equal(r, null, 'a crew sees only its own role'); });
+  assert.ok(g1.state.ns.roles[me1], 'and does see its own');
+  // Nobody human moves: their timers run out, the CPUs play, and the game reaches the first night.
+  let dusk = null;
+  for (let k = 0; k < 3000 && !dusk; k++) {
+    advance(5000);
+    const g = last(N1, 'game');
+    if (g.state.phase === 'dusk') dusk = g;
+  }
+  assert.ok(dusk, 'night falls');
+  const ends = Object.values(dusk.deadlines || {});
+  assert.equal(ends.length, 2, 'both people have a clock at night');
+  assert.equal(ends[0], ends[1], 'one clock for the whole night');
+  assert.ok(ends[0] - dusk.now <= 31000, 'about 30 seconds to pick');
+  // After a CPU picks, the clock doesn't restart.
+  advance(2000);
+  const later = last(N1, 'game');
+  if (later.state.phase === 'dusk') assert.equal(Object.values(later.deadlines)[0], ends[0], 'the night clock stays put');
+  for (let k = 0; k < 2000 && last(N1, 'game').state.status === 'playing'; k++) advance(10000);
+  g1 = last(N1, 'game');
+  assert.equal(g1.state.status, 'over', 'the game finishes with nobody moving');
+  assert.ok(['crew', 'looter'].includes(g1.state.ns.won));
+  assert.ok(g1.state.ns.roles.every((r) => r), 'every role shown at the end');
+  assert.ok(ask(N1, { t: 'rematch' }).ok);
+  assert.equal(last(N1, 'room').room.mode, 'nightshift', 'a rematch is Night Shift again');
+  console.log('ok  Night Shift room: host picks it, 4+ crews, one clock per night phase, plays to the end');
+}
+
 console.log('all hub checks passed');

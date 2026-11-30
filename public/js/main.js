@@ -25,6 +25,11 @@ import {
   setPushToTalk, setVoiceDuck, setPeerVolume, togglePeerMuted, peerMix, peerHeard, voiceSnapshot,
 } from './ui/voice.js';
 import { rollDice as throwDice, flyCard, revealCard, spotlight, bump, stamp, clearFx } from './ui/fx.js';
+import {
+  nsOn, nsPhase, nsOutMe, nsStrip, nsStatus, nsActions, feedBtn, nsNightSheet, nsDawnSheet, nsVoteSheet,
+  nsFeedSheet, nsRoleSheet, nsOverHead, nsWon, nsRulesHTML, nightLevel, nsWaitingOnMe,
+} from './ui/nightshift.js';
+import { MIN_PLAYERS as NS_MIN, ROLE_NAMES } from './shared/nightshift.js';
 
 const app = $('app');
 const ONLINE_OK = serverConfigured();
@@ -37,7 +42,7 @@ const CAME_FOR_LOBBY = LOBBY_LINK;
 // Online builds ask everyone to sign in (Google, or a name + PIN) before they play.
 // S.pro: undefined while we ask the server, false if it keeps no profiles (then nobody is walled off).
 const walled = () => ONLINE_OK && S.pro !== false && !account();
-const S = { screen: null, session: null, panel: null, cpus: 2, pass: ['', ''], joining: false, map: store.get('gd.map', 'base'), len: cleanLength(store.get('gd.len', 10)) };
+const S = { screen: null, session: null, panel: null, cpus: 2, pass: ['', ''], joining: false, map: store.get('gd.map', 'base'), len: cleanLength(store.get('gd.len', 10)), mode: store.get('gd.mode', '') === 'nightshift' ? 'nightshift' : null };
 // The rules pack on screen right now (the game's, the lobby's, or the one picked on home).
 let R = getRules(S.map);
 let G = freshG();
@@ -99,6 +104,8 @@ function freshG() {
     trade: { give: emptyHand(R), want: emptyHand(R) }, tradeTab: 'supply', bankGive: null, bankGet: null,
     discard: emptyHand(R), drop: [], market: null, logTab: 'log', boardKey: '', sheetKey: '', busy: false,
     skipFree: false, overShown: false,
+    // Night Shift: what you've tapped so far in its panels, and the phase its panel last opened for
+    ns: { act: null, at: null, about: null, kind: null, vote: undefined, feed: {} }, nsKey: '', nsSeen: '',
     bannerIdent: null, bannerAnnounce: false, bannerOut: false, bannerTimer: null,
   };
 }
@@ -351,13 +358,14 @@ function renderHomePanel() {
   R = getRules(S.map);
   fitCounts();
   if (S.panel === 'practice') {
-    const lo = Math.max(1, R.players.min - 1);
+    const lo = Math.max(S.mode ? NS_MIN - 1 : 1, R.players.min - 1);
     const hi = R.players.max - 1;
     const counts = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
     body = `<h2>Practice vs CPU</h2>
       <p class="muted">You against computer crews. Good for learning the city.</p>
+      ${modePicker()}
       ${mapPicker()}
-      ${lengthPicker()}
+      ${S.mode ? '' : lengthPicker()}
       <p class="label">CPU crews</p>
       <div class="seg" style="--n:${counts.length}">${counts.map((n) => `<button class="${S.cpus === n ? 'on' : ''}" data-act="cpus" data-n="${n}">${n}</button>`).join('')}</div>
       <button class="btn primary big" data-act="start-practice">Start</button>`;
@@ -406,10 +414,16 @@ function mapPicker(act = 'map', current = S.map, enabled = true) {
   return `<p class="label">Map</p><div class="maps">${packs.map((p) => `<button class="mapbtn${p.id === current ? ' on' : ''}" data-act="${act}" data-id="${esc(p.id)}" ${enabled ? '' : 'disabled'}>${icon('map')}<span><b>${esc(p.short)}</b><small>${esc(p.blurb)}</small></span></button>`).join('')}</div>`;
 }
 
+// Classic, or Night Shift (secret Looters, nights and votes).
+function modePicker(act = 'mode', current = S.mode, enabled = true) {
+  const opt = (id, name, sub) => `<button class="${(current || null) === id ? 'on' : ''}" data-act="${act}" data-id="${id || ''}" ${enabled ? '' : 'disabled'}><b>${name}</b><small>${sub}</small></button>`;
+  return `<p class="label">Game</p><div class="seg lens ns-modes" style="--n:2">${opt(null, 'Classic', 'First to the points')}${opt('nightshift', 'Night Shift', `Find the Looters · ${NS_MIN}+ crews`)}</div>`;
+}
+
 // Keep the CPU count and the pass & play names inside what the picked map allows.
 function fitCounts() {
   const P = getRules(S.map).players;
-  S.cpus = Math.min(P.max - 1, Math.max(Math.max(1, P.min - 1), S.cpus));
+  S.cpus = Math.min(P.max - 1, Math.max(Math.max(S.mode ? NS_MIN - 1 : 1, P.min - 1), S.cpus));
   while (S.pass.length < P.min) S.pass.push('');
   if (S.pass.length > P.max) S.pass.length = P.max;
 }
@@ -1164,7 +1178,7 @@ function updateStreet() {
       : `<button class="btn" data-act="street-watch" data-code="${esc(r.code)}">${icon('zoom')} Watch</button>`;
     return `<div class="st-room">
       <div class="st-room-top"><b>${esc(r.host)}'s game</b>${state}</div>
-      <small>${esc(RR.short)} · ${esc(lengthName(r.winPoints || 10))} (${r.winPoints || 10} pts) · ${r.names.map(esc).join(', ')}${r.watchers ? ` · ${r.watchers} watching` : ''}</small>
+      <small>${esc(RR.short)} · ${r.mode ? 'Night Shift' : `${esc(lengthName(r.winPoints || 10))} (${r.winPoints || 10} pts)`} · ${r.names.map(esc).join(', ')}${r.watchers ? ` · ${r.watchers} watching` : ''}</small>
       ${btn}
     </div>`;
   }).join('') : '<p class="muted st-empty">No open games right now. Tap <b>Start a game</b> and people here can join you.</p>';
@@ -1364,16 +1378,17 @@ function renderLobby() {
     <div class="room-help">${isHost
     ? `<b>This is your room.</b> Send the link (or the 4-letter code) to friends, or wait for people from the open lobby. Pick a map, add CPU crews to fill seats, then tap <b>Start game</b>.`
     : `<b>You're in.</b> The host picks the map and starts the game when everyone's here. Tap the mic to talk with the room.`}</div>
+    ${isHost ? modePicker('room-mode', room.mode || null) : `<div class="map-now">${icon(room.mode ? 'dead' : 'crown')}<span>Game: <b>${room.mode ? 'Night Shift' : 'Classic'}</b>${room.mode ? ' · secret Looters, nights and votes' : ''}</span></div>`}
     ${isHost ? mapPicker('room-map', R.id) : `<div class="map-now">${icon('map')}<span>Map: <b>${esc(R.short)}</b> · ${esc(R.blurb)}</span></div>`}
-    ${isHost ? lengthPicker('room-len', room.winPoints || 10) : `<div class="map-now">${icon('end')}<span>Length: <b>${esc(lengthName(room.winPoints || 10))}</b> · first to ${room.winPoints || 10} points</span></div>`}
+    ${room.mode ? '' : isHost ? lengthPicker('room-len', room.winPoints || 10) : `<div class="map-now">${icon('end')}<span>Length: <b>${esc(lengthName(room.winPoints || 10))}</b> · first to ${room.winPoints || 10} points</span></div>`}
     <div class="seats">${seats.join('')}</div>
     ${isHost ? `<button class="btn ghost open-toggle" data-act="room-open" aria-pressed="${room.open !== false}">${icon(room.open !== false ? 'check' : 'x')} ${room.open !== false ? 'Listed in the open lobby (anyone can join or watch)' : 'Private: only people with the link'}</button>`
     : room.open === false ? '' : '<p class="hint">This room shows in the open lobby, so others can join or watch.</p>'}
     ${voiceSnapshot().joined ? '' : `<p class="hint">Tap the mic to talk with this room. The browser asks for the microphone only then.</p>`}
     ${isHost ? `
       <button class="btn" data-act="addbot" ${n >= max ? 'disabled' : ''}>${icon('cpu')} Add a CPU crew</button>
-      <button class="btn primary big" data-act="start" ${n < min ? 'disabled' : ''}>Start game</button>
-      <p class="hint">${n < min ? `${esc(R.short)} needs at least ${min} crews. Send the link, or add CPUs.` : `${n} of ${max} seats filled. Start when everyone's in.`}</p>`
+      <button class="btn primary big" data-act="start" ${n < (room.mode ? Math.max(min, NS_MIN) : min) ? 'disabled' : ''}>Start game</button>
+      <p class="hint">${n < (room.mode ? Math.max(min, NS_MIN) : min) ? `${room.mode ? 'Night Shift' : esc(R.short)} needs at least ${room.mode ? Math.max(min, NS_MIN) : min} crews. Send the link, or add CPUs.` : `${n} of ${max} seats filled. Start when everyone's in.`}</p>`
     : `<p class="waiting"><span class="pulse"></span>Waiting for ${esc(host ? host.name : 'the host')} to start…</p>`}
     ${voiceSnapshot().joined ? `<div class="voice-card"><h3>VOICE</h3>${voiceSettingsBlock()}</div>` : ''}
   </div>
@@ -1414,7 +1429,8 @@ function enterGame(s) {
   if (s.kind === 'online' && s.chatLog) G.chat = s.chatLog;
   const mode = s.kind === 'online' ? (s.watching ? `WATCHING ${esc(s.watching)}` : `ROOM ${esc(s.code)}`) : s.hotseat ? 'PASS &amp; PLAY' : 'PRACTICE';
   const goal = s.view().winPoints || 10;
-  const label = `${R.id === 'base' ? mode : `${mode} · ${esc(R.short.toUpperCase())}`}${goal !== 10 ? ` · FIRST TO ${goal}` : ''}`;
+  const ns = !!s.view().mode;
+  const label = `${R.id === 'base' ? mode : `${mode} · ${esc(R.short.toUpperCase())}`}${ns ? ' · NIGHT SHIFT' : goal !== 10 ? ` · FIRST TO ${goal}` : ''}`;
   app.innerHTML = `
 <main class="game${bigBoard() ? ' big-board' : ''}" id="game">
   <header class="topbar">
@@ -1424,6 +1440,7 @@ function enterGame(s) {
   </header>
   <section class="players" id="g-players"></section>
   <div class="status" id="g-status"></div>
+  <div class="ns-strip" id="g-ns" ${ns ? '' : 'hidden'}></div>
   <section class="board-wrap" id="g-boardwrap">
     <div class="board-holder" id="g-board"></div>
     <div class="board3d-holder" id="g-board3d"></div>
@@ -1542,7 +1559,7 @@ function showView(v, viewer) {
   }
   autoMode(v);
   autoSheet(v);
-  maybeAnnounce(v);
+  if (!nsAnnounce(v)) maybeAnnounce(v);
   paint(v);
 }
 
@@ -1550,6 +1567,7 @@ function paint(v = SHOW.shown || view()) {
   if (!v || S.screen !== 'game') return;
   renderPlayers(v);
   renderStatus(v);
+  renderNS(v);
   renderBanner(v);
   renderBoard(v);
   renderDice(v);
@@ -1888,7 +1906,7 @@ function autoSheet(v) {
       G.newBadges = s && !s.tour ? recordGame(v, { online: s.kind === 'online', hotseat: !!s.hotseat }) : [];
       if (G.newBadges.length) setTimeout(() => sfx.bonus(1), 1600);
       if (s && !s.tour && account()) pushBadges(badgeSummary());
-      const won = v.winner === me || (sess() && sess().hotseat) || watching();
+      const won = (nsOn(v) ? nsWon(v) : v.winner === me) || (sess() && sess().hotseat) || watching();
       playCue(won ? 'win' : 'lose');
       setTimeout(() => (won ? sfx.win() : sfx.lose()), 200);
     }
@@ -1914,6 +1932,18 @@ function autoSheet(v) {
     return;
   }
   if (type === 'offer') G.sheet = null;
+  if (nsOn(v)) {
+    // Each Night Shift phase opens its panel once (it can be closed to look at the board).
+    const want = { dusk: 'ns-night', dawn: 'ns-dawn', vote: 'ns-vote' }[v.phase] || null;
+    const key = want ? `${v.ns.night}:${v.phase}` : '';
+    if (key && key !== G.nsKey) {
+      G.nsKey = key;
+      G.ns = { act: null, at: null, about: null, kind: null, vote: undefined, feed: {} };
+      if (!v.ns.out[me]) G.sheet = { type: want };
+    }
+    if (G.sheet && /^ns-(night|dawn|vote)$/.test(G.sheet.type) && G.sheet.type !== want) G.sheet = null;
+    if (G.sheet && G.sheet.type === 'ns-feed' && !(myTurn(v) && v.phase === 'main')) G.sheet = null;
+  }
   const mainOnly = ['build', 'trade', 'end', 'deck'];
   const turnOnly = ['drop', 'market']; // a card's picks: before or after the roll
   if (G.sheet && mainOnly.includes(G.sheet.type) && !(myTurn(v) && v.phase === 'main')) G.sheet = null;
@@ -2603,8 +2633,11 @@ function statusParts(v) {
   const mine = myTurn(v);
   const you = mine ? 'YOUR TURN' : `${curName}'s turn`;
   if (v.status !== 'playing') {
+    if (nsOn(v)) return v.ns.won === 'crew' ? { head: 'THE CREWS WIN', sub: 'The lights are back on' } : { head: 'THE LOOTERS WIN', sub: 'The city stays dark' };
     return { head: nameOf(v, v.winner), sub: 'got the grid back on!' };
   }
+  const nss = nsStatus(v);
+  if (nss) return nss;
   if (G.build && G.build.numbers) return { head: 'The city is set', sub: 'The numbers go on and the Raiders move in' };
   switch (v.phase) {
     case 'order': {
@@ -2665,14 +2698,78 @@ function renderStatus(v) {
   const el = $('g-status');
   if (!el) return;
   const t = timerFor(v);
-  const mine = !(G.build && G.build.big) && v.status === 'playing' && (myTurn(v) || (v.phase === 'discard' && v.discard && v.discard[v.me] !== undefined));
+  const mine = !(G.build && G.build.big) && v.status === 'playing' && (myTurn(v) || (v.phase === 'discard' && v.discard && v.discard[v.me] !== undefined) || nsWaitingOnMe(v));
   const danger = v.phase === 'discard' || v.phase === 'raiders' || v.phase === 'steal';
+  const night = nsPhase(v) && v.status === 'playing';
   const { head } = statusParts(v);
   const sub = (myTurn(v) && autoEndSub()) || statusParts(v).sub;
-  el.className = `status${mine ? ' mine' : ''}${danger ? ' danger' : ''}`;
+  el.className = `status${mine ? ' mine' : ''}${danger ? ' danger' : ''}${night ? ' night' : ''}`;
   el.style.setProperty('--pc', colorHex(v.players[v.turn].color));
   const timer = t !== null ? `<span class="timer${t <= 15 ? ' low' : ''}">${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>` : '';
   el.innerHTML = `<i class="dot"></i><span class="st-text"><b class="st-head">${head}</b>${sub ? `<span class="st-sub">${sub}</span>` : ''}</span>${timer}`;
+}
+
+// ------------------------------------------------------------------ Night Shift bits
+
+// The strip under the status line: your role, the generator, the night count.
+function renderNS(v) {
+  const el = $('g-ns');
+  if (!el) return;
+  el.hidden = !nsOn(v);
+  if (!nsOn(v)) return;
+  const html = nsStrip(v);
+  if (G.nsStrip !== html) { G.nsStrip = html; el.innerHTML = html; }
+  el.classList.toggle('dark', v.status === 'playing' && v.phase === 'dusk');
+}
+
+// On a crew's chip: cut off (and what they were), a Looter you know, ready or not this phase.
+function nsTag(v, j) {
+  if (!nsOn(v)) return '';
+  const r = v.ns.roles[j];
+  const tags = [];
+  if (v.ns.out[j]) tags.push(`<em class="ns-t out">${r ? esc(ROLE_NAMES[r]) : 'out'}</em>`);
+  else if (r === 'looter' && (j !== v.me || v.status !== 'playing')) tags.push('<em class="ns-t looter">Looter</em>');
+  if (v.status === 'playing' && !v.ns.out[j]) {
+    const done = v.phase === 'dusk' ? v.ns.picked.includes(j) : v.phase === 'dawn' ? v.ns.ready.includes(j) : v.phase === 'vote' ? v.ns.voted.includes(j) : null;
+    if (done !== null) tags.push(`<em class="ns-t ${done ? 'done' : 'wait'}">${done ? icon('check') : '…'}</em>`);
+  }
+  return tags.join('');
+}
+
+// A banner when night falls, at dawn, and when the vote is in. True if it showed one.
+function nsAnnounce(v) {
+  if (!nsOn(v) || v.status !== 'playing' || TOUR.on) return false;
+  const phase = ['dusk', 'dawn', 'vote'].includes(v.phase) ? v.phase : 'day';
+  const key = `${v.ns.night}:${phase}`;
+  const night = phase !== 'day';
+  // No turn banners while the night plays out (each pick would cover NIGHT or DAWN).
+  if (night) G.bannerIdent = bannerIdent(v);
+  if (key === G.nsSeen) return night;
+  const first = !G.nsSeen;
+  G.nsSeen = key;
+  if (first && phase === 'day') return false; // opening the game mid-day: the usual turn banner
+  if (phase === 'dusk') {
+    announce(`NIGHT ${v.ns.night}`, 'The lights go out. Everyone picks a move in secret.', 2400);
+    sfx.blackout();
+    return true;
+  }
+  if (phase === 'dawn') {
+    const rep = v.ns.reports[v.ns.reports.length - 1];
+    const hit = !!rep && (rep.raids.some((r) => !r.blocked) || !!(rep.sabotage && !rep.sabotage.blocked));
+    const tried = !!rep && (rep.raids.length > 0 || !!rep.sabotage); // a raid a guard stopped still counts
+    announce('DAWN', tried ? 'Something happened last night…' : 'A quiet night…', 2000);
+    if (hit) sfx.raid(); else sfx.turn();
+    return true;
+  }
+  if (phase === 'vote') return true;
+  const res = v.ns.results[v.ns.results.length - 1];
+  if (!res || res.night !== v.ns.night) return false;
+  if (res.out !== null) {
+    announce(`${esc(v.players[res.out].name)} is cut off`, `They were ${res.role === 'looter' ? 'a LOOTER!' : res.role === 'watch' ? 'the Night Watch.' : 'a crew.'}`, 2600);
+    if (res.role === 'looter') sfx.bonus(); else sfx.lose();
+  } else announce('Nobody is cut off', `Day ${v.ns.night + 1}`, 2000);
+  G.bannerIdent = bannerIdent(v); // this turn's banner can sit this one out
+  return true;
 }
 
 function renderPlayers(v) {
@@ -2686,7 +2783,7 @@ function renderPlayers(v) {
   host.classList.toggle('opening', opening);
   host.innerHTML = v.players.map((p, j) => {
     const active = v.status === 'playing' && j === v.turn && !(G.build && G.build.big);
-    const won = v.status !== 'playing' && j === v.winner;
+    const won = v.status !== 'playing' && (nsOn(v) ? (v.ns.roles[j] === 'looter') === (v.ns.won === 'looter') : j === v.winner);
     let stats;
     let extra = '';
     if (opening) {
@@ -2702,8 +2799,8 @@ function renderPlayers(v) {
       const cards = Math.max(0, p.cardCount - (G.lag.cards[j] || 0));
       stats = `<div class="pstats"><b class="pts">${p.points}</b><span class="st" title="Resource cards">${icon('cards')}${hand}</span><span class="st" title="${esc(R.cardName)}s">${icon('radio')}${cards}</span>${v.longest === j ? `<span class="bonus" title="${esc(R.bonuses.longest.name)}">${icon('route')}</span>` : ''}${v.army === j ? `<span class="bonus" title="${esc(R.bonuses.army.name)}">${icon('shield')}</span>` : ''}</div>`;
     }
-    return `<div class="pchip${active ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}${extra}" data-j="${j}" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}">
-      <div class="prow"><div class="pname">${faceHTML(p)}<span>${esc(p.name)}</span>${supMark(room && (room.players.find((rp) => rp.id === p.id) || {}).sup)}${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>${voicePeerBtn(p)}</div>
+    return `<div class="pchip${active && !nsPhase(v) ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}${extra}${nsOn(v) && v.ns.out[j] ? ' ns-out' : ''}" data-j="${j}" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}">
+      <div class="prow"><div class="pname">${faceHTML(p)}<span>${esc(p.name)}</span>${nsTag(v, j)}${supMark(room && (room.players.find((rp) => rp.id === p.id) || {}).sup)}${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>${voicePeerBtn(p)}</div>
       ${stats}
     </div>`;
   }).join('');
@@ -2714,8 +2811,11 @@ function renderBoard(v) {
   const spots = G.mode ? spotsFor(v, G.mode) : [];
   const three = !!B3.board && want3D();
   const loading = !three && want3D() && !!B3.loading;
-  const key = `${three}|${loading}|${v.seq}|${G.mode}|${spots.join(',')}|${[...G.flash].join(',')}|${G.newest ? `${G.newest.what}${G.newest.at}` : ''}|${G.build ? G.build.t0 : ''}`;
+  const night = nightLevel(v);
+  const key = `${three}|${loading}|${v.seq}|${G.mode}|${spots.join(',')}|${[...G.flash].join(',')}|${G.newest ? `${G.newest.what}${G.newest.at}` : ''}|${G.build ? G.build.t0 : ''}|${night}`;
   const wrap = $('g-boardwrap');
+  wrap.classList.toggle('ns-dark', night > 0.5);
+  wrap.classList.toggle('ns-dim', night > 0 && night <= 0.5);
   wrap.classList.toggle('zoom', G.zoom && !three);
   wrap.classList.toggle('picking', !!G.mode);
   wrap.classList.toggle('three', three);
@@ -2727,7 +2827,7 @@ function renderBoard(v) {
   if (three) {
     $('g-board').innerHTML = '';
     B3.board.mount($('g-board3d'));
-    B3.board.update(v, { mode: G.mode, spots, flash: G.flash, newest: G.newest, build });
+    B3.board.update(v, { mode: G.mode, spots, flash: G.flash, newest: G.newest, build, night });
   } else {
     if (B3.board) B3.board.unmount();
     $('g-board').innerHTML = boardSVG(v, { mode: G.mode, spots, flash: G.flash, newest: G.newest, build });
@@ -2855,6 +2955,8 @@ function renderActions(v) {
       <button class="btn act" data-act="watch-leave">${icon('back')}<span>Lobby</span></button>`;
   } else if (v.status !== 'playing') {
     html = `<button class="btn primary wide" data-act="results">${icon('crown')} Results</button>`;
+  } else if (nsOn(v) && (nsPhase(v) || nsOutMe(v))) {
+    html = nsActions(v) || prompt('<span>Night falls…</span>');
   } else if (G.build && G.build.big) {
     html = `${prompt(`<span>${G.build.numbers ? 'The numbers are going on…' : 'Laying out the city…'}</span>`)}<button class="btn skip" data-act="skip-build">Skip</button>`;
   } else if (v.phase === 'discard') {
@@ -2891,6 +2993,7 @@ function renderActions(v) {
     html = `<button class="btn act" data-act="build">${icon('build')}<span>Build</span></button>
       <button class="btn act${offerOut ? ' lit' : ''}" data-act="trade">${icon('trade')}<span>Trade</span></button>
       ${cardsBtn}
+      ${nsOn(v) ? feedBtn() : ''}
       ${endBtn}`;
   } else {
     html = `${cardsBtn}${prompt(`<span>${nameOf(v, v.turn)}'s turn</span>`)}`;
@@ -2937,9 +3040,14 @@ function renderSheet(v, force = false) {
     case 'market': body = sheetMarket(v); break;
     case 'log': body = sheetLog(v); break;
     case 'menu': body = sheetMenu(v); break;
-    case 'rules': body = `<h2>How to play</h2>${sess() && sess().kind === 'local' ? tourButton() : ''}${rulesHTML()}`; break;
+    case 'rules': body = `<h2>How to play</h2>${nsOn(v) ? nsRulesHTML(v) : ''}${sess() && sess().kind === 'local' && !nsOn(v) ? tourButton() : ''}${rulesHTML()}`; break;
     case 'end': body = sheetEnd(v); break;
     case 'over': body = sheetOver(v); break;
+    case 'ns-night': body = nsNightSheet(v, G.ns, faceHTML); break;
+    case 'ns-dawn': body = nsDawnSheet(v, G.ns, faceHTML); break;
+    case 'ns-vote': body = nsVoteSheet(v, G.ns, faceHTML); break;
+    case 'ns-feed': body = nsFeedSheet(v, G.ns.feed, R, (r, n) => rchip(r, n)); break;
+    case 'ns-role': body = nsRoleSheet(v); break;
     default: body = '';
   }
   // Keep the chat box (and what's typed in it) when the log refreshes.
@@ -3694,6 +3802,17 @@ function sheetOver(v) {
   }).sort((a, b) => b.pts - a.pts);
   const w = v.players[v.winner];
   const isHost = s.kind === 'online' && s.room && s.room.hostId === s.pid;
+  if (nsOn(v)) {
+    return `${nsOverHead(v, faceHTML)}
+    <div class="row2">
+      ${s.watching ? `<button class="btn primary big" data-act="watch-leave">${icon('back')} Back to the lobby</button>` : s.kind === 'online'
+    ? (isHost ? `<button class="btn primary big" data-act="rematch">Play again</button>` : '<p class="waiting"><span class="pulse"></span>Waiting on the host…</p>')
+    : `<button class="btn primary big" data-act="rematch">Play again</button>`}
+      <button class="btn big" data-act="home">${icon('home')} Home</button>
+    </div>
+    ${supportBtn('ghost')}
+    <button class="link" data-act="close-sheet">See the final map</button>`;
+  }
   return `<div class="over-head" style="--pc:${colorHex(w.color)}">
       ${clipHTML('grid-on', 'over-clip')}
       <img class="trophy" src="${window.GD_UI || 'assets/ui/'}trophy.webp" alt="">
@@ -3784,6 +3903,49 @@ const ACTIONS = {
   'tour-done': () => endTour(),
   'tour-play': () => endTour('practice'),
   cpus: (el) => { S.cpus = Number(el.dataset.n); renderHomePanel(); },
+  mode: (el) => { S.mode = el.dataset.id === 'nightshift' ? 'nightshift' : null; store.set('gd.mode', S.mode || ''); renderHomePanel(); },
+  'room-mode': async (el) => {
+    const r = await sess().setMode(el.dataset.id === 'nightshift' ? 'nightshift' : null);
+    if (!r.ok && r.error) toast(esc(r.error), 'error');
+  },
+  // Night Shift
+  'ns-role': () => openSheet('ns-role'),
+  'ns-open': () => { const v = view(); const t = { dusk: 'ns-night', dawn: 'ns-dawn', vote: 'ns-vote' }[v.phase]; if (t) openSheet(t); },
+  'ns-move': (el) => { G.ns.act = el.dataset.m; G.ns.at = null; renderSheet(view(), true); },
+  'ns-at': (el) => { G.ns.at = el.dataset.j === 'gen' ? 'gen' : Number(el.dataset.j); renderSheet(view(), true); },
+  'ns-night': async () => {
+    const r = await send({ type: 'NIGHT', act: G.ns.act, at: G.ns.at });
+    if (r.ok) { sfx.place(); if (G.sheet && G.sheet.type === 'ns-night') closeSheet(); } // (if it was the last pick, dawn's panel is already up)
+  },
+  'ns-about': (el) => { const j = Number(el.dataset.j); G.ns.about = G.ns.about === j ? null : j; G.ns.kind = null; renderSheet(view(), true); },
+  'ns-kind': (el) => { G.ns.kind = el.dataset.k; renderSheet(view(), true); },
+  'ns-talk': async (el) => {
+    const say = el.dataset.say === '1' && G.ns.about !== null && G.ns.kind;
+    const r = await send(say ? { type: 'TALK', about: G.ns.about, kind: G.ns.kind } : { type: 'TALK' });
+    if (r.ok) { sfx.tap(); renderSheet(view(), true); }
+  },
+  'ns-pick': (el) => { const j = Number(el.dataset.j); G.ns.vote = G.ns.vote === j ? undefined : j; renderSheet(view(), true); },
+  'ns-vote': async (el) => {
+    const at = el.dataset.skip ? null : G.ns.vote;
+    if (at === undefined) return;
+    const r = await send({ type: 'VOTE', at });
+    if (r.ok) { sfx.place(); renderSheet(view(), true); }
+  },
+  'ns-feed': () => { G.ns.feed = {}; openSheet('ns-feed'); },
+  'ns-fd': (el) => {
+    const v = view();
+    const r = el.dataset.r;
+    const n = Math.max(0, Math.min(v.players[v.me].hand[r], (G.ns.feed[r] || 0) + Number(el.dataset.d)));
+    G.ns.feed = { ...G.ns.feed, [r]: n };
+    sfx.tap();
+    renderSheet(v, true);
+  },
+  'ns-fd-all': () => { const v = view(); G.ns.feed = { ...v.players[v.me].hand }; renderSheet(v, true); },
+  'ns-feed-go': async () => {
+    const give = Object.fromEntries(R.res.map((r) => [r, G.ns.feed[r] || 0]));
+    const r = await send({ type: 'FEED', give });
+    if (r.ok) { sfx.light(); G.ns.feed = {}; if (G.sheet && G.sheet.type === 'ns-feed') closeSheet(); }
+  },
   map: (el) => { S.map = el.dataset.id; store.set('gd.map', S.map); renderHomePanel(); },
   len: (el) => { S.len = cleanLength(el.dataset.n); store.set('gd.len', S.len); renderHomePanel(); },
   'room-len': async (el) => {
@@ -3809,7 +3971,7 @@ const ACTIONS = {
     fitCounts();
     pickBotNames(S.cpus, [name]).forEach((b, k) => seats.push({ id: `cpu${k}`, name: b, color: colors[k + 1], isBot: true }));
     clearSaved();
-    startLocal(new LocalGame({ seats: shuffled(seats), rules: S.map, winPoints: S.len }));
+    startLocal(new LocalGame({ seats: shuffled(seats), rules: S.map, winPoints: S.len, mode: S.mode }));
   },
   'start-pass': () => {
     fitCounts();
@@ -4649,7 +4811,7 @@ window.addEventListener('resize', () => { if (TOUR.on) tourLayout(); });
 
 // The walkthrough's pictures are taken by scripts/tour-shots.js, which drives the game from
 // outside. Nothing else uses this, and it's only there with ?shots in the address.
-if (params.has('shots')) window.__gd = { B3, S, TOUR, SHOW, sess, paint, tourGo, openSheet, renderHome, get G() { return G; } };
+if (params.has('shots')) window.__gd = { B3, S, TOUR, SHOW, sess, paint, tourGo, openSheet, renderHome, startLocal, LocalGame, get G() { return G; } };
 
 // ================================================================== start
 

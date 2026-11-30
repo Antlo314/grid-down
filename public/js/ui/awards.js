@@ -71,7 +71,7 @@ export function recordGame(v, { online = false, hotseat = false } = {}) {
   const key = `${v.players.map((p) => p.id).join(',')}|${v.seq}|${v.winner}`;
   if (rec.seen.includes(key)) return [];
   rec.seen = [...rec.seen.slice(-29), key];
-  const won = v.winner === me;
+  const won = v.ns && v.ns.won ? (v.ns.roles[me] === 'looter') === (v.ns.won === 'looter') : v.winner === me;
   rec.games++;
   if (won) rec.wins++;
   const p = v.players[me];
