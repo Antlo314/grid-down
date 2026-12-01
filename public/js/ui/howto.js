@@ -31,12 +31,16 @@ export function howtoPages(v, R) {
         <p>Tap your role at the top any time to see it again, plus what you saw at night.</p>`],
       ['Getting set up', `<p>Everyone rolls to see who goes first. Then each crew places <b>2 ${camp}s</b>, each with a <b>${route}</b>.</p>`],
       yourTurn,
-      ['Feed the generator', `<p>On your turn, tap <b>Feed</b> to put supplies into the City Generator. Each one adds 1 Power (Power cells add 2).</p>
-        <p>At <b>${ns.target}</b> the lights come on and the crews win. Everyone sees how much each crew feeds.</p>`],
-      ['When night falls', `<p>After everyone's turn, night falls. Everyone picks a move in secret:</p>
-        <p><b>Guard</b> a camp or the generator (stops a raid there) · <b>Patrol</b> someone (see if they leave home) · <b>Rest</b> (+1 supply).</p>
-        <p>Looters can also <b>Raid</b> a camp (takes 2 supplies) or <b>Sabotage</b> the generator.</p>`],
-      ['Dawn and the vote', `<p>At dawn, say what you saw, or say nothing. <b>Anyone can lie.</b> Talk it over in chat or on the mic.</p>
+      ['The City Generator', `<p>The <b>generator</b> stands in the middle of the city. On your turn, tap <b>Feed</b> to put supplies in. Each one adds 1 Power (Power cells add 2).</p>
+        <p>At <b>${ns.target}</b> the lights come on and the crews win. Everyone sees how much each crew feeds.</p>
+        <p>At night it's the only light in the city. Camps right next to it are <b>in its light</b>: raiders there are easier to see.</p>`],
+      ['Night cards', `<p>You start with a <b>Night card</b>, and every 5 Power you feed earns another (hold up to 3). Play one with your night move.</p>
+        <p><b>Crews:</b> Flashlight (see where someone went) · Deadbolt (nobody can raid you) · Radio Tip (names someone who went out).</p>
+        <p><b>Looters:</b> Smoke (nobody sees you) · Cut the Lights (patrols see nothing) · Fake Tip (frame someone).</p>`],
+      ['When night falls', `<p>After everyone's turn, night falls, with an <b>event</b>: a full moon, a storm, fog, sirens, a supply drop or a power surge.</p>
+        <p>Everyone picks a move in secret: <b>Guard</b> a camp or the generator (stops a raid there) · <b>Patrol</b> someone (see if they leave home) · <b>Rest</b> (+1 supply).</p>
+        <p>Looters can also <b>Raid</b> a camp (takes 2 supplies) or <b>Sabotage</b> the generator. Tap a camp on the board to pick it.</p>`],
+      ['Dawn and the vote', `<p>At dawn the narrator reads what happened, and a marker shows every camp that was hit. Say what you saw, or say nothing. <b>Anyone can lie.</b> Talk it over in chat or on the mic.</p>
         <p>Then vote someone off the grid, or skip. Most votes (more than the skips, no tie) is cut off and their role is shown.</p>`],
       ['How to win', `<p><b>Crews:</b> fill the generator, or cut off every Looter.</p>
         <p><b>Looters:</b> match the crews in number, or keep the city dark until night ${ns.nights} ends.</p>`],

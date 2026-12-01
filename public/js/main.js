@@ -9,6 +9,7 @@ import { createRoller } from './ui/rollDie.js';
 import { icon } from './ui/icons.js';
 import { resArt, cardArt, bonusArt, backArt, keyArt, miniCard } from './ui/art.js';
 import { sfx, unlock, setMusic, audio, setSfxOn, setMusicOn, setVolume, playCue, speak, stopSpeech, preload } from './ui/sound.js'; // AUDIO-WIRED
+import { nsAudio, nsAudioStop } from './ui/nsaudio.js';
 import { walkName, walkOkName, rulesSections } from './ui/narration.js';
 import { LOBBY_STEPS, LOBBY_VOICED } from './ui/lobbyguide.js';
 import { $, esc, store, toast, vibrate, copyText } from './ui/dom.js';
@@ -145,6 +146,7 @@ const costWords = (cost) => R.res.filter((r) => cost[r]).map((r) => `${cost[r]} 
 function renderHome() {
   S.screen = 'home';
   setMusic('menu');
+  nsAudioStop();
   S.panel = null;
   R = getRules(S.map);
   const saved = loadSaved();
@@ -432,7 +434,7 @@ function fitCounts() {
 function rulesHTML() {
   const P = R.pieces;
   const lower = (x) => x.toLowerCase();
-  const zones = Object.values(R.zones).map((z) => `<li style="--rc:${z.color}">${icon(z.icon)}<span><b>${esc(z.name)}</b> → ${z.makes ? rname(z.makes) : `nothing.${z.raiders ? ' The Raiders start here.' : ''}`}${z.count > 1 ? ` <span class="muted">×${z.count}</span>` : ''}</span></li>`).join('');
+  const zones = Object.values(R.zones).filter((z) => z.count).map((z) => `<li style="--rc:${z.color}">${icon(z.icon)}<span><b>${esc(z.name)}</b> → ${z.makes ? rname(z.makes) : `nothing.${z.raiders ? ' The Raiders start here.' : ''}`}${z.count > 1 ? ` <span class="muted">×${z.count}</span>` : ''}</span></li>`).join('');
   const row = (k, extra) => `<tr><td><b>${esc(pieceName(k))}</b>${extra ? `<small>${extra}</small>` : ''}</td><td>${costChips(pieceCost(k))}</td></tr>`;
   const knight = Object.values(R.cards).find((c) => c.effect === 'knight');
   const h = (sec, title) => `<h3>${title}<button class="rsay" data-act="rules-say" data-sec="${sec}" aria-label="Read this part out loud">${icon('sound')}</button></h3>`;
@@ -1561,6 +1563,7 @@ function showView(v, viewer) {
   autoMode(v);
   autoSheet(v);
   if (!nsAnnounce(v)) maybeAnnounce(v);
+  nsAudio(v, { narrate: narratorOn(), gameId: G.audioId || (G.audioId = String(Math.random())) });
   paint(v);
 }
 
@@ -1815,12 +1818,41 @@ function markTip(id) {
   store.set(TIPS_KEY, JSON.stringify([...seen]));
 }
 
+// Night Shift's walkthrough for a first game: a short "first time" note at the top of the
+// night, dawn, vote and feed panels, each shown until you've done that step once.
+const NS_FIRST = {
+  'ns-night': (role) => ['Your first night', role === 'looter'
+    ? '<b>Raid</b> a camp out in the dark (a guard may see you), or <b>Sabotage</b> the generator. Play <b>Smoke</b> or <b>Cut the Lights</b> to stay unseen, or a <b>Fake Tip</b> to frame someone.'
+    : '<b>Guard</b> the richest camp or the generator, or <b>Patrol</b> someone you doubt. A Night card is optional: a <b>Flashlight</b> shows where someone went.'],
+  'ns-dawn': (role) => ['Your first dawn', role === 'looter'
+    ? 'Read what happened. Then blend in: say you stayed home, or point at a crew. <b>Anyone can lie.</b>'
+    : 'Read what happened and what only <b>you</b> know. Say what you saw, or nothing. <b>Anyone can lie</b>, Looters most of all.'],
+  'ns-vote': (role) => ['Your first vote', role === 'looter'
+    ? 'Vote with the crowd, or push for a crew. Every honest crew cut off brings you closer to winning.'
+    : 'Only vote if you are fairly sure. Every honest crew cut off brings the Looters closer to winning. <b>Skip</b> is fine.'],
+  'ns-feed': (role) => ['Feeding the generator', role === 'looter'
+    ? 'Feed a little so you do not stand out (everyone sees how much each crew feeds), but not enough to turn the lights on.'
+    : 'Filling it wins the game for the crews, and every 5 Power you feed earns a Night card. Keep what you need to build.'],
+};
+function nsFirst(v, id) {
+  if (!tipsOn() || !nsOn(v) || v.me < 0 || tipsSeen().has(id)) return '';
+  const [head, text] = NS_FIRST[id](v.ns.roles[v.me]);
+  return `<div class="ns-first"><span class="coach-tag">${icon('info')} ${head}</span><p>${text}</p></div>`;
+}
+
 function tipFor(v) {
   const me = v.me;
   const p = v.players[me];
   if (!p || v.status !== 'playing') return null;
   const mine = myTurn(v);
   const list = [];
+  if (nsOn(v)) {
+    const quietNs = v.phase === 'main' && mine && !G.mode && !G.sheet;
+    if (v.phase === 'setup' && mine && v.setup.need === 'camp') list.push(['ns-light', 'Night Shift: the <b>City Generator</b> is in the middle. Corners around it are in its <b>light</b>, where raiders are easier to see at night.']);
+    if (quietNs) list.push(['ns-feedbtn', `Tap <b>Feed</b> to put supplies in the generator (${v.ns.power}/${v.ns.target} so far). Every 5 Power you feed earns a <b>Night card</b>.`]);
+    if ((v.phase === 'main' || v.phase === 'roll') && !G.sheet) list.push(['ns-rolechip', 'Tap <b>your role</b> at the top any time: your Night cards, what you saw at night, and how to win.']);
+    if (v.phase === 'dusk' && nsWaitingOnMe(v) && !G.sheet) list.push(['ns-tapcamp', 'Pick <b>Guard</b> or <b>Patrol</b> in the night panel, then you can tap a glowing camp right on the board.']);
+  }
   if (v.phase === 'order' && mine) list.push(['order', 'Everyone rolls one die. <b>Press and hold</b> anywhere on the board, shake, and <b>let go</b> to roll. The highest roll lays out the city and places first.']);
   if (v.phase === 'layout' && mine) list.push(['layout', 'You rolled highest, so <b>you lay out the city</b>. Tap an empty spot to drop the next face-down zone there, or tap <b>Place the rest</b> to drop them all at random. Then you place the first camp.']);
   if (v.phase === 'setup' && mine && v.setup.need === 'camp' && setupRound(v) === 1) list.push(['camp1', 'Tap a glowing corner for your first camp. Corners touching <b>6s and 8s</b> pay most often, and touching different resources lets you build more.']);
@@ -1879,10 +1911,21 @@ function spotsFor(v, mode) {
   if (mode === 'stronghold') return strongholdSpotsFor(v, me);
   if (mode === 'raiders') return v.tiles.map((_, i) => i).filter((i) => i !== v.raiders);
   if (mode === 'layout') return v.tiles.map((t, i) => (t ? -1 : i)).filter((i) => i >= 0);
+  if (mode === 'ns') return nsTapSpots(v);
   return [];
 }
 
+// Night Shift, at dusk: once you've picked a move that needs a target, the camps you
+// could pick light up on the board, so you can tap one instead of a name.
+function nsTapSpots(v) {
+  const act = G.ns && G.ns.act;
+  if (!['guard', 'patrol', 'raid'].includes(act)) return [];
+  const ok = (j) => !v.ns.out[j] && (act === 'guard' || j !== v.me) && !(act === 'raid' && v.ns.roles[j] === 'looter');
+  return v.verts.map((b, id) => (b && ok(b.p) ? id : -1)).filter((id) => id >= 0);
+}
+
 function autoMode(v) {
+  if (nsOn(v) && v.phase === 'dusk') { G.mode = nsWaitingOnMe(v) && nsTapSpots(v).length ? 'ns' : null; return; }
   if (!myTurn(v)) { G.mode = null; return; }
   if (v.phase === 'setup') G.mode = v.setup.need === 'camp' ? 'camp' : 'route';
   else if (v.phase === 'layout') G.mode = 'layout';
@@ -1946,7 +1989,7 @@ function autoSheet(v) {
     const key = want ? `${v.ns.night}:${v.phase}` : '';
     if (key && key !== G.nsKey) {
       G.nsKey = key;
-      G.ns = { act: null, at: null, about: null, kind: null, vote: undefined, feed: {} };
+      G.ns = { act: null, at: null, card: null, cardAt: null, about: null, kind: null, vote: undefined, feed: {} };
       if (!v.ns.out[me]) G.sheet = { type: want };
     }
     if (G.sheet && /^ns-(night|dawn|vote)$/.test(G.sheet.type) && G.sheet.type !== want) G.sheet = null;
@@ -3051,10 +3094,10 @@ function renderSheet(v, force = false) {
     case 'rules': body = `<h2>How to play</h2><button class="btn ht-open" data-act="howto-open">${icon('info')} Quick walkthrough</button>${nsOn(v) ? nsRulesHTML(v) : ''}${sess() && sess().kind === 'local' && !nsOn(v) ? tourButton() : ''}${rulesHTML()}`; break;
     case 'end': body = sheetEnd(v); break;
     case 'over': body = sheetOver(v); break;
-    case 'ns-night': body = nsNightSheet(v, G.ns, faceHTML); break;
-    case 'ns-dawn': body = nsDawnSheet(v, G.ns, faceHTML); break;
-    case 'ns-vote': body = nsVoteSheet(v, G.ns, faceHTML); break;
-    case 'ns-feed': body = nsFeedSheet(v, G.ns.feed, R, (r, n) => rchip(r, n)); break;
+    case 'ns-night': body = nsFirst(v, 'ns-night') + nsNightSheet(v, G.ns, faceHTML); break;
+    case 'ns-dawn': body = nsFirst(v, 'ns-dawn') + nsDawnSheet(v, G.ns, faceHTML); break;
+    case 'ns-vote': body = nsFirst(v, 'ns-vote') + nsVoteSheet(v, G.ns, faceHTML); break;
+    case 'ns-feed': body = nsFirst(v, 'ns-feed') + nsFeedSheet(v, G.ns.feed, R, (r, n) => rchip(r, n)); break;
     case 'ns-role': body = nsRoleSheet(v); break;
     case 'howto': body = howtoSheet(v, R, sh.i); break;
     default: body = '';
@@ -3937,10 +3980,13 @@ const ACTIONS = {
   // Night Shift
   'ns-role': () => openSheet('ns-role'),
   'ns-open': () => { const v = view(); const t = { dusk: 'ns-night', dawn: 'ns-dawn', vote: 'ns-vote' }[v.phase]; if (t) openSheet(t); },
-  'ns-move': (el) => { G.ns.act = el.dataset.m; G.ns.at = null; renderSheet(view(), true); },
+  'ns-move': (el) => { const v = view(); G.ns.act = el.dataset.m; G.ns.at = null; autoMode(v); renderBoard(v); renderSheet(v, true); },
   'ns-at': (el) => { G.ns.at = el.dataset.j === 'gen' ? 'gen' : Number(el.dataset.j); renderSheet(view(), true); },
+  'ns-card': (el) => { const k = el.dataset.c; G.ns.card = G.ns.card === k ? null : k; G.ns.cardAt = null; sfx.tap(); renderSheet(view(), true); },
+  'ns-card-at': (el) => { G.ns.cardAt = Number(el.dataset.j); renderSheet(view(), true); },
   'ns-night': async () => {
-    const r = await send({ type: 'NIGHT', act: G.ns.act, at: G.ns.at });
+    const r = await send({ type: 'NIGHT', act: G.ns.act, at: G.ns.at, ...(G.ns.card ? { card: G.ns.card, cardAt: G.ns.cardAt } : {}) });
+    if (r.ok) markTip('ns-night');
     if (r.ok) { sfx.place(); if (G.sheet && G.sheet.type === 'ns-night') closeSheet(); } // (if it was the last pick, dawn's panel is already up)
   },
   'ns-about': (el) => { const j = Number(el.dataset.j); G.ns.about = G.ns.about === j ? null : j; G.ns.kind = null; renderSheet(view(), true); },
@@ -3948,14 +3994,14 @@ const ACTIONS = {
   'ns-talk': async (el) => {
     const say = el.dataset.say === '1' && G.ns.about !== null && G.ns.kind;
     const r = await send(say ? { type: 'TALK', about: G.ns.about, kind: G.ns.kind } : { type: 'TALK' });
-    if (r.ok) { sfx.tap(); renderSheet(view(), true); }
+    if (r.ok) { markTip('ns-dawn'); sfx.tap(); renderSheet(view(), true); }
   },
   'ns-pick': (el) => { const j = Number(el.dataset.j); G.ns.vote = G.ns.vote === j ? undefined : j; renderSheet(view(), true); },
   'ns-vote': async (el) => {
     const at = el.dataset.skip ? null : G.ns.vote;
     if (at === undefined) return;
     const r = await send({ type: 'VOTE', at });
-    if (r.ok) { sfx.place(); renderSheet(view(), true); }
+    if (r.ok) { markTip('ns-vote'); sfx.place(); renderSheet(view(), true); }
   },
   'ns-feed': () => { G.ns.feed = {}; openSheet('ns-feed'); },
   'ns-fd': (el) => {
@@ -3970,7 +4016,7 @@ const ACTIONS = {
   'ns-feed-go': async () => {
     const give = Object.fromEntries(R.res.map((r) => [r, G.ns.feed[r] || 0]));
     const r = await send({ type: 'FEED', give });
-    if (r.ok) { sfx.light(); G.ns.feed = {}; if (G.sheet && G.sheet.type === 'ns-feed') closeSheet(); }
+    if (r.ok) { markTip('ns-feed'); sfx.light(); G.ns.feed = {}; if (G.sheet && G.sheet.type === 'ns-feed') closeSheet(); }
   },
   map: (el) => { S.map = el.dataset.id; store.set('gd.map', S.map); renderHomePanel(); },
   len: (el) => { S.len = cleanLength(el.dataset.n); store.set('gd.len', S.len); renderHomePanel(); },
@@ -4358,6 +4404,16 @@ const ACTIONS = {
 // A tap on a glowing spot, from either board. kind: 'v' intersection, 'e' street, 'h' zone.
 function boardAction(kind, id) {
   const v = view();
+  if (v && S.screen === 'game' && G.mode === 'ns' && kind === 'v' && v.phase === 'dusk' && nsWaitingOnMe(v)) {
+    // tapped a camp at dusk: that's who the move is on
+    const b = v.verts[id];
+    if (!b) return;
+    unlock();
+    sfx.tap();
+    G.ns.at = b.p;
+    openSheet('ns-night');
+    return;
+  }
   if (!v || !myTurn(v) || S.screen !== 'game') return;
   if (kind === 'h' && v.phase === 'layout') {
     // laying out the city: taps can come quickly, one zone after another

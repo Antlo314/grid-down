@@ -1,24 +1,31 @@
 // Night Shift: a Grid Down mode. Same board, same building and trading, but one or
 // two crews are secretly Looters. Every round ends in a night:
-//   dusk  everyone still on the grid secretly picks a night move (NIGHT)
-//   night the raids, sabotage, guards and patrols play out (resolveNight)
+//   dusk  a night event is drawn; everyone still on the grid secretly picks a night move
+//         (NIGHT), and may play a Night card with it
+//   night the raids, sabotage, guards, patrols and cards play out (resolveNight)
 //   dawn  the narrator reads what happened; everyone can say what they saw (TALK)
 //   vote  everyone votes to cut someone off the grid, or skips (VOTE)
-// By day, crews feed the City Generator (FEED). Crews win when its Power meter is
-// full or every Looter is cut off; Looters win if the city is still dark after the
-// last night, or once they match the crews in number.
+// By day, crews feed the City Generator (FEED), which stands on the middle zone. Every
+// 5 Power you feed draws a Night card. The zones around the generator are in its light:
+// a crew whose camps are all in the light is hard to rob unseen.
+// Crews win when the generator's meter is full or every Looter is cut off; Looters win
+// if the city is still dark after the last night, or once they match the crews in number.
 //
 // It lives in state.ns. The engine calls in here at a few points (createGame, act,
 // END_TURN, actors, viewFor, produce); nothing here imports the engine, so the
 // helpers it needs come in as `api` (see api() in engine.js).
-// Roles and night moves never leave the server: viewFor runs view() to hide them.
+// Roles, Night cards and night moves never leave the server: viewFor runs view() to hide them.
 
 export const MODE = 'nightshift';
 export const MIN_PLAYERS = 4;
-export const NIGHTS = 8;          // the city has to be powered by the end of night 8
+export const NIGHTS = 8;          // most nights a game can have (see nightsFor)
 const RAID_TAKE = 2;              // supplies a raid takes
 const SABOTAGE = 4;               // Power a sabotage knocks off
 const POWER_VALUE = { power: 2 }; // Power cells count double in the generator; the rest count 1
+export const CARD_EVERY = 5;      // Power you feed per Night card
+export const HAND_MAX = 3;        // Night cards you can hold
+const LOOTER_START = { 1: 2, 2: 1 }; // Night cards each Looter starts with, by how many there are (crews start with 1)
+const OWNER_SEES = 3;             // a crew in the light sees who robbed them 1 time in this many
 
 export const ROLE_NAMES = { crew: 'Crew', looter: 'Looter', watch: 'Night Watch' };
 export const NIGHT_MOVES = {
@@ -30,6 +37,30 @@ export const NIGHT_MOVES = {
 };
 export const CLAIMS = { caught: 'caught', out: 'went out', home: 'stayed home' };
 
+// Night cards. Crews (and the Night Watch) draw crew cards; Looters draw Looter cards.
+// target: the card names another crew when it's played.
+export const NIGHT_CARDS = {
+  flashlight: { side: 'crew', name: 'Flashlight', icon: 'flashlight', target: true, text: 'Tonight, see where one crew went.' },
+  deadbolt: { side: 'crew', name: 'Deadbolt', icon: 'lock', text: 'Tonight, nobody can raid your camp.' },
+  radio: { side: 'crew', name: 'Radio Tip', icon: 'radio', text: 'At dawn, the radio names someone who really went out last night.' },
+  smoke: { side: 'looter', name: 'Smoke', icon: 'smoke', text: 'Tonight, nobody can see you: not guards, patrols or flashlights.' },
+  lightsout: { side: 'looter', name: 'Cut the Lights', icon: 'bolt', text: 'Tonight, patrols and flashlights see nothing.' },
+  faketip: { side: 'looter', name: 'Fake Tip', icon: 'radio', target: true, text: 'At dawn, the radio names whoever you pick as seen out last night.' },
+};
+const SIDE_CARDS = (side) => Object.keys(NIGHT_CARDS).filter((k) => NIGHT_CARDS[k].side === side);
+
+// Night events: one is drawn as each night falls (the first night is always calm).
+export const NIGHT_EVENTS = {
+  calm: { name: 'Calm night', icon: 'moon', text: 'Nothing unusual tonight.' },
+  moon: { name: 'Full moon', icon: 'moon', text: 'Bright out: guards always see who they chase off.' },
+  storm: { name: 'Storm', icon: 'storm', text: 'Wind and rain: patrols and flashlights see nothing.' },
+  fog: { name: 'Thick fog', icon: 'fog', text: 'Guards still stop raids, but nobody can see who it was.' },
+  sirens: { name: 'Sirens', icon: 'siren', text: 'The city is jumpy: raids only take 1 supply.' },
+  drop: { name: 'Supply drop', icon: 'drop', text: 'Resting gets you 2 supplies tonight.' },
+  surge: { name: 'Power surge', icon: 'bolt', text: 'Tomorrow, everything fed to the generator counts double.' },
+};
+const EVENT_BAG = ['calm', 'moon', 'storm', 'fog', 'sirens', 'drop', 'surge'];
+
 // How many Looters and Night Watches for a table of n.
 export function rolesFor(n) {
   if (n >= 6) return { looters: 2, watch: 1 };
@@ -39,8 +70,13 @@ export function rolesFor(n) {
 
 // Power the city needs, by table size. Tuned with bot games (scripts/test-nightshift.js)
 // so neither side wins much more than half the time.
+// Nights the crews get, by table size (a 5-crew table has more votes to find the Looter).
+export function nightsFor(n) {
+  return { 4: 6, 5: 5, 6: 8 }[n] || NIGHTS;
+}
+
 export function targetFor(n) {
-  return { 4: 44, 5: 58, 6: 40 }[n] || 8 * n;
+  return { 4: 52, 5: 66, 6: 32 }[n] || 6 * n;
 }
 
 export const isOut = (s, i) => !!(s.ns && s.ns.out[i]);
@@ -63,11 +99,17 @@ export function init(s, api) {
     roles,
     out: Array(n).fill(false),
     night: 0,
-    nights: NIGHTS,
+    nights: nightsFor(n),
     power: 0,
     target: targetFor(n),
     fed: Array(n).fill(0),
-    choices: {},     // dusk: { [i]: { act, at } } (hidden)
+    cards: s.players.map(() => []), // Night cards in hand (hidden)
+    drawn: Array(n).fill(0),        // cards earned by feeding so far
+    gen: null,       // the zone the generator stands on
+    litVerts: [],    // corners in the generator's light
+    event: null,     // tonight's (or last night's) event
+    surge: false,    // today, feeding counts double
+    choices: {},     // dusk: { [i]: { act, at, card, cardAt } } (hidden)
     ready: [],       // dawn: who is done talking
     votes: {},       // vote: { [i]: j or null } (hidden until everyone has voted)
     notes: s.players.map(() => []), // what each crew saw at night (each sees only their own)
@@ -77,7 +119,69 @@ export function init(s, api) {
     resumeTurn: 0,   // whose turn it is when the next day starts
     won: null,       // 'crew' or 'looter'
   };
-  api.log(`Night Shift: ${looters === 1 ? 'one crew is' : `${looters} crews are`} secretly Looters. Power the city to ${s.ns.target} before night ${NIGHTS} ends.`);
+  // everyone starts with a Night card; Looters (outnumbered) start with two
+  for (let i = 0; i < n; i++) for (let k = 0; k < (roles[i] === 'looter' ? LOOTER_START[looters] : 1); k++) drawCard(s, i, api, null);
+  api.log(`Night Shift: ${looters === 1 ? 'one crew is' : `${looters} crews are`} secretly Looters. Power the city to ${s.ns.target} before night ${s.ns.nights} ends.`);
+}
+
+// The middle zone of a board (the one nearest the center).
+export function centerHex(T) {
+  const cx = T.hexes.reduce((a, h) => a + h.x, 0) / T.hexes.length;
+  const cy = T.hexes.reduce((a, h) => a + h.y, 0) / T.hexes.length;
+  let best = 0;
+  T.hexes.forEach((h, i) => { if (Math.hypot(h.x - cx, h.y - cy) < Math.hypot(T.hexes[best].x - cx, T.hexes[best].y - cy) - 1e-6) best = i; });
+  return best;
+}
+
+// Put the City Generator on the middle zone, in place of a Dead Zone, and work out
+// which corners are in its light (the generator's zone and the ring around it).
+export function board(s, R, T) {
+  const gen = centerHex(T);
+  s.ns.gen = gen;
+  const lit = new Set();
+  for (const h of [gen, ...T.hexes[gen].adj]) for (const v of T.hexes[h].v) lit.add(v);
+  s.ns.litVerts = [...lit].sort((a, b) => a - b);
+  if (s.layout) {
+    const k = s.layout.pile.findIndex((z) => R.zones[z] && R.zones[z].raiders && !R.zones[z].generator);
+    if (k >= 0) s.layout.pile.splice(k, 1);
+    s.tiles[gen] = { zone: 'gen', res: null, num: 0 };
+    return;
+  }
+  const d = s.tiles.findIndex((t) => R.zones[t.zone].raiders && !R.zones[t.zone].generator);
+  if (d >= 0 && d !== gen) [s.tiles[d], s.tiles[gen]] = [s.tiles[gen], s.tiles[d]];
+  s.tiles[gen] = { zone: 'gen', res: null, num: 0 };
+}
+
+// A crew is in the light when every camp and stronghold it has stands in the generator's light.
+export function inLight(s, j) {
+  const lit = new Set(s.ns.litVerts);
+  let any = false;
+  for (let v = 0; v < s.verts.length; v++) {
+    const b = s.verts[v];
+    if (!b || b.p !== j) continue;
+    if (!lit.has(v)) return false;
+    any = true;
+  }
+  return any;
+}
+
+// Where a raid on crew j hits: one of their darkest camps.
+function raidSpot(s, j, api) {
+  const lit = new Set(s.ns.litVerts);
+  const mine = [];
+  for (let v = 0; v < s.verts.length; v++) if (s.verts[v] && s.verts[v].p === j) mine.push(v);
+  if (!mine.length) return null;
+  const dark = mine.filter((v) => !lit.has(v));
+  const pool = dark.length ? dark : mine;
+  return pool[api.randInt(pool.length)];
+}
+
+function drawCard(s, i, api, ev) {
+  const ns = s.ns;
+  if (ns.cards[i].length >= HAND_MAX) return;
+  const list = SIDE_CARDS(ns.roles[i] === 'looter' ? 'looter' : 'crew');
+  ns.cards[i].push(list[api.randInt(list.length)]);
+  if (ev) ev.push({ t: 'nscard', p: i });
 }
 
 // END_TURN in Night Shift: skip anyone cut off; once everyone has had a turn, night falls.
@@ -96,14 +200,23 @@ export function nextTurn(s, ev, api) {
     ev.push({ t: 'turn', p: t });
     return;
   }
+  const ns = s.ns;
   s.round++;
-  s.ns.night++;
-  s.ns.resumeTurn = t;
-  s.ns.choices = {};
+  ns.night++;
+  ns.resumeTurn = t;
+  ns.choices = {};
+  ns.surge = false;
+  const last = ns.event;
+  if (ns.night === 1) ns.event = 'calm';
+  else {
+    const bag = EVENT_BAG.filter((e) => e !== last);
+    ns.event = bag[api.randInt(bag.length)];
+  }
   s.phase = 'dusk';
   s.turn = t;
-  api.log(`Night ${s.ns.night} falls. Everyone picks a move for tonight.`);
-  ev.push({ t: 'dusk', night: s.ns.night });
+  const E = NIGHT_EVENTS[ns.event];
+  api.log(`Night ${ns.night} falls. ${ns.event === 'calm' ? 'Everyone picks a move for tonight.' : `${E.name}: ${E.text}`}`);
+  ev.push({ t: 'dusk', night: ns.night, event: ns.event });
 }
 
 // Who the game is waiting on in a Night Shift phase (null = not a Night Shift phase).
@@ -138,17 +251,24 @@ export const moves = {
     if (!any) api.no('Pick what to put in');
     if (!api.canPay(s.players[i].hand, give)) api.no("You don't have that");
     api.pay(i, give);
-    const p = powerOf(give);
-    s.ns.power += p;
-    s.ns.fed[i] += p;
-    api.log(`${api.name(i)} fed the generator: +${p} Power (${Math.min(s.ns.power, s.ns.target)}/${s.ns.target}).`);
-    ev.push({ t: 'feed', p: i, n: p, power: s.ns.power });
+    const ns = s.ns;
+    const p = powerOf(give) * (ns.surge ? 2 : 1);
+    ns.power += p;
+    ns.fed[i] += p;
+    api.log(`${api.name(i)} fed the generator: +${p} Power${ns.surge ? ' (surge!)' : ''} (${Math.min(ns.power, ns.target)}/${ns.target}).`);
+    ev.push({ t: 'feed', p: i, n: p, power: ns.power });
     s.turnActs++;
-    if (s.ns.power >= s.ns.target) win(s, 'crew', ev, api, 'The generator roars to life. The lights come back on all over the city!');
+    // Every CARD_EVERY Power fed earns a Night card.
+    while (ns.drawn[i] < Math.floor(ns.fed[i] / CARD_EVERY)) {
+      ns.drawn[i]++;
+      drawCard(s, i, api, ev);
+    }
+    if (ns.power >= ns.target) win(s, 'crew', ev, api, 'The generator roars to life. The lights come back on all over the city!');
   },
 
   // Dusk: your move for tonight. act: guard (at: a crew, or 'gen' for the generator),
   // patrol (at: a crew), rest, and for Looters raid (at: a crew) or sabotage.
+  // card (optional): a Night card from your hand; cardAt: the crew it names, if it names one.
   NIGHT(s, i, m, ev, api) {
     if (s.phase !== 'dusk') api.no('Not right now');
     if (s.ns.choices[i]) api.no('You already picked');
@@ -163,7 +283,16 @@ export const moves = {
     } else if (act === 'sabotage') {
       if (role !== 'looter') api.no('Only Looters sabotage');
     } else if (act !== 'rest') api.no('Pick a move');
-    s.ns.choices[i] = { act, at };
+    let card = null;
+    let cardAt = null;
+    if (m.card) {
+      const k = s.ns.cards[i].indexOf(m.card);
+      if (k < 0 || !NIGHT_CARDS[m.card]) api.no("You don't have that card");
+      if (NIGHT_CARDS[m.card].target) cardAt = target(s, api, i, m.cardAt, { self: false });
+      card = m.card;
+      s.ns.cards[i].splice(k, 1);
+    }
+    s.ns.choices[i] = { act, at, card, cardAt };
     ev.push({ t: 'picked', p: i });
     if (!actors(s).length) resolveNight(s, ev, api);
   },
@@ -209,8 +338,11 @@ export function claimText(kind, self) {
 function resolveNight(s, ev, api) {
   const ns = s.ns;
   const C = ns.choices;
+  const E = ns.event;
   const who = alive(s);
   const isLooter = (i) => ns.roles[i] === 'looter';
+  const cutLights = who.some((i) => C[i].card === 'lightsout');
+  const dark = cutLights || E === 'storm'; // patrols, flashlights and the Night Watch see nothing
   // where everyone was: 'home', 'gen', or a crew's index (their camp)
   const where = {};
   for (const i of who) {
@@ -219,22 +351,31 @@ function resolveNight(s, ev, api) {
   }
   const guards = (spot) => who.filter((g) => C[g].act === 'guard' && C[g].at === spot && !isLooter(g));
   const note = (i, n) => ns.notes[i].push({ night: ns.night, ...n });
-  const report = { night: ns.night, raids: [], sabotage: null, rested: 0 };
-  for (const i of who) note(i, { kind: 'did', act: C[i].act, at: C[i].at }); // your own move, for your screen
+  // Does a guard get a look at who they chased off? 1 in 3 in the dark, 2 in 3 in the light.
+  const guardSees = (raider, lit) => C[raider].card !== 'smoke' && E !== 'fog' && (E === 'moon' || api.randInt(3) < (lit ? 2 : 1));
+  const report = { night: ns.night, event: E, raids: [], sabotage: null, rested: 0, tips: [], dark: cutLights };
+  for (const i of who) note(i, { kind: 'did', act: C[i].act, at: C[i].at, card: C[i].card || null, cardAt: C[i].cardAt ?? null });
 
   for (const i of who) {
     const c = C[i];
     if (c.act === 'raid') {
+      const lit = inLight(s, c.at);
+      const spot = raidSpot(s, c.at, api);
+      if (C[c.at] && C[c.at].card === 'deadbolt') {
+        note(i, { kind: 'locked', about: c.at });
+        report.raids.push({ at: c.at, locked: true, spot });
+        continue;
+      }
       const g = guards(c.at);
       if (g.length) {
-        // The guards get a look at the raider 1 time in 3; otherwise it was too dark to see.
-        const saw = !api.randInt(3);
+        const saw = guardSees(i, lit);
         g.forEach((k) => note(k, saw ? { kind: 'caught', about: i, at: c.at } : { kind: 'chased', at: c.at }));
-        report.raids.push({ at: c.at, blocked: true });
+        report.raids.push({ at: c.at, blocked: true, spot });
         continue;
       }
       let took = 0;
-      for (let k = 0; k < RAID_TAKE; k++) {
+      const take = E === 'sirens' ? 1 : RAID_TAKE;
+      for (let k = 0; k < take; k++) {
         const pool = [];
         for (const [r, n] of Object.entries(s.players[c.at].hand)) for (let x = 0; x < n; x++) pool.push(r);
         if (!pool.length) break;
@@ -243,12 +384,15 @@ function resolveNight(s, ev, api) {
         s.players[i].hand[r]++;
         took++;
       }
+      // A crew in the light sees who robbed them half the time (always under a full moon).
+      if (lit && c.card !== 'smoke' && E !== 'fog' && (E === 'moon' || api.randInt(OWNER_SEES) === 0)) note(c.at, { kind: 'caught', about: i, at: c.at, light: true });
       note(i, { kind: 'took', about: c.at, n: took });
-      report.raids.push({ at: c.at, n: took });
+      report.raids.push({ at: c.at, n: took, spot, lit });
+      if (took) drawCard(s, i, api, null); // a good haul: the Looter finds something useful
     } else if (c.act === 'sabotage') {
       const g = guards('gen');
       if (g.length) {
-        const saw = !api.randInt(3);
+        const saw = guardSees(i, true); // the generator is always in its own light
         g.forEach((k) => note(k, saw ? { kind: 'caught', about: i, at: 'gen' } : { kind: 'chased', at: 'gen' }));
         report.sabotage = { blocked: true };
       } else {
@@ -258,17 +402,36 @@ function resolveNight(s, ev, api) {
       }
     } else if (c.act === 'rest') {
       report.rested++;
-      const have = api.R.res.filter((r) => s.bank[r] > 0);
-      if (have.length) api.gain(i, have[api.randInt(have.length)], 1);
+      for (let k = 0; k < (E === 'drop' ? 2 : 1); k++) {
+        const have = api.R.res.filter((r) => s.bank[r] > 0);
+        if (have.length) api.gain(i, have[api.randInt(have.length)], 1);
+      }
     }
   }
-  // Patrols: who they kept an eye on stayed home or went out. The Night Watch also sees where.
+  // Patrols and flashlights: who they kept an eye on stayed home or went out (the Night
+  // Watch and a flashlight also see where). Nothing, if the lights are out.
+  const look = (i, about, sharp) => {
+    if (dark || C[about].card === 'smoke') return note(i, { kind: 'dark', about });
+    const went = where[about];
+    if (sharp) note(i, { kind: went === 'home' ? 'home' : 'went', about, at: went });
+    else note(i, { kind: went === 'home' ? 'home' : 'out', about });
+  };
   for (const i of who) {
     const c = C[i];
-    if (c.act !== 'patrol') continue;
-    const went = where[c.at];
-    if (ns.roles[i] === 'watch') note(i, { kind: went === 'home' ? 'home' : 'went', about: c.at, at: went });
-    else note(i, { kind: went === 'home' ? 'home' : 'out', about: c.at });
+    if (c.act === 'patrol') look(i, c.at, ns.roles[i] === 'watch');
+    if (c.card === 'flashlight') look(i, c.cardAt, true);
+  }
+  // The radio: true tips (someone who went out) and fake ones read the same way.
+  for (const i of who) {
+    const c = C[i];
+    if (c.card === 'radio') {
+      const outs = who.filter((j) => j !== i && C[j].act !== 'rest');
+      report.tips.push(outs.length ? outs[api.randInt(outs.length)] : null);
+    } else if (c.card === 'faketip') report.tips.push(c.cardAt);
+  }
+  for (let k = report.tips.length - 1; k > 0; k--) {
+    const j = api.randInt(k + 1);
+    [report.tips[k], report.tips[j]] = [report.tips[j], report.tips[k]];
   }
   ns.reports.push(report);
   ns.choices = {};
@@ -281,14 +444,17 @@ function resolveNight(s, ev, api) {
 // The narrator's dawn report, as lines of text.
 export function reportLines(s, rep, name) {
   const out = [`Dawn, after night ${rep.night}.`];
+  if (rep.dark) out.push('Someone cut the lights last night. Nobody could see a thing.');
   for (const r of rep.raids) {
-    if (r.blocked) out.push(`Someone tried to raid ${name(r.at)}'s camp, but a guard ran them off.`);
+    if (r.locked) out.push(`Someone tried to break into ${name(r.at)}'s camp, but the deadbolt held.`);
+    else if (r.blocked) out.push(`Someone tried to raid ${name(r.at)}'s camp, but a guard ran them off.`);
     else if (r.n) out.push(`${name(r.at)}'s camp was raided: ${r.n} ${r.n === 1 ? 'supply' : 'supplies'} gone.`);
     else out.push(`Someone broke into ${name(r.at)}'s camp and found nothing.`);
   }
   if (rep.sabotage && rep.sabotage.blocked) out.push('Someone went for the generator, but a guard chased them off.');
   else if (rep.sabotage) out.push(`The generator was sabotaged: ${rep.sabotage.n} Power lost.`);
   if (!rep.raids.length && !rep.sabotage) out.push('A quiet night. Nothing was taken.');
+  for (const t of rep.tips || []) out.push(t === null ? 'Radio tip: everyone stayed in last night.' : `Radio tip: ${name(t)} was seen out last night.`);
   return out;
 }
 
@@ -307,9 +473,10 @@ function resolveVote(s, ev, api) {
   if (cut !== null) {
     ns.out[cut] = true;
     result.role = ns.roles[cut];
-    // Their supplies go back to the city.
+    // Their supplies and Night cards go back to the city.
     const h = s.players[cut].hand;
     for (const r of Object.keys(h)) { s.bank[r] += h[r]; h[r] = 0; }
+    ns.cards[cut] = [];
     api.log(`${api.name(cut)} is cut off the grid. They were ${result.role === 'looter' ? 'a Looter!' : `${result.role === 'watch' ? 'the Night Watch' : 'a crew'}.`}`);
   } else {
     api.log(top && leaders.length > 1 ? 'A tie. Nobody is cut off.' : 'Nobody is cut off.');
@@ -325,11 +492,12 @@ function resolveVote(s, ev, api) {
   if (ns.night >= ns.nights) return win(s, 'looter', ev, api, `Night ${ns.nights} is over and the generator never came on. The Looters win.`);
 
   // A new day: whoever was up next, or the next crew still on the grid.
+  ns.surge = ns.event === 'surge';
   let t = ns.resumeTurn;
   while (ns.out[t]) t = (t + 1) % s.players.length;
   s.turn = t;
   s.phase = 'roll';
-  api.log(`Day ${ns.night + 1}. ${api.name(t)}'s turn.`);
+  api.log(`Day ${ns.night + 1}. ${api.name(t)}'s turn.${ns.surge ? ' Power surge: feeding counts double today.' : ''}`);
   ev.push({ t: 'turn', p: t });
 }
 
@@ -376,6 +544,8 @@ export function view(s, v, me) {
     voted: Object.keys(ns.votes).map(Number),
     myVote: me >= 0 && Object.prototype.hasOwnProperty.call(ns.votes, me) ? ns.votes[me] : undefined,
     notes: open ? ns.notes : ns.notes.map((n, j) => (j === me ? n : [])),
+    cards: ns.cards.map((c, j) => (open || j === me ? c.slice() : null)),
+    cardCount: ns.cards.map((c) => c.length),
   };
   delete v.ns.choices;
   delete v.ns.votes;

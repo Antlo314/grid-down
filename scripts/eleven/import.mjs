@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { walkLines, rulesLines } from '../../public/js/ui/narration.js';
 import { lobbyLines } from '../../public/js/ui/lobbyguide.js';
 import { listRules } from '../../public/js/shared/rules/index.js';
+import { NS_VOICE } from '../../public/js/ui/nsaudio.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const fromArg = process.argv.indexOf('--from');
@@ -39,6 +40,12 @@ const MAP = [
   ['music/victory', 'music/victory', 'music'],
   ['music/defeat', 'music/defeat', 'music'],
   ['cine/wind_loop', 'music/wind_loop', 'bedloop'],
+  // Night Shift: the narrator, one-shot sounds, and the night's loops
+  ...NS_VOICE.map((n) => [`ns/${n}`, `ns/${n}`, 'voice']),
+  ...['night_fall', 'dawn', 'glass_break', 'sparks', 'radio_tip', 'cutoff', 'night_card'].map((n) => [`ns/${n}`, `sfx/${n}`, 'sfx']),
+  ['ns/night_ambience', 'ns/night_ambience', 'bedloop'],
+  ['ns/heartbeat', 'ns/heartbeat', 'bedloop'],
+  ['sfx/generator_hum', 'ns/generator_hum', 'bedloop'],
 ];
 
 const ff = (args) => execFileSync('ffmpeg', ['-hide_banner', '-y', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });

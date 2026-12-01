@@ -14,6 +14,7 @@ const SFX_FILES = {
   declined: 'trade_declined', turn: 'your_turn', endTurn: 'end_turn', click: 'button_click', win: 'victory', lose: 'defeat',
   shuffle: 'card_shuffle', deal: 'card_deal', place: 'tile_place',
   flipTile: 'tile_flip', cityReady: 'city_ready', raidersMove: 'raiders_move', bonus: 'bonus', whoosh: 'whoosh',
+  nightFall: 'night_fall', dawn: 'dawn', glass: 'glass_break', sparks: 'sparks', radioTip: 'radio_tip', cutoff: 'cutoff', nightCard: 'night_card',
 };
 const MUSIC_FILES = { menu: 'menu_theme', game: 'ambient_loop' };
 const CUE_FILES = { intro: 'intro_score', raid: 'raid_sting', win: 'victory', lose: 'defeat' };
@@ -35,7 +36,7 @@ let vol = (() => { const n = parseFloat(get('gd.vol')); return Number.isFinite(n
 export const audio = () => ({ sfx: sfxOn, music: musicOn, vol });
 export const isMuted = () => !sfxOn && !musicOn;
 export function setMuted(m) { setSfxOn(!m); setMusicOn(!m); }
-export function setSfxOn(on) { sfxOn = !!on; put('gd.sfx', sfxOn ? '1' : '0'); if (sfxOn) { unlock(); preloadSfx(); } }
+export function setSfxOn(on) { sfxOn = !!on; put('gd.sfx', sfxOn ? '1' : '0'); if (sfxOn) { unlock(); preloadSfx(); } else stopLoops(0.3); }
 export function setMusicOn(on) { musicOn = !!on; put('gd.music', musicOn ? '1' : '0'); if (musicOn) unlock(); syncMusic(); }
 export function setVolume(v) {
   vol = Math.min(1, Math.max(0, Number(v) || 0));
@@ -173,6 +174,53 @@ export function stopCue(secs = 0.8) {
   setTrackLevel(secs + 1);
 }
 
+// ---- looping beds on the sound-effects bus (Night Shift's night, heartbeat, generator hum) ----
+// setLoop(kind, name, level): fades that loop to the level (0 stops it). Safe to call every repaint.
+const loops = {};
+export function setLoop(kind, name, level = 0, secs = 1.5) {
+  const key = `${kind}/${name}`;
+  const lp = loops[key];
+  const want = sfxOn ? Math.max(0, level) : 0;
+  if (!want) {
+    if (!lp) return;
+    delete loops[key];
+    if (lp.pending) return;
+    const t = ctx.currentTime;
+    lp.gain.gain.cancelScheduledValues(t); lp.gain.gain.setValueAtTime(lp.gain.gain.value, t);
+    lp.gain.gain.linearRampToValueAtTime(0, t + secs);
+    try { lp.src.stop(t + secs + 0.05); } catch { /* done */ }
+    return;
+  }
+  if (!build()) return;
+  if (lp) {
+    if (Math.abs(lp.level - want) > 0.01) {
+      lp.level = want;
+      const t = ctx.currentTime;
+      lp.gain.gain.cancelScheduledValues(t); lp.gain.gain.setValueAtTime(lp.gain.gain.value, t);
+      lp.gain.gain.linearRampToValueAtTime(want, t + secs);
+    }
+    return;
+  }
+  const me = { level: want, src: null, gain: null, pending: true };
+  loops[key] = me;
+  load(kind, name).then((buf) => {
+    if (loops[key] !== me || !buf || !ctx) { if (loops[key] === me) delete loops[key]; return; }
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(me.level, t + secs);
+    src.connect(g).connect(sfxBus); src.start();
+    me.src = src; me.gain = g; me.pending = false;
+  });
+}
+export function stopLoops(secs = 1) {
+  for (const key of Object.keys(loops)) {
+    const lp = loops[key];
+    if (lp.pending) { delete loops[key]; continue; }
+    const [kind, name] = key.split('/');
+    setLoop(kind, name, 0, secs);
+  }
+}
+
 // ---- speech: intro narration and idle hints -------------------------------------------------
 let speech = null;
 export function speak(kind, name) {
@@ -269,6 +317,7 @@ export const sfx = {
   shuffle: call('shuffle'), deal: call('deal'), place: call('place'),
   flip: (level) => playSfx('draw', level),
   flipTile: call('flipTile'), cityReady: call('cityReady'), raidersMove: call('raidersMove'), bonus: call('bonus'), whoosh: call('whoosh'),
+  nightFall: call('nightFall'), dawn: call('dawn'), glass: call('glass'), sparks: call('sparks'), radioTip: call('radioTip'), cutoff: call('cutoff'), nightCard: call('nightCard'),
   // the opening die: rattling in your hand, then clacking off the table (synthesized, no file needed)
   rattle: () => { if (!sfxOn || !ctx) return; noise(0.035, { gain: 0.06, freq: 2400 + Math.random() * 1600 }); noise(0.03, { gain: 0.045, freq: 3200, at: 0.03 + Math.random() * 0.03 }); },
   clack: (s = 0.5) => { if (!sfxOn || !ctx) return; noise(0.03 + s * 0.03, { gain: 0.025 + s * 0.09, freq: 1800 + Math.random() * 1800 }); tone(900 + Math.random() * 500, 0.025, { type: 'square', gain: 0.008 + s * 0.02 }); },

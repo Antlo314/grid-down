@@ -54,7 +54,7 @@ export function rulesSections(R, winPoints = R.winPoints) {
   const P = R.pieces;
   const camp = lower(P.camp.name);
   const knight = Object.values(R.cards).find((c) => c.effect === 'knight');
-  const zones = Object.values(R.zones);
+  const zones = Object.values(R.zones).filter((z) => z.count);
   const makers = zones.filter((z) => z.makes).map((z) => `${z.count} ${plural(z.count, z.name)}, which make ${R.resources[z.makes].name}`);
   const dead = zones.filter((z) => !z.makes).map((z) => (z.count === 1
     ? `The ${z.name} makes nothing.${z.raiders ? ' The Raiders start there.' : ''}`

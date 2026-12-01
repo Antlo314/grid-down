@@ -73,6 +73,7 @@ export function defsFor(R) {
   const d = `<defs>
 ${Object.entries(R.zones).map(([id, z]) => tint(`g-${id}`, z.color, z.makes ? 0.26 : 0.18)).join('')}
 ${PLAYER_COLORS.map((c) => `<radialGradient id="light-${c.id}"><stop offset="0" stop-color="${c.hex}" stop-opacity=".75"/><stop offset=".45" stop-color="${c.hex}" stop-opacity=".24"/><stop offset="1" stop-color="${c.hex}" stop-opacity="0"/></radialGradient>`).join('')}
+<radialGradient id="gen-glow"><stop offset="0" stop-color="#ffd27a" stop-opacity=".85"/><stop offset=".4" stop-color="#ffbe5a" stop-opacity=".35"/><stop offset="1" stop-color="#ffaa3c" stop-opacity="0"/></radialGradient>
 <radialGradient id="raid-glow"><stop offset="0" stop-color="#ff2b2b" stop-opacity=".55"/><stop offset="1" stop-color="#ff2b2b" stop-opacity="0"/></radialGradient>
 <pattern id="hazard" width="11" height="11" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="11" fill="#ff3b3b" opacity=".16"/></pattern>
 <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
@@ -133,13 +134,13 @@ export function tileSVG(R, t, i, { held = false, flash = false, build = null } =
   const body = `<polygon class="tile-base" points="${poly}"/>
 ${blocksSVG(i)}
 <polygon class="tile-tint" points="${poly}" fill="url(#g-${t.zone})"/>
-${dead ? `<polygon points="${poly}" fill="url(#hazard)"/>` : ''}
+${dead && !z.generator ? `<polygon points="${poly}" fill="url(#hazard)"/>` : ''}
 ${held ? `<polygon class="tile-held" points="${poly}"/>` : ''}
 ${flash ? `<polygon class="tile-flash" points="${poly}" fill="${held ? '#ff3b3b' : z.color}"/>` : ''}
 <polygon class="tile-rim" points="${poly}" stroke="${z.color}"/>
 ${zoneIcon(z.icon, z.color)}`;
   const numbered = t.num !== null && t.num !== undefined;
-  const mark = dead ? `<text class="dz" y="18">${z.name.toUpperCase()}</text>` : numbered ? chip(t.num, held) : '';
+  const mark = z.generator ? '<text class="dz gen" y="18">GENERATOR</text>' : dead ? `<text class="dz" y="18">${z.name.toUpperCase()}</text>` : numbered ? chip(t.num, held) : '';
   if (!build) return `${body}\n${mark}`;
   const face = build.lay === null || build.lay === undefined
     ? body
@@ -198,6 +199,19 @@ export function boardSVG(v, ui = {}) {
   });
   out.push(`<g class="lights">${lights.join('')}</g>`);
 
+  // Night Shift: the City Generator's glow (it lights the zones around it), and its meter
+  if (v.ns && v.ns.gen !== null && v.ns.gen !== undefined && v.tiles[v.ns.gen]) {
+    const h = T.hexes[v.ns.gen];
+    const fill = Math.max(0, Math.min(1, v.ns.power / v.ns.target));
+    const r = 30;
+    const len = 2 * Math.PI * r;
+    out.push(`<g class="ns-genfx" transform="translate(${f(h.x)},${f(h.y)})">
+<circle class="gen-pool" r="${f(HEX_SIZE * 2.6)}" fill="url(#gen-glow)" style="opacity:${f(0.25 + 0.6 * fill)}"/>
+<circle class="gen-track" r="${r}"/>
+<circle class="gen-meter" r="${r}" stroke-dasharray="${f(len * fill)} ${f(len)}" transform="rotate(-90)"/>
+</g>`);
+  }
+
   // supply routes
   const routes = [];
   v.edges.forEach((p, id) => {
@@ -236,10 +250,10 @@ export function boardSVG(v, ui = {}) {
 
   // things you can tap
   const hl = [];
-  if (ui.mode === 'camp' || ui.mode === 'stronghold') {
+  if (ui.mode === 'camp' || ui.mode === 'stronghold' || ui.mode === 'ns') {
     for (const id of ui.spots || []) {
       const p = T.verts[id];
-      hl.push(`<g class="spot${ui.mode === 'stronghold' ? ' up' : ''}" data-v="${id}"><circle class="hitbox" cx="${f(p.x)}" cy="${f(p.y)}" r="27"/><circle class="ring" cx="${f(p.x)}" cy="${f(p.y)}" r="${ui.mode === 'stronghold' ? 19 : 11}"/></g>`);
+      hl.push(`<g class="spot${ui.mode !== 'camp' ? ' up' : ''}" data-v="${id}"><circle class="hitbox" cx="${f(p.x)}" cy="${f(p.y)}" r="27"/><circle class="ring" cx="${f(p.x)}" cy="${f(p.y)}" r="${ui.mode === 'stronghold' ? 19 : 11}"/></g>`);
     }
   } else if (ui.mode === 'route') {
     for (const id of ui.spots || []) {
@@ -257,6 +271,19 @@ export function boardSVG(v, ui = {}) {
     }
   }
   if (hl.length) out.push(`<g class="hl">${hl.join('')}</g>`);
+
+  // Night Shift, at dawn: a marker on every camp that was hit last night
+  const rep = v.ns && ['dawn', 'vote'].includes(v.phase) && v.status === 'playing' ? v.ns.reports[v.ns.reports.length - 1] : null;
+  if (rep) {
+    const marks = rep.raids.filter((r) => r.spot !== null && r.spot !== undefined && T.verts[r.spot]).map((r, k) => {
+      const p = T.verts[r.spot];
+      const held = r.locked || r.blocked;
+      return `<g class="ns-mark ${held ? 'held' : 'hit'}" style="--d:${k * 250}ms" transform="translate(${f(p.x)},${f(p.y - 26)})"><g class="nm-in"><circle r="15"/>${held
+        ? '<path d="M0-9 8-6 7.5 2C6 7 0 10 0 10S-6 7-7.5 2L-8-6z"/>'
+        : '<rect x="-7.5" y="-8" width="15" height="16" rx="1"/><path class="crack" d="M-1-1-6-6M-1-1 6-5M-1-1 5 7M-1-1-5 6"/>'}</g></g>`;
+    });
+    if (marks.length) out.push(`<g class="ns-marks">${marks.join('')}</g>`);
+  }
   out.push('</svg>');
   return out.join('');
 }

@@ -480,7 +480,7 @@ console.log('ok  idle connections get hung up');
   const ends = Object.values(dusk.deadlines || {});
   assert.equal(ends.length, 2, 'both people have a clock at night');
   assert.equal(ends[0], ends[1], 'one clock for the whole night');
-  assert.ok(ends[0] - dusk.now <= 31000, 'about 30 seconds to pick');
+  assert.ok(ends[0] - dusk.now <= 41000, 'about 40 seconds to pick');
   // After a CPU picks, the clock doesn't restart.
   advance(2000);
   const later = last(N1, 'game');

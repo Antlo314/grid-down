@@ -18,6 +18,8 @@ Check ElevenLabs' current terms for commercial use of each output type before se
 | `music/wind_loop` | Wind bed under the in-game loop |
 | `intro/` | Intro narration (`vo-1`…`vo-5`), one sound per scene, and the logo slam |
 | `hints/` | Spoken hints when a player sits idle on their move |
+| `ns/` | Night Shift: the narrator's night, dawn and vote lines, and the night ambience, heartbeat and generator hum loops |
+| `sfx/night_fall`, `dawn`, `glass_break`, `sparks`, `radio_tip`, `cutoff`, `night_card` | Night Shift sound effects |
 
 ## Synthesized fallback
 

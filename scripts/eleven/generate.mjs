@@ -47,6 +47,29 @@ const WALK = walkLines();
 const RULES = rulesLines(listRules());
 // The open lobby's guide (public/js/ui/lobbyguide.js).
 const LOBBY = lobbyLines();
+// Night Shift's narrator: night falls, each night event, dawn, the vote, the end.
+// (Names match NS_VOICE in public/js/ui/nsaudio.js.)
+const NS_LINES = [
+  ['ns/night-falls', 'Night falls. Everyone... pick your move.'],
+  ['ns/ev-moon', 'A full moon tonight. Nothing hides in this light.'],
+  ['ns/ev-storm', 'A storm rolls in. Nobody will see a thing out there.'],
+  ['ns/ev-fog', 'Thick fog tonight. A guard can stop a raid... but not see who it was.'],
+  ['ns/ev-sirens', 'Sirens all over the city. Everyone is on edge tonight.'],
+  ['ns/ev-drop', 'A supply drop came in. Stay home tonight, and you eat well.'],
+  ['ns/ev-surge', 'A power surge is coming. Tomorrow, everything you feed the generator counts double.'],
+  ['ns/dawn-quiet', 'Dawn. A quiet night. Nothing was taken.'],
+  ['ns/dawn-hit', 'Dawn. Somebody got hit last night.'],
+  ['ns/dawn-sabotage', 'Dawn. Someone got to the generator.'],
+  ['ns/vote', "Time to vote. Who's keeping this city dark?"],
+  ['ns/cut-looter', 'Cut off the grid. They were a Looter.'],
+  ['ns/cut-crew', 'Cut off the grid. They were... an honest crew.'],
+  ['ns/cut-none', 'Nobody is cut off. Not tonight.'],
+  ['ns/win-crew', 'The generator roars to life. The lights are back. The crews win.'],
+  ['ns/win-looter', 'The city stays dark. The Looters win.'],
+  ['ns/role-looter', 'You are a Looter. Keep it secret.'],
+  ['ns/role-crew', 'You are a crew. Find the Looters... before the last night.'],
+];
+
 // Spoken hints when a player sits idle on their own move.
 const HINTS = [
   ['hints/order', 'Hold the screen, shake the die, and let go.'],
@@ -76,6 +99,16 @@ const SFX = [
   ['sfx/victory', 'Big power coming back on: generators roaring to life, floodlights clunking on one by one, triumphant', 4, false],
   ['sfx/button_click', 'A single short crisp mechanical toggle switch click', 0.5, false],
   ['sfx/generator_hum', 'Steady low diesel generator hum with a faint electrical buzz, seamless background', 8, true],
+  // Night Shift
+  ['ns/night_ambience', 'A blacked-out city at night: crickets, a faint cold wind, a dog barking far away, a distant siren, very quiet and tense, seamless background', 15, true],
+  ['ns/heartbeat', 'A slow tense human heartbeat, low muffled thumps, steady, seamless background', 6, true],
+  ['ns/night_fall', 'Ominous low cinematic swell with a single deep distant bell toll as night falls', 2.5, false],
+  ['ns/dawn', 'Early dawn in an empty city: a few birds start to chirp, a soft warm swell', 2.5, false],
+  ['ns/glass_break', 'A window smashed with a crowbar, glass shattering, then quick footsteps running away', 1.6, false],
+  ['ns/sparks', 'Electrical sparks crackling and a breaker popping, a generator sputtering and coughing', 1.6, false],
+  ['ns/radio_tip', 'A burst of radio static with a short garbled voice and a click', 1.2, false],
+  ['ns/cutoff', 'A heavy power switch thrown off with a falling electrical whine, then a metal door slammed shut', 1.6, false],
+  ['ns/night_card', 'A playing card flipped onto a table with a soft eerie shimmer', 0.8, false],
 ];
 
 // Cinematic batch: intro beds and hits, plus the rest of the in-game set (names match the
@@ -151,7 +184,7 @@ function save(name, buf) {
 
 const has = (name) => existsSync(join(OUT, `${name}.mp3`));
 // A read-aloud line counts as made only if it was recorded from the text it has now.
-const SCRIPTED = new Map([...WALK, ...RULES, ...LOBBY]);
+const SCRIPTED = new Map([...WALK, ...RULES, ...LOBBY, ...NS_LINES]);
 const takeText = (name) => { try { return readFileSync(join(OUT, `${name}.txt`), 'utf8'); } catch { return null; } };
 const current = (name) => has(name) && (!SCRIPTED.has(name) || takeText(name) === SCRIPTED.get(name));
 
@@ -161,8 +194,8 @@ async function main() {
   const onlyArg = process.argv.indexOf('--only');
   const only = onlyArg > 0 ? process.argv[onlyArg + 1] : '';
   const mine = ([n]) => n.startsWith(only);
-  const todo = [...NARRATION, ...WALK, ...RULES, ...LOBBY, ...HINTS, ...SFX, ...CINE, ...MUSIC].filter(mine).filter(([n]) => !current(n));
-  const chars = [...NARRATION, ...WALK, ...RULES, ...LOBBY, ...HINTS].filter(mine).filter(([n]) => !current(n)).reduce((a, [, t]) => a + t.length, 0);
+  const todo = [...NARRATION, ...WALK, ...RULES, ...LOBBY, ...NS_LINES, ...HINTS, ...SFX, ...CINE, ...MUSIC].filter(mine).filter(([n]) => !current(n));
+  const chars = [...NARRATION, ...WALK, ...RULES, ...LOBBY, ...NS_LINES, ...HINTS].filter(mine).filter(([n]) => !current(n)).reduce((a, [, t]) => a + t.length, 0);
   const secs = [...SFX, ...CINE].filter(mine).filter(([n]) => !has(n)).reduce((a, [, , s]) => a + s, 0);
   const mus = MUSIC.filter(mine).filter(([n]) => !has(n)).reduce((a, [, , s]) => a + s, 0);
   console.log(`${todo.length} to make: ${chars} characters of speech, ${secs.toFixed(1)}s of sound effects, ${mus}s of music`);
@@ -189,7 +222,7 @@ async function main() {
   };
 
   for (const [name, text] of NARRATION.filter(mine)) await speak(name, text, NARRATION_VOICE);
-  for (const [name, text] of [...WALK, ...RULES, ...LOBBY].filter(mine)) await speak(name, text, NARRATION_VOICE);
+  for (const [name, text] of [...WALK, ...RULES, ...LOBBY, ...NS_LINES].filter(mine)) await speak(name, text, NARRATION_VOICE);
   for (const [name, text] of HINTS.filter(mine)) await speak(name, text, HINT_VOICE);
   for (const [name, text, seconds, loop] of [...SFX, ...CINE].filter(mine)) {
     if (has(name)) continue;
@@ -206,7 +239,7 @@ async function main() {
   writeFileSync(join(OUT, 'manifest.json'), JSON.stringify({
     made: new Date().toISOString(),
     narrator: voice || NARRATOR[0], model: TTS_MODEL,
-    narration: NARRATION, walk: WALK, rules: RULES, hints: HINTS, sfx: SFX, cine: CINE, music: MUSIC,
+    narration: NARRATION, walk: WALK, rules: RULES, nightshift: NS_LINES, hints: HINTS, sfx: SFX, cine: CINE, music: MUSIC,
   }, null, 2));
   console.log(`done. narrator voice: ${voice ? voice.name : 'n/a'}`);
 }

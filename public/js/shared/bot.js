@@ -430,6 +430,16 @@ function suspicion(v, i) {
     } else if (note.kind === 'out') sus[note.about] += badNight(r) ? 1.5 : 0.3;
     else if (note.kind === 'home') sus[note.about] -= badNight(r) ? 1.5 : 0.4;
   }
+  // Radio tips (some are fakes a Looter planted): a little weight, more on a bad night.
+  const myNotes = ns.notes[i];
+  for (const r of ns.reports) {
+    for (const t of r.tips || []) {
+      if (t === null || t === i) continue;
+      // I saw them stay home that night: the tip was a plant
+      if (myNotes.some((n) => n.night === r.night && n.kind === 'home' && n.about === t)) continue;
+      sus[t] += badNight(r) ? 1 : 0.4;
+    }
+  }
   // What people said, weighed by how much I trust whoever said it. A lie about me
   // (I know where I was) gives the liar away.
   const wentOut = (night) => ns.notes[i].some((n) => n.night === night && n.kind === 'did' && n.act !== 'rest');
@@ -471,8 +481,51 @@ function talkScore(v) {
 
 const argmax = (list, score) => list.reduce((b, x) => (b === null || score(x) > score(b) ? x : b), null);
 
-function nsNight(s, i, v) {
+// Add a Night card to tonight's move, if it's worth playing.
+function withCard(s, i, v, m) {
   const ns = v.ns;
+  const hand = (ns.cards && ns.cards[i]) || [];
+  if (!hand.length) return m;
+  const has = (c) => hand.includes(c);
+  const others = v.players.map((_, j) => j).filter((j) => j !== i && !ns.out[j]);
+  const r = chance(s, i, 31);
+  const play = (card, cardAt) => ({ ...m, card, ...(cardAt !== undefined ? { cardAt } : {}) });
+  if (ns.roles[i] === 'looter') {
+    const sneaky = m.act === 'raid' || m.act === 'sabotage';
+    if (sneaky && has('smoke') && r < 0.7) return play('smoke');
+    if (sneaky && has('lightsout') && r < 0.75) return play('lightsout');
+    if (has('faketip') && r < 0.55) {
+      const crews = others.filter((j) => ns.roles[j] !== 'looter');
+      const sc = talkScore(v);
+      const who = argmax(crews, (j) => sc[j] + chance(s, j, 32));
+      if (who !== null) return play('faketip', who);
+    }
+    if (hand.length >= HAND_FULL && sneaky) return play(hand[0], hand[0] === 'faketip' ? others.find((j) => ns.roles[j] !== 'looter') : undefined);
+    return m;
+  }
+  const sus = suspicion(v, i);
+  const top = argmax(others, (j) => sus[j] + chance(s, j, 33) * 0.5);
+  const rich = v.players[i].handCount >= 5;
+  if (has('deadbolt') && !(m.act === 'guard' && m.at === i) && (rich || r < 0.3)) return play('deadbolt');
+  if (has('flashlight') && top !== null && !(m.act === 'patrol' && m.at === top) && r < 0.7) return play('flashlight', top);
+  if (has('radio') && r < 0.6) return play('radio');
+  if (hand.length >= HAND_FULL) {
+    const c = hand[0];
+    if (c === 'flashlight' && top !== null) return play(c, top);
+    if (c !== 'flashlight') return play(c);
+  }
+  return m;
+}
+const HAND_FULL = NS.HAND_MAX;
+const BLEND = 0.85; // a Looter feeds about this share of what the crews feed
+
+function nsNight(s, i, v) {
+  return withCard(s, i, v, nsNightMove(s, i, v));
+}
+
+function nsNightMove(s, i, v) {
+  const ns = v.ns;
+  const ev = ns.event;
   const role = ns.roles[i];
   const others = v.players.map((_, j) => j).filter((j) => j !== i && !ns.out[j]);
   const roll = chance(s, i, 1);
@@ -481,12 +534,18 @@ function nsNight(s, i, v) {
   if (role === 'looter') {
     const crews = others.filter((j) => ns.roles[j] !== 'looter');
     const heat = talkScore(v)[i];
-    const raid = heat >= 4 ? 0.35 : 0.6;
+    let raid = heat >= 4 ? 0.35 : 0.6;
+    if (ev === 'moon') raid -= 0.2;
+    if (ev === 'sirens') raid -= 0.25;
+    if (ev === 'fog' || ev === 'storm') raid += 0.1;
     if (crews.length && roll < raid) {
-      const at = chance(s, i, 14) < 0.4 ? richest(crews) : crews[Math.floor(chance(s, i, 15) * crews.length)];
+      // crews out in the dark are easier to rob unseen
+      const dark = crews.filter((j) => !NS.inLight(v, j));
+      const pool = dark.length && chance(s, i, 16) < 0.75 ? dark : crews;
+      const at = chance(s, i, 14) < 0.4 ? richest(pool) : pool[Math.floor(chance(s, i, 15) * pool.length)];
       return { type: 'NIGHT', act: 'raid', at };
     }
-    if (roll < raid + 0.22 && ns.power >= ns.target * 0.3) return { type: 'NIGHT', act: 'sabotage' };
+    if (roll < raid + (ev === 'sirens' ? 0.45 : 0.22) && ns.power >= ns.target * 0.3) return { type: 'NIGHT', act: 'sabotage' };
     if (crews.length && roll < 0.9) return { type: 'NIGHT', act: 'patrol', at: crews[Math.floor(chance(s, i, 2) * crews.length)] };
     return { type: 'NIGHT', act: 'rest' };
   }
@@ -501,8 +560,9 @@ function nsNight(s, i, v) {
   if (role === 'watch') {
     return roll < 0.6 && watchOn !== null ? { type: 'NIGHT', act: 'patrol', at: watchOn } : { type: 'NIGHT', act: 'guard', at: guardOn() };
   }
-  if (roll < 0.5) return { type: 'NIGHT', act: 'guard', at: guardOn() };
-  if (roll < 0.85 && watchOn !== null) return { type: 'NIGHT', act: 'patrol', at: watchOn };
+  const blind = ev === 'storm'; // patrols see nothing tonight
+  if (roll < (blind ? 0.75 : 0.5)) return { type: 'NIGHT', act: 'guard', at: guardOn() };
+  if (roll < (ev === 'drop' ? 0.7 : 0.85) && watchOn !== null && !blind) return { type: 'NIGHT', act: 'patrol', at: watchOn };
   return { type: 'NIGHT', act: 'rest' };
 }
 
@@ -567,14 +627,18 @@ function nsFeed(s, i) {
   if (!have) return null;
   const give = emptyHand(R);
   if (ns.roles[i] === 'looter') {
-    if (have < 2 || chance(s, i, 13) > 0.7) return null;
+    // blend in: keep up with what the others feed, just a little behind
+    const live = s.players.map((_, j) => j).filter((j) => j !== i && !ns.out[j] && ns.roles[j] !== 'looter');
+    const avg = live.reduce((a, j) => a + ns.fed[j], 0) / Math.max(1, live.length);
+    const behind = avg * BLEND - ns.fed[i];
+    if (have < 2 || (behind <= 0 && chance(s, i, 13) > 0.4)) return null;
     const r = argmax(R.res.filter((x) => h[x] > 0), (x) => h[x]);
-    give[r] = Math.min(h[r], have >= 5 ? 2 : 1);
+    give[r] = Math.min(h[r], Math.max(1, Math.min(behind > 3 ? 3 : 2, have - 1)));
     if (ns.power + NS.powerOf(give) >= ns.target) return null;
     return { type: 'FEED', give };
   }
   const left = ns.nights - ns.night;
-  const g = left <= 2 ? null : goal(s, i);
+  const g = left <= 2 || ns.surge ? null : goal(s, i);
   for (const r of R.res) give[r] = Math.max(0, h[r] - (g ? (g.cost[r] || 0) : 0));
   const n = total(give);
   if (!n) return null;

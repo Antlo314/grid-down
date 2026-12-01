@@ -16,6 +16,9 @@ function normalize(def) {
     const made = z.makes ? R.resources[z.makes] : null;
     return [id, { ...z, color: z.color || (made && made.color) || '#888', icon: z.icon || (made && made.icon) || 'box' }];
   }));
+  // Night Shift's City Generator sits on the middle zone. Never dealt in a normal game
+  // (count 0); the Raiders start parked beside it.
+  if (!R.zones.gen) R.zones.gen = { name: 'City Generator', makes: null, count: 0, color: '#ffd60a', icon: 'bolt', raiders: true, generator: true, model: 'generator' };
   R.cards = Object.fromEntries(Object.entries(R.cards).map(([id, c]) => [id, { icon: 'radio', ...c }]));
   R.zoneCount = Object.values(R.zones).reduce((a, z) => a + z.count, 0);
   R.numberedCount = Object.values(R.zones).filter((z) => z.makes).reduce((a, z) => a + z.count, 0);

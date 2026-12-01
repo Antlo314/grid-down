@@ -134,7 +134,12 @@ export function createGame(seats, opts = {}) {
     s.turn = 0;
     log(s, 'The grid is down. Every crew rolls a die: the highest lays out the city and places first.');
   }
-  if (s.mode) NS.init(s, api(s));
+  if (s.mode) {
+    NS.init(s, api(s));
+    // The City Generator takes the middle zone (in place of a Dead Zone).
+    NS.board(s, R, T);
+    if (!s.layout) numberTiles(s, R, T);
+  }
   if (R.hooks.afterSetup) R.hooks.afterSetup(s, api(s));
   return s;
 }

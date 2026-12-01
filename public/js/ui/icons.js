@@ -52,6 +52,16 @@ const P = {
   ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
   people: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3.3 2.8-5.2 5.5-5.2s4.9 1.9 5.5 5.2"/><circle cx="16.5" cy="9.5" r="2.6"/><path d="M15.8 14c2.4.1 4.1 1.8 4.7 4.6"/>',
   center: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
+  // Night Shift: events and Night cards
+  moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 14.5v2.5"/>',
+  flashlight: '<path d="M4 8.5h7l2.5 2v3L11 15.5H4z"/><path d="M13.5 10.5 20 7v10l-6.5-3.5"/><path d="M7 12h1"/>',
+  storm: '<path d="M7 16.5a4.5 4.5 0 1 1 1.2-8.8A5.5 5.5 0 0 1 18.5 9a3.8 3.8 0 0 1-.5 7.5"/><path d="m12.5 13-2 4h3l-2 4"/>',
+  fog: '<path d="M4 8h12M7 12h13M4 16h11M8 20h9"/>',
+  siren: '<path d="M6.5 18v-5.5a5.5 5.5 0 0 1 11 0V18"/><path d="M4.5 18h15v2.5h-15z"/><path d="M12 3.5v2M5 6l1.4 1.4M19 6l-1.4 1.4"/>',
+  smoke: '<path d="M6 19c-2 0-3-1.5-3-3s1.5-3 3-3c0-2.5 2-4 4-4 1.5-3 6-3 7.5 0 2 0 3.5 1.5 3.5 3.5s-1.5 3.5-3.5 3.5H9"/><path d="M8 19h9"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  glass: '<rect x="4.5" y="4" width="15" height="16" rx="1"/><path d="M11 11 6.5 6.5M11 11l6.5-4M11 11l5 8M11 11l-4 7"/>',
 };
 
 // Painted icons (public/assets/ui/ic-*.webp) replace the line icon where one exists.

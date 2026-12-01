@@ -6,7 +6,22 @@
 import { icon } from './icons.js';
 import { esc } from './dom.js';
 import { colorHex } from '../shared/board.js';
-import { ROLE_NAMES, reportLines, claimText } from '../shared/nightshift.js';
+import { ROLE_NAMES, reportLines, claimText, NIGHT_CARDS, NIGHT_EVENTS, CARD_EVERY, HAND_MAX, inLight } from '../shared/nightshift.js';
+
+// A Night card, as a tappable tile (or a plain one when act is empty).
+export function cardTile(k, { on = false, act = '', i = 0, sm = false } = {}) {
+  const c = NIGHT_CARDS[k];
+  if (!c) return '';
+  const tag = act ? 'button' : 'div';
+  return `<${tag} class="ns-ncard ${c.side}${on ? ' on' : ''}${sm ? ' sm' : ''}"${act ? ` data-act="${act}" data-c="${k}" data-i="${i}"` : ''}>${icon(c.icon)}<b>${c.name}</b>${sm ? '' : `<small>${c.text}</small>`}</${tag}>`;
+}
+
+// Tonight's event, as a banner.
+export function eventBox(v, { past = false } = {}) {
+  const e = v.ns && NIGHT_EVENTS[v.ns.event];
+  if (!e || v.ns.event === 'calm') return '';
+  return `<div class="ns-event ev-${v.ns.event}">${icon(e.icon)}<div><b>${past ? 'Last night: ' : ''}${e.name}</b><small>${e.text}</small></div></div>`;
+}
 
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const nm = (v, j) => esc((v.players[j] && v.players[j].name) || '');
@@ -42,8 +57,10 @@ export function nsStrip(v) {
   const role = myRole(v);
   const pct = Math.min(100, Math.round((100 * ns.power) / ns.target));
   const nightNow = ['dusk', 'dawn', 'vote'].includes(v.phase) ? ns.night : ns.night + 1; // a game that ended at a vote stays on that night
+  const nCards = v.me >= 0 && ns.cards && ns.cards[v.me] ? ns.cards[v.me].length : 0;
+  const ev = nsPhase(v) && ns.event && ns.event !== 'calm' ? NIGHT_EVENTS[ns.event] : null;
   const roleBtn = role
-    ? `<button class="ns-role r-${role}" data-act="ns-role">${icon(role === 'looter' ? 'dead' : 'shield')}<span>${v.me >= 0 && ns.out[v.me] ? 'Off the grid' : `You: <b>${ROLE_NAMES[role]}</b>`}</span></button>`
+    ? `<button class="ns-role r-${role}" data-act="ns-role">${icon(role === 'looter' ? 'dead' : 'shield')}<span>${v.me >= 0 && ns.out[v.me] ? 'Off the grid' : `You: <b>${ROLE_NAMES[role]}</b>`}</span>${nCards && !ns.out[v.me] ? `<i class="ns-cardn" title="Night cards">${nCards}</i>` : ''}</button>${ev ? `<span class="ns-ev-chip" title="${esc(ev.text)}">${icon(ev.icon)}</span>` : ''}`
     : `<span class="ns-role">${icon('zoom')}<span>Watching</span></span>`;
   return `${roleBtn}
     <div class="ns-gen" title="City Generator"><span class="ns-gen-l">${icon('bolt')}<b>${Math.min(ns.power, ns.target)}</b>/${ns.target}</span><i class="ns-bar"><i style="width:${pct}%"></i></i></div>
@@ -58,7 +75,7 @@ export function nsStatus(v) {
   if (!nsOn(v) || v.status !== 'playing') return null;
   const ns = v.ns;
   const n = live(v).length;
-  if (v.phase === 'dusk') return { head: `NIGHT ${ns.night}`, sub: `Everyone picks a move in secret · ${ns.picked.length} of ${n} ready` };
+  if (v.phase === 'dusk') return { head: `NIGHT ${ns.night}${ns.event && ns.event !== 'calm' ? ` · ${NIGHT_EVENTS[ns.event].name.toUpperCase()}` : ''}`, sub: `Everyone picks a move in secret · ${ns.picked.length} of ${n} ready` };
   if (v.phase === 'dawn') return { head: 'DAWN', sub: `Say what you saw · ${ns.ready.length} of ${n} done` };
   if (v.phase === 'vote') return { head: 'VOTE', sub: `Cut someone off the grid, or skip · ${ns.voted.length} of ${n} voted` };
   return null;
@@ -85,14 +102,19 @@ export const feedBtn = () => `<button class="btn act ns-feed" data-act="ns-feed"
 export function noteText(v, n) {
   const who = (j) => (j === v.me ? 'yourself' : nm(v, j));
   const place = (at) => (at === 'gen' ? 'the generator' : at === v.me ? 'your camp' : `${nm(v, at)}'s camp`);
+  const played = n.card && NIGHT_CARDS[n.card] ? ` You played <b>${NIGHT_CARDS[n.card].name}</b>${n.cardAt !== null && n.cardAt !== undefined ? ` on ${who(n.cardAt)}` : ''}.` : '';
   switch (n.kind) {
     case 'did':
-      if (n.act === 'rest') return 'You stayed home and rested.';
-      if (n.act === 'guard') return `You guarded ${place(n.at)}.`;
-      if (n.act === 'patrol') return `You kept an eye on ${who(n.at)}.`;
-      if (n.act === 'raid') return `You raided ${place(n.at)}.`;
-      return 'You went for the generator.';
-    case 'caught': return `<b>You caught ${who(n.about)}</b> trying to hit ${place(n.at)} and ran them off!`;
+      if (n.act === 'rest') return `You stayed home and rested.${played}`;
+      if (n.act === 'guard') return `You guarded ${place(n.at)}.${played}`;
+      if (n.act === 'patrol') return `You kept an eye on ${who(n.at)}.${played}`;
+      if (n.act === 'raid') return `You raided ${place(n.at)}.${played}`;
+      return `You went for the generator.${played}`;
+    case 'caught':
+      if (n.light) return `<b>You saw ${who(n.about)}</b> rob your camp, in the generator's light!`;
+      return `<b>You caught ${who(n.about)}</b> trying to hit ${place(n.at)} and ran them off!`;
+    case 'locked': return `${place(n.about)} was locked tight. You got nothing.`;
+    case 'dark': return `It was too dark to see what ${who(n.about)} did.`;
     case 'chased': return `You ran someone off at ${place(n.at)}, but it was too dark to see who.`;
     case 'took': return n.n ? `You got away with ${n.n} ${n.n === 1 ? 'supply' : 'supplies'}.` : 'Their camp was empty.';
     case 'out': return `${who(n.about)} <b>went out</b> last night.`;
@@ -121,8 +143,10 @@ export function nsNightSheet(v, d, face) {
   const role = myRole(v);
   if (!nsWaitingOnMe(v)) {
     const mine = ns.mine;
+    const c = mine && mine.card && NIGHT_CARDS[mine.card];
     return `<h2>${moon()} Night ${ns.night}</h2>
-      <p class="ns-locked">${mine ? `Locked in: <b>${MOVES[mine.act].t}</b>${mine.at === 'gen' ? ' the generator' : mine.at !== null && mine.at !== undefined ? ` · ${mine.at === v.me ? 'your camp' : nm(v, mine.at)}` : ''}` : 'Waiting…'}</p>
+      ${eventBox(v)}
+      <p class="ns-locked">${mine ? `Locked in: <b>${MOVES[mine.act].t}</b>${mine.at === 'gen' ? ' the generator' : mine.at !== null && mine.at !== undefined ? ` · ${mine.at === v.me ? 'your camp' : nm(v, mine.at)}` : ''}${c ? ` + <b>${c.name}</b>${mine.cardAt !== null && mine.cardAt !== undefined ? ` on ${nm(v, mine.cardAt)}` : ''}` : ''}` : 'Waiting…'}</p>
       <p class="muted">The night plays out once everyone has picked.</p>`;
   }
   const moves = role === 'looter' ? ['raid', 'sabotage', 'patrol', 'guard', 'rest'] : ['guard', 'patrol', 'rest'];
@@ -134,15 +158,27 @@ export function nsNightSheet(v, d, face) {
     if (MOVES[m].who === 'camp') list = [v.me, ...others];
     if (MOVES[m].who === 'crew') list = others.filter((j) => ns.roles[j] !== 'looter');
     targets = `<p class="label">${m === 'guard' ? 'Guard what?' : m === 'patrol' ? 'Watch who?' : 'Hit whose camp?'}</p>
-      <div class="ns-faces">${m === 'guard' ? `<button class="ns-face gen${d.at === 'gen' ? ' on' : ''}" data-act="ns-at" data-j="gen">${icon('bolt', 'gen-i')}<b>Generator</b></button>` : ''}${list.map((j) => faceBtn(v, j, face, { on: d.at === j, act: 'ns-at', sub: `${v.players[j].handCount} supplies` })).join('')}</div>`;
+      <div class="ns-faces">${m === 'guard' ? `<button class="ns-face gen${d.at === 'gen' ? ' on' : ''}" data-act="ns-at" data-j="gen">${icon('bolt', 'gen-i')}<b>Generator</b></button>` : ''}${list.map((j) => faceBtn(v, j, face, { on: d.at === j, act: 'ns-at', sub: `${v.players[j].handCount} ${v.players[j].handCount === 1 ? 'supply' : 'supplies'}` })).join('')}</div>`;
   }
-  const ready = m && (!MOVES[m].who || d.at !== null && d.at !== undefined);
+  if (m && MOVES[m].who) targets += '<p class="hint ns-tap">Or close this and tap a camp on the board.</p>';
+  // Night cards: play one with your move (optional)
+  const hand = (ns.cards && ns.cards[v.me]) || [];
+  const card = d.card && hand.includes(d.card) ? NIGHT_CARDS[d.card] : null;
+  const cardUI = hand.length ? `<p class="label">Play a Night card? <span class="muted">(optional)</span></p>
+    <div class="ns-hand">${hand.map((k, i) => cardTile(k, { on: d.card === k, act: 'ns-card', i })).join('')}</div>
+    ${card && card.target ? `<p class="label">${d.card === 'flashlight' ? 'Shine it on who?' : 'Name who on the radio?'}</p>
+      <div class="ns-faces sm">${others.map((j) => faceBtn(v, j, face, { on: d.cardAt === j, act: 'ns-card-at' })).join('')}</div>` : ''}`
+    : `<p class="hint">No Night cards yet. Feeding the generator earns one every ${CARD_EVERY} Power.</p>`;
+  const cardReady = !card || !card.target || (d.cardAt !== null && d.cardAt !== undefined);
+  const ready = m && (!MOVES[m].who || d.at !== null && d.at !== undefined) && cardReady;
   const pal = partners(v).filter((j) => !ns.out[j]);
   return `<h2>${moon()} Night ${ns.night} falls</h2>
+    ${eventBox(v)}
     <p class="muted">${role === 'looter' ? `You're a <b>Looter</b>${pal.length ? ` with ${pal.map((j) => nm(v, j)).join(' and ')}` : ''}. Nobody sees what you pick.` : 'Nobody sees what you pick.'}</p>
     <div class="ns-moves">${moves.map((k) => `<button class="ns-move${m === k ? ' on' : ''}${k === 'raid' || k === 'sabotage' ? ' bad' : ''}" data-act="ns-move" data-m="${k}"><b>${MOVES[k].t}</b><small>${MOVES[k].d}</small></button>`).join('')}</div>
     ${targets}
-    <button class="btn primary big" data-act="ns-night" ${ready ? '' : 'disabled'}>${ready ? 'Lock it in' : m ? 'Pick who' : 'Pick a move'}</button>`;
+    ${cardUI}
+    <button class="btn primary big" data-act="ns-night" ${ready ? '' : 'disabled'}>${ready ? (card ? `Lock it in + ${card.name}` : 'Lock it in') : !m ? 'Pick a move' : !cardReady ? 'Pick who the card names' : 'Pick who'}</button>`;
 }
 
 export function nsDawnSheet(v, d, face) {
@@ -163,6 +199,7 @@ export function nsDawnSheet(v, d, face) {
     </div>
     <p class="hint">Talk it over on the mic or in chat too. Anyone can lie.</p>` : '<p class="muted"><span class="pulse"></span> Waiting on the others to finish talking…</p>';
   return `<h2>Dawn</h2>
+    ${eventBox(v, { past: true })}
     <div class="ns-report">${lines.slice(1).map((l) => `<p>${l}</p>`).join('')}</div>
     <div class="ns-gen big"><span class="ns-gen-l">${icon('bolt')}Generator <b>${Math.min(ns.power, ns.target)}</b>/${ns.target}</span><i class="ns-bar"><i style="width:${Math.min(100, Math.round((100 * ns.power) / ns.target))}%"></i></i></div>
     ${did || mine.length ? `<div class="ns-notes"><p class="label">Only you know</p>${did ? `<p>${noteText(v, did)}</p>` : ''}${mine.map((n) => `<p>${noteText(v, n)}</p>`).join('')}</div>` : ''}
@@ -196,9 +233,16 @@ export function nsVoteSheet(v, d, face) {
 
 export function nsFeedSheet(v, d, R, chip) {
   const h = v.players[v.me].hand;
-  const n = R.res.reduce((a, r) => a + (d[r] || 0) * (r === 'power' ? 2 : 1), 0);
+  const surge = !!v.ns.surge;
+  const n = R.res.reduce((a, r) => a + (d[r] || 0) * (r === 'power' ? 2 : 1), 0) * (surge ? 2 : 1);
+  const fed = v.ns.fed[v.me] || 0;
+  const toCard = CARD_EVERY - (fed % CARD_EVERY);
+  const full = ((v.ns.cards && v.ns.cards[v.me]) || []).length >= HAND_MAX;
+  const earns = Math.floor((fed + n) / CARD_EVERY) - Math.floor(fed / CARD_EVERY);
   return `<h2>${icon('bolt')} Feed the generator</h2>
+    ${surge ? `<div class="ns-event ev-surge">${icon('bolt')}<div><b>Power surge!</b><small>Everything you feed today counts double.</small></div></div>` : ''}
     <p class="muted">Every supply you put in adds 1 Power (Power cells add 2). At <b>${v.ns.target}</b> the lights come on and the crews win. Everyone sees how much you feed.</p>
+    <p class="ns-cardline">${icon('cards')}<span>${full ? 'Your hand of Night cards is full.' : earns ? `This earns you <b>${earns} Night card${earns > 1 ? 's' : ''}</b>.` : `Feed <b>${toCard} more</b> for your next Night card.`}</span></p>
     <div class="ns-gen big"><span class="ns-gen-l">${icon('bolt')}<b>${Math.min(v.ns.power + n, v.ns.target)}</b>/${v.ns.target}</span><i class="ns-bar"><i style="width:${Math.min(100, Math.round((100 * v.ns.power) / v.ns.target))}%"></i><i class="add" style="left:${Math.min(100, Math.round((100 * v.ns.power) / v.ns.target))}%;width:${Math.min(100 - Math.round((100 * v.ns.power) / v.ns.target), Math.round((100 * n) / v.ns.target))}%"></i></i></div>
     <div class="ns-feedrows">${R.res.map((r) => `<div class="ns-feedrow">${chip(r, h[r])}<button class="iconbtn" data-act="ns-fd" data-r="${r}" data-d="-1" ${d[r] ? '' : 'disabled'} aria-label="Less">${icon('minus')}</button><b>${d[r] || 0}</b><button class="iconbtn" data-act="ns-fd" data-r="${r}" data-d="1" ${(d[r] || 0) < h[r] ? '' : 'disabled'} aria-label="More">${icon('plus')}</button></div>`).join('')}</div>
     <div class="row2"><button class="btn" data-act="ns-fd-all">All of it</button><button class="btn primary" data-act="ns-feed-go" ${n ? '' : 'disabled'}>${n ? `Feed +${n} Power` : 'Pick supplies'}</button></div>`;
@@ -209,6 +253,7 @@ export function nsRoleSheet(v) {
   if (!role) return '<h2>Watching</h2><p class="muted">Roles stay secret until someone is cut off, or the game ends.</p>';
   const pal = partners(v);
   const notes = notesFor(v);
+  const hand = (v.ns.cards && v.ns.cards[v.me]) || [];
   const byNight = {};
   for (const n of notes) (byNight[n.night] ||= []).push(n);
   return `<div class="ns-card r-${role}">
@@ -219,6 +264,9 @@ export function nsRoleSheet(v) {
     </div>
     <p class="label">How to win</p>
     <p class="muted">${role === 'looter' ? `Keep the generator under ${v.ns.target} until night ${v.ns.nights} ends, or get the crews down to your number.` : `Get the generator to ${v.ns.target}, or cut off every Looter.`}</p>
+    ${!v.ns.out[v.me] ? `<p class="label">Your Night cards</p>
+    ${hand.length ? `<div class="ns-hand">${hand.map((k) => cardTile(k)).join('')}</div>` : `<p class="muted">None right now. ${role === 'looter' ? 'You find one on a raid that takes something, and' : 'You'} earn one for every ${CARD_EVERY} Power you feed. Hold up to ${HAND_MAX}.</p>`}
+    <p class="muted">${inLight(v, v.me) ? `${icon('bolt')} Every camp you have is in the <b>generator's light</b>: a raid on you is easier to see.` : `Camps next to the generator are in its light, where raiders are easier to see. ${role === 'looter' ? 'Camps out in the dark are easier to rob.' : ''}`}</p>` : ''}
     ${Object.keys(byNight).length ? `<p class="label">Your notes</p><div class="ns-notes">${Object.entries(byNight).map(([night, list]) => `<p><b>Night ${night}:</b> ${list.map((n) => noteText(v, n)).join(' ')}</p>`).join('')}</div>` : ''}`;
 }
 
@@ -244,14 +292,18 @@ export const nsWon = (v) => v.me >= 0 && nsOn(v) && v.ns.won && ((v.ns.roles[v.m
 
 // Rules, for How to play.
 export function nsRulesHTML(v) {
-  const t = v && v.ns ? v.ns.target : 44;
+  const t = v && v.ns ? v.ns.target : 52;
+  const nights = v && v.ns ? v.ns.nights : 6;
+  const cards = (side) => Object.values(NIGHT_CARDS).filter((c) => c.side === side).map((c) => `<b>${c.name}</b>: ${c.text.replace(/^Tonight, /, '').replace(/^At dawn, /, 'at dawn, ')}`).join(' · ');
   return `<section class="rsec ns-rules"><h3>Night Shift</h3>
     <p>Same city, same building and trading, but <b>one or two crews are secretly Looters</b>. Tap your role at the top to see yours.</p>
     <ul>
-      <li><b>By day</b>, on your turn, <b>Feed</b> the City Generator: each supply adds 1 Power (Power cells add 2). At ${t} the lights come on and the crews win.</li>
-      <li><b>Every round ends in a night.</b> Everyone picks in secret: <b>Guard</b> a camp or the generator, <b>Patrol</b> someone to see if they go out, or <b>Rest</b> for +1 supply. Looters can also <b>Raid</b> a camp (take 2) or <b>Sabotage</b> the generator (−4).</li>
+      <li>The <b>City Generator</b> stands in the middle of the city. <b>By day</b>, on your turn, <b>Feed</b> it: each supply adds 1 Power (Power cells add 2). At ${t} the lights come on and the crews win.</li>
+      <li>The zones around it are in its <b>light</b>. A crew whose camps are all in the light is hard to rob unseen: guards there see raiders more often, and the crew sometimes sees who robbed them.</li>
+      <li><b>Every round ends in a night</b>, and each night has an event (full moon, storm, fog, sirens, a supply drop, a power surge). Everyone picks in secret: <b>Guard</b> a camp or the generator, <b>Patrol</b> someone to see if they go out, or <b>Rest</b> for +1 supply. Looters can also <b>Raid</b> a camp (take 2) or <b>Sabotage</b> the generator (−4).</li>
+      <li><b>Night cards</b>: everyone starts with one, and every ${CARD_EVERY} Power you feed earns another (hold up to ${HAND_MAX}). Play one with your night move. Crews: ${cards('crew')}. Looters: ${cards('looter')}. Looters also find one on a raid that takes something.</li>
       <li>A guard stops a raid, and sometimes sees who it was. The Night Watch (6 players) sees where the person they patrol goes.</li>
       <li><b>At dawn</b> everyone hears what happened and can say what they saw. Then <b>vote</b>: most votes (more than skips, no tie) is cut off the grid and their role is shown.</li>
-      <li><b>Crews win</b> by filling the generator or cutting off every Looter. <b>Looters win</b> if the city is still dark after night 8, or once they match the crews in number.</li>
+      <li><b>Crews win</b> by filling the generator or cutting off every Looter. <b>Looters win</b> if the city is still dark after night ${nights}, or once they match the crews in number.</li>
     </ul></section>`;
 }

@@ -4,9 +4,10 @@
 // nightshift.js is tuned).
 //   node scripts/test-nightshift.js [games=120] [--stats]
 import assert from 'node:assert/strict';
-import { createGame, act, actors, viewFor, rulesOf, total } from '../public/js/shared/engine.js';
+import { createGame, act, actors, viewFor, rulesOf, total, topoOf } from '../public/js/shared/engine.js';
 import { botAction, timeoutMove } from '../public/js/shared/bot.js';
-import { rolesFor, targetFor, NIGHTS } from '../public/js/shared/nightshift.js';
+import { rolesFor, targetFor, nightsFor, centerHex, inLight, HAND_MAX, NIGHT_CARDS } from '../public/js/shared/nightshift.js';
+
 
 const args = process.argv.slice(2);
 const N = Number(args.find((a) => /^\d+$/.test(a))) || 120;
@@ -54,6 +55,8 @@ function viewCheck(s, where) {
       else assert.equal(r, null, `${where}: ${p.name} can see ${s.players[j].name}'s role`);
     });
     v.ns.notes.forEach((n, j) => { if (j !== me) assert.equal(n.length, 0, `${where}: notes leak`); });
+    v.ns.cards.forEach((c, j) => { if (j !== me) assert.equal(c, null, `${where}: Night cards leak`); });
+    assert.deepEqual(v.ns.cards[me], s.ns.cards[me]);
   });
 }
 
@@ -74,9 +77,149 @@ const guardSaw = (note, night, about, at) => assert.ok(
     assert.equal(s.ns.roles.filter((r) => r === 'looter').length, want.looters);
     assert.equal(s.ns.roles.filter((r) => r === 'watch').length, want.watch);
     assert.equal(s.ns.target, targetFor(n));
+    assert.equal(s.ns.nights, nightsFor(n));
+    // the City Generator stands on the middle zone; Dead Zones drop by one
+    const T = topoOf(s);
+    assert.equal(s.ns.gen, centerHex(T));
+    assert.equal(s.tiles[s.ns.gen].zone, 'gen');
+    assert.equal(s.tiles[s.ns.gen].res, null);
+    assert.equal(s.tiles.filter((t) => t.zone === 'gen').length, 1);
+    assert.equal(s.tiles.filter((t) => t.zone === 'dead').length, rules === 'base' ? 0 : 1);
+    assert.ok(s.tiles.every((t) => (t.res ? t.num >= 2 : !t.num)), 'every supply zone has a number');
+    assert.ok(T.hexes[s.ns.gen].v.every((v) => s.ns.litVerts.includes(v)));
+    // everyone starts with a Night card of their side (Looters with more when they're alone)
+    s.ns.cards.forEach((c, j) => {
+      assert.equal(c.length, s.ns.roles[j] === 'looter' ? (want.looters === 1 ? 2 : 1) : 1);
+      for (const k of c) assert.equal(NIGHT_CARDS[k].side, s.ns.roles[j] === 'looter' ? 'looter' : 'crew');
+    });
     viewCheck(s, `new ${n}p game`);
   }
   console.log('ok  roles dealt by table size, and each crew sees only its own (Looters see each other)');
+  console.log('ok  the City Generator takes the middle zone; everyone gets a hidden Night card');
+
+  // laying out the city by hand: the generator is already down, one fewer Dead Zone in the pile
+  let s = createGame(seats(4), { mode: 'nightshift', seed: 3 });
+  assert.equal(s.tiles[s.ns.gen].zone, 'gen');
+  assert.equal(s.layout.pile.length, s.tiles.length - 1);
+  assert.ok(!s.layout.pile.includes('dead'));
+  s = until(s, (x) => x.phase === 'setup');
+  assert.equal(s.tiles[s.ns.gen].zone, 'gen');
+  assert.ok(s.tiles.every((t) => t && (t.res ? t.num >= 2 : !t.num)));
+  console.log('ok  laying out the city by hand works around the generator');
+}
+
+// ------------------------------------------------------------------ Night cards and events
+{
+  // set up a night by hand: P0 is the Looter
+  const night = (seed, cards, event) => {
+    let s = createGame(seats(4), { mode: 'nightshift', seed, order: false });
+    s.ns.roles = ['looter', 'crew', 'crew', 'crew'];
+    s = until(s, (x) => x.phase === 'dusk');
+    s.ns.cards = cards.map((c) => c.slice());
+    s.ns.event = event || 'calm';
+    const R = rulesOf(s);
+    for (const j of [1, 2, 3]) { for (const r of R.res) s.players[j].hand[r] = 0; s.players[j].hand.food = 3; }
+    for (const r of R.res) s.bank[r] = R.config.bankEach - s.players.reduce((a, p) => a + p.hand[r], 0);
+    return s;
+  };
+  const go = (s, moves) => { for (const [j, m] of moves) s = ok(act(s, id(j), { type: 'NIGHT', ...m }), `night ${JSON.stringify(m)}`); return s; };
+
+  // you can only play a card you hold, and a targeted card needs a target
+  let s = night(1, [['smoke'], ['flashlight'], ['deadbolt'], ['radio']]);
+  bad(act(s, id(1), { type: 'NIGHT', act: 'rest', card: 'deadbolt' }), 'playing a card you don\'t hold');
+  bad(act(s, id(1), { type: 'NIGHT', act: 'rest', card: 'flashlight' }), 'a flashlight on nobody');
+  bad(act(s, id(1), { type: 'NIGHT', act: 'rest', card: 'flashlight', cardAt: 1 }), 'a flashlight on yourself');
+  // deadbolt: the raid on P2 fails; flashlight sees where P0 went; radio names someone who went out
+  s = go(s, [[0, { act: 'raid', at: 2 }], [1, { act: 'rest', card: 'flashlight', cardAt: 0 }], [2, { act: 'rest', card: 'deadbolt' }], [3, { act: 'guard', at: 3, card: 'radio' }]]);
+  assert.equal(s.phase, 'dawn');
+  assert.equal(total(s.players[2].hand), 4, 'the deadbolt held (and resting paid)');
+  assert.ok(s.ns.reports.at(-1).raids[0].locked);
+  assert.deepEqual(s.ns.notes[1].at(-1), { night: 1, kind: 'went', about: 0, at: 2 }, 'the flashlight sees where');
+  assert.deepEqual(s.ns.reports.at(-1).tips, [0], 'the radio names the one who went out');
+  assert.ok(s.log.some((l) => /deadbolt held/.test(l.text)) && s.log.some((l) => /Radio tip: P0 was seen out/.test(l.text)));
+  assert.deepEqual(s.ns.cards, [['smoke'], [], [], []], 'played cards are gone (a locked-out raid finds nothing)');
+  viewCheck(s, 'cards');
+  console.log('ok  Night cards: deadbolt stops a raid, a flashlight sees where, the radio names who went out');
+
+  // smoke: the guard can't see who it was; cut the lights: patrols see nothing; fake tip names a crew
+  s = night(2, [['smoke', 'faketip'], [], [], []]);
+  s = go(s, [[0, { act: 'raid', at: 2, card: 'smoke' }], [1, { act: 'guard', at: 2 }], [2, { act: 'patrol', at: 0 }], [3, { act: 'rest' }]]);
+  assert.deepEqual(s.ns.notes[1].at(-1), { night: 1, kind: 'chased', at: 2 }, 'smoke hides the raider from the guard');
+  assert.deepEqual(s.ns.notes[2].at(-1), { night: 1, kind: 'dark', about: 0 }, 'smoke hides the raider from a patrol');
+  s = night(3, [['lightsout', 'faketip'], [], [], []]);
+  s = go(s, [[0, { act: 'sabotage', card: 'faketip', cardAt: 3 }], [1, { act: 'patrol', at: 3 }], [2, { act: 'patrol', at: 0 }], [3, { act: 'rest' }]]);
+  assert.deepEqual(s.ns.reports.at(-1).tips, [3], 'a fake tip reads like a real one');
+  assert.deepEqual(s.ns.notes[2].at(-1), { night: 1, kind: 'out', about: 0 });
+  s = night(4, [['lightsout'], [], [], []]);
+  s = go(s, [[0, { act: 'sabotage', card: 'lightsout' }], [1, { act: 'patrol', at: 3 }], [2, { act: 'patrol', at: 0 }], [3, { act: 'rest' }]]);
+  assert.deepEqual(s.ns.notes[2].at(-1), { night: 1, kind: 'dark', about: 0 }, 'cut lights: patrols see nothing');
+  assert.ok(s.ns.reports.at(-1).dark);
+  console.log('ok  Looter cards: smoke, cut the lights, and a fake tip');
+
+  // events: sirens (raids take 1), supply drop (rest pays 2), storm (patrols blind), moon (guards always see)
+  s = night(5, [[], [], [], []], 'sirens');
+  s = go(s, [[0, { act: 'raid', at: 2 }], [1, { act: 'rest' }], [2, { act: 'patrol', at: 3 }], [3, { act: 'rest' }]]);
+  assert.equal(total(s.players[2].hand), 2, 'sirens: a raid takes 1');
+  s = night(6, [[], [], [], []], 'drop');
+  s = go(s, [[0, { act: 'rest' }], [1, { act: 'rest' }], [2, { act: 'patrol', at: 0 }], [3, { act: 'rest' }]]);
+  assert.equal(total(s.players[1].hand), 5, 'supply drop: resting pays 2');
+  s = night(7, [[], [], [], []], 'storm');
+  s = go(s, [[0, { act: 'rest' }], [1, { act: 'patrol', at: 0 }], [2, { act: 'rest' }], [3, { act: 'rest' }]]);
+  assert.deepEqual(s.ns.notes[1].at(-1), { night: 1, kind: 'dark', about: 0 }, 'storm: patrols see nothing');
+  for (let k = 0; k < 6; k++) {
+    s = night(10 + k, [[], [], [], []], 'moon');
+    s = go(s, [[0, { act: 'raid', at: 2 }], [1, { act: 'guard', at: 2 }], [2, { act: 'rest' }], [3, { act: 'rest' }]]);
+    assert.deepEqual(s.ns.notes[1].at(-1), { night: 1, kind: 'caught', about: 0, at: 2 }, 'full moon: the guard always sees');
+  }
+  s = night(8, [[], [], [], []], 'fog');
+  s = go(s, [[0, { act: 'raid', at: 2 }], [1, { act: 'guard', at: 2 }], [2, { act: 'rest' }], [3, { act: 'rest' }]]);
+  assert.deepEqual(s.ns.notes[1].at(-1), { night: 1, kind: 'chased', at: 2 }, 'fog: the guard stops it but can\'t see');
+  // a surge night: tomorrow, feeding counts double
+  s = night(9, [[], [], [], []], 'surge');
+  s = go(s, [[0, { act: 'rest' }], [1, { act: 'rest' }], [2, { act: 'rest' }], [3, { act: 'rest' }]]);
+  for (const j of [0, 1, 2, 3]) s = ok(act(s, id(j), { type: 'TALK' }), 'pass');
+  for (const j of [0, 1, 2, 3]) s = ok(act(s, id(j), { type: 'VOTE', at: null }), 'skip');
+  assert.ok(s.ns.surge);
+  s = until(s, (x) => x.phase === 'main');
+  const k = s.turn;
+  const r = rulesOf(s).res.find((x) => x !== 'power' && s.players[k].hand[x] > 0);
+  if (r) {
+    const p = s.ns.power;
+    s = ok(act(s, id(k), { type: 'FEED', give: { [r]: 1 } }), 'surge feed');
+    assert.equal(s.ns.power - p, 2, 'surge: feeding counts double');
+  }
+  s = until(s, (x) => x.phase === 'dusk');
+  assert.ok(!s.ns.surge, 'the surge ends at dusk');
+  assert.ok(s.ns.event !== 'surge', 'no event twice in a row');
+  console.log('ok  night events: sirens, supply drop, storm, full moon, fog, power surge');
+
+  // feeding draws a Night card every 5 Power, up to a hand of 3
+  s = createGame(seats(4), { mode: 'nightshift', seed: 31, order: false });
+  s = until(s, (x) => x.phase === 'main');
+  const j = s.turn;
+  const R = rulesOf(s);
+  for (const x of R.res) s.players[j].hand[x] = 0;
+  s.players[j].hand.fuel = 9; s.players[j].hand.power = 6;
+  for (const x of R.res) s.bank[x] = R.config.bankEach - s.players.reduce((a, p) => a + p.hand[x], 0);
+  s.ns.cards[j] = [];
+  s = ok(act(s, id(j), { type: 'FEED', give: { fuel: 4 } }), 'feed 4');
+  assert.equal(s.ns.cards[j].length, 0);
+  s = ok(act(s, id(j), { type: 'FEED', give: { fuel: 1 } }), 'feed 1 more');
+  assert.equal(s.ns.cards[j].length, 1, '5 Power fed: a card');
+  s = ok(act(s, id(j), { type: 'FEED', give: { power: 6, fuel: 4 } }), 'feed 16');
+  assert.equal(s.ns.cards[j].length, HAND_MAX, 'never more than a full hand');
+  console.log('ok  feeding the generator earns a Night card every 5 Power (hand of 3 at most)');
+
+  // the light: a crew whose camps are all next to the generator is in it
+  s = createGame(seats(4), { mode: 'nightshift', seed: 5, order: false });
+  const T = topoOf(s);
+  s.verts = s.verts.map(() => null);
+  s.verts[T.hexes[s.ns.gen].v[0]] = { p: 1, lvl: 1 };
+  assert.ok(inLight(s, 1));
+  const far = s.verts.findIndex((_, v) => !s.ns.litVerts.includes(v));
+  s.verts[far] = { p: 1, lvl: 1 };
+  assert.ok(!inLight(s, 1));
+  console.log('ok  a crew with every camp next to the generator is in its light');
 }
 
 {
@@ -180,7 +323,7 @@ const guardSaw = (note, night, about, at) => assert.ok(
 
   // the last night ends with the generator short: the Looters win
   let t = JSON.parse(JSON.stringify(s));
-  t.ns.night = NIGHTS;
+  t.ns.night = t.ns.nights;
   for (const j of [0, 2, 3]) t = ok(act(t, id(j), { type: 'NIGHT', act: 'rest' }), 'rest');
   for (const j of [0, 2, 3]) t = ok(act(t, id(j), { type: 'TALK' }), 'pass');
   for (const j of [0, 2, 3]) t = ok(act(t, id(j), { type: 'VOTE', at: null }), 'skip');
@@ -286,7 +429,7 @@ for (let g = 0; g < N; g++) {
     // junk from anyone, any time (a hacked client): an answer or a refusal, never a crash
     if (steps % 5 === 0) {
       const junk = [
-        { type: 'NIGHT', act: ['raid', 'guard', 'patrol', 'sabotage', 'rest', 'x', null][steps % 7], at: [0, 1, 2, 3, 5, -1, 'gen', '1', 1.5, null][steps % 10] },
+        { type: 'NIGHT', act: ['raid', 'guard', 'patrol', 'sabotage', 'rest', 'x', null][steps % 7], at: [0, 1, 2, 3, 5, -1, 'gen', '1', 1.5, null][steps % 10], card: ['smoke', 'flashlight', 'toString', null, 'faketip', 7][steps % 6], cardAt: [1, 'x', null, 9][steps % 4] },
         { type: 'TALK', about: [0, 3, 9, null, '2'][steps % 5], kind: ['caught', 'out', 'home', 'toString', undefined][steps % 5] },
         { type: 'VOTE', at: [0, 1, 2, null, 7, '0', undefined][steps % 7] },
         { type: 'FEED', give: [{ fuel: 1 }, { power: 99 }, { fuel: -2 }, null, { food: 1.5 }, 'x'][steps % 6] },
@@ -329,7 +472,9 @@ for (const [k, T] of Object.entries(tally)) {
   const pc = (x) => `${Math.round((100 * x) / T.games)}%`;
   const line = `    ${k}: crews win ${pc(T.crew)} (powered ${pc(T.powered)}, caught ${pc(T.caught)}), Looters ${pc(T.games - T.crew)} (dark ${pc(T.dark)}, outnumbered ${pc(T.outnumbered)}), ${(T.nights / T.games).toFixed(1)} nights, ${(T.wrongCuts / T.games).toFixed(1)} honest crews cut a game`;
   if (STATS) console.log(line);
+}
+for (const T of Object.values(tally)) {
   // Not a balance test (bots aren't people), just a guard against a broken side.
-  assert.ok(T.crew / T.games > 0.15 && T.crew / T.games < 0.85, `one side always wins: ${line}`);
+  assert.ok(T.crew / T.games > 0.25 && T.crew / T.games < 0.8, 'one side wins too often (see --stats)');
 }
 console.log('all Night Shift checks passed');

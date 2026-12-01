@@ -1817,3 +1817,50 @@ button.ns-role { cursor: pointer; }
 .ns-modes small { font-size: 11px; }
 .ns-rules { border: 1px solid rgba(120, 150, 255, .3); border-radius: 12px; padding: 4px 12px; margin-bottom: 10px; background: rgba(90, 120, 255, .06); }
 .pchip .ns-t.done, .pchip .ns-t.wait { position: absolute; top: 3px; right: 5px; margin: 0; }
+/* Night Shift: night events, Night cards, the generator on the flat map, dawn markers */
+.ns-event { display: flex; align-items: center; gap: 10px; border-radius: 12px; padding: 8px 12px; margin: 8px 0; background: linear-gradient(120deg, rgba(90, 120, 255, .2), rgba(20, 24, 40, .6)); border: 1px solid rgba(140, 165, 255, .4); }
+.ns-event .ic { width: 28px; height: 28px; flex: none; color: #c9d5ff; }
+.ns-event b { display: block; font: 800 14px/1.2 var(--display); letter-spacing: .06em; text-transform: uppercase; }
+.ns-event small { display: block; color: #c5ccd6; font-size: 13px; line-height: 1.3; }
+.ns-event.ev-moon .ic { color: #fff3c4; }
+.ns-event.ev-storm, .ns-event.ev-fog { background: linear-gradient(120deg, rgba(120, 130, 150, .25), rgba(20, 24, 30, .6)); border-color: rgba(170, 180, 200, .4); }
+.ns-event.ev-sirens { background: linear-gradient(120deg, rgba(255, 59, 59, .22), rgba(30, 10, 12, .6)); border-color: rgba(255, 90, 90, .45); }
+.ns-event.ev-sirens .ic { color: #ff8f8f; }
+.ns-event.ev-surge, .ns-event.ev-drop { background: linear-gradient(120deg, rgba(255, 214, 10, .2), rgba(30, 26, 8, .6)); border-color: rgba(255, 214, 10, .45); }
+.ns-event.ev-surge .ic, .ns-event.ev-drop .ic { color: #ffd60a; }
+.ns-hand { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin: 6px 0 10px; }
+.ns-ncard { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 9px 6px 8px; border-radius: 12px; border: 1px solid rgba(255, 214, 10, .45); background: linear-gradient(170deg, #2a2410, #15130b); color: var(--text); text-align: center; min-width: 0; font: inherit; }
+button.ns-ncard { cursor: pointer; }
+.ns-ncard .ic { width: 26px; height: 26px; color: #ffd60a; }
+.ns-ncard b { font: 800 13px/1.15 var(--display); letter-spacing: .05em; text-transform: uppercase; }
+.ns-ncard small { font-size: 11.5px; line-height: 1.25; color: #c5ccd6; }
+.ns-ncard.looter { border-color: rgba(255, 59, 59, .5); background: linear-gradient(170deg, #2c1114, #140a0c); }
+.ns-ncard.looter .ic { color: #ff8f8f; }
+.ns-ncard.on { box-shadow: 0 0 0 2px #ffd60a inset, 0 0 18px rgba(255, 214, 10, .35); }
+.ns-ncard.looter.on { box-shadow: 0 0 0 2px var(--red) inset, 0 0 18px rgba(255, 59, 59, .35); }
+.ns-role { position: relative; }
+.ns-cardn { position: absolute; top: -5px; right: -5px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #ffd60a; color: #1a1500; font: 800 11px/17px var(--body); font-style: normal; text-align: center; }
+.ns-ev-chip { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(140, 165, 255, .18); color: #c9d5ff; flex: none; }
+.ns-ev-chip .ic { width: 16px; height: 16px; }
+.ns-cardline { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 6px 0; }
+.ns-cardline .ic { width: 18px; height: 18px; color: #ffd60a; flex: none; }
+.ns-first { border: 1px dashed rgba(255, 214, 10, .55); background: rgba(255, 214, 10, .07); border-radius: 12px; padding: 8px 12px; margin: 0 0 10px; }
+.ns-first p { margin: 6px 0 2px; font-size: 14px; line-height: 1.35; }
+.ns-tap { margin: -4px 0 10px; }
+.board .dz.gen { fill: #ffe066; }
+.board .t-gen .zone-ic { filter: drop-shadow(0 0 4px #ffd60a); }
+.board .ns-genfx { pointer-events: none; }
+.board .ns-genfx .gen-pool { mix-blend-mode: screen; }
+.board .ns-genfx .gen-track { fill: none; stroke: rgba(0, 0, 0, .55); stroke-width: 5; }
+.board .ns-genfx .gen-meter { fill: none; stroke: #ffd60a; stroke-width: 5; stroke-linecap: round; filter: drop-shadow(0 0 3px #ffd60a); transition: stroke-dasharray .8s; }
+.board .ns-mark { pointer-events: none; }
+.board .ns-mark .nm-in { animation: nsMarkIn .5s cubic-bezier(.2, 1.6, .4, 1) both; animation-delay: var(--d, 0ms); transform-box: fill-box; transform-origin: center; }
+.board .ns-mark circle { stroke-width: 3; }
+.board .ns-mark.hit circle { fill: #2a0608; stroke: #ff3b3b; }
+.board .ns-mark.hit rect { fill: none; stroke: #ffd9d9; stroke-width: 2.2; }
+.board .ns-mark.hit .crack { fill: none; stroke: #ff3b3b; stroke-width: 2; stroke-linecap: round; }
+.board .ns-mark.held circle { fill: #2a2006; stroke: #ffb020; }
+.board .ns-mark.held path { fill: #ffb020; }
+@keyframes nsMarkIn { from { transform: scale(0); opacity: 0; } }
+.ns-first { padding-right: 40px; }
+.ns-first .coach-tag { color: #ffd60a; background: none; padding: 0; }

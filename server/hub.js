@@ -27,7 +27,7 @@ export function createHub(opts = {}) {
   const answerMs = (opts.answerSeconds ?? 40) * 1000;
   const thinkMs = opts.thinkMs ?? 900;
   // Night Shift: everyone acts at once, against one clock per phase.
-  const phaseMs = { dusk: 30000, dawn: 60000, vote: 30000, ...(opts.phaseMs || {}) };
+  const phaseMs = { dusk: 40000, dawn: 60000, vote: 30000, ...(opts.phaseMs || {}) };
   const awayMs = opts.awayMs ?? 3000;
   const closeAfterMs = opts.closeAfterMs ?? 10 * 60 * 1000;
   const lobbyGraceMs = opts.lobbyGraceMs ?? 15000;

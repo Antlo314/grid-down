@@ -14,6 +14,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { PIPS, colorHex, HEX_SIZE } from '../shared/board.js';
 import { rulesOf, topoOf } from '../shared/engine.js';
 import { ICON_PATHS } from './icons.js';
+import { buildGenerator } from './generator3d.js';
 
 const U = 1 / HEX_SIZE; // board px → world units (1 unit = a zone's corner radius)
 const PLATE_R = 0.9;
@@ -553,7 +554,7 @@ class Board3D {
     this.T = T;
     this.setNight(ui.night || 0);
 
-    const zoneNames = [...new Set(v.tiles.filter(Boolean).map((t) => zoneModel(R, t.zone)))].filter((n) => this.models[n] === undefined);
+    const zoneNames = [...new Set(v.tiles.filter(Boolean).map((t) => zoneModel(R, t.zone)))].filter((n) => n !== GEN_MODEL && this.models[n] === undefined);
     if (zoneNames.length) {
       // A zone model we haven't loaded yet: build with blocks now, swap in the model when it lands.
       this.loadModels(zoneNames).then(() => { this.tilesKey = ''; if (this.view) this.update(this.view, this.ui); });
@@ -576,6 +577,8 @@ class Board3D {
     }
     this.syncPieces(v, T);
     this.syncRaiders(v, T);
+    this.syncGenerator(v);
+    this.syncMarks(v, T);
     this.setBuild(ui.build || null);
     this.syncHeld(v);
     this.syncFlash(ui.flash || new Set());
@@ -670,6 +673,8 @@ class Board3D {
 
   buildTiles(v, R, T) {
     const g = this.tileGroup;
+    this.gen = null;
+    this.genPower = undefined;
     for (const t of this.tiles || []) if (t) { t.rimMat.dispose(); t.tok.material.dispose(); if (t.badge) t.badge.material.dispose(); }
     for (const s of this.signs || []) s.material.dispose();
     g.clear();
@@ -715,13 +720,25 @@ class Board3D {
 
       const r = rng(i * 7919 + 17);
       const name = zoneModel(R, t.zone);
-      let model = this.place(name, { footprint: 0.86 });
-      if (!model) model = this.blockModel(z.color, i);
-      model.position.set(0, PLATE_H, 0);
-      model.rotation.y = [0, Math.PI / 6, -Math.PI / 6][Math.floor(r() * 3)];
-      grp.add(model);
+      const gen = name === GEN_MODEL;
+      let model;
+      if (gen) {
+        // Night Shift's City Generator, built in code
+        this.gen = buildGenerator({ size: 1.12, poolR: 2.95 });
+        model = this.gen.obj;
+        model.rotation.y = -Math.PI / 6;
+        model.position.set(0, PLATE_H, 0);
+        grp.add(model);
+        this.gen.hex = i;
+      } else {
+        model = this.place(name, { footprint: 0.86 });
+        if (!model) model = this.blockModel(z.color, i);
+        model.position.set(0, PLATE_H, 0);
+        model.rotation.y = [0, Math.PI / 6, -Math.PI / 6][Math.floor(r() * 3)];
+        grp.add(model);
+      }
 
-      const numbered = t.num !== null && t.num !== undefined;
+      const numbered = !gen && t.num !== null && t.num !== undefined;
       const tok = new THREE.Sprite(new THREE.SpriteMaterial({ map: t.res ? (numbered ? tokenTex(t.num, false) : null) : deadTokenTex(), depthTest: false, depthWrite: false, transparent: true, fog: false }));
       tok.renderOrder = 10;
       tok.visible = numbered;
@@ -737,7 +754,7 @@ class Board3D {
         g.add(badge);
         this.badges.push(badge);
       }
-      this.tiles.push({ grp, plate, rim, rimMat, model, tok, badge, x, z: y, color: z.color, num: t.num, res: t.res, numbered });
+      this.tiles.push({ grp, plate, rim, rimMat, model, tok, badge, x, z: y, color: z.color, num: t.num, res: t.res, numbered, gen });
     });
     this.portObjs = [];
 
@@ -1060,7 +1077,7 @@ class Board3D {
         t.grp.scale.set(Math.max(0.001, Math.sin(f2 * Math.PI / 2)), 1, 1);
       }
       if (!t.numbered) {
-        t.tok.visible = !t.res && t.grp.visible; // a Dead Zone's sign shows with the zone
+        t.tok.visible = !t.res && !t.gen && t.grp.visible; // a Dead Zone's sign shows with the zone
         t.tok.userData.pop = 1;
       } else if (b && b.numbers) {
         const q = prog(P.tokensAt + (b.order[i] || 0) * P.tokenGap, P.tokenMs);
@@ -1159,9 +1176,9 @@ class Board3D {
     if (!mode || !ids.length || !this.T) return;
     const T = this.T;
     const amber = 0xffb020;
-    if (mode === 'camp' || mode === 'stronghold') {
+    if (mode === 'camp' || mode === 'stronghold' || mode === 'ns') {
       this.spotKind = 'v';
-      const up = mode === 'stronghold';
+      const up = mode !== 'camp'; // a big ring round a camp that's already there
       const ringGeo = up ? (this.upRing || (this.upRing = new THREE.RingGeometry(0.36, 0.44, 40).rotateX(-Math.PI / 2))) : (this.vRing || (this.vRing = new THREE.RingGeometry(0.13, 0.2, 32).rotateX(-Math.PI / 2)));
       const dotGeo = this.vDot || (this.vDot = new THREE.CircleGeometry(0.13, 28).rotateX(-Math.PI / 2));
       for (const id of ids) {
@@ -1557,10 +1574,117 @@ class Board3D {
     this.billboards();
     const pulsing = this.pulseSpots(t);
     const night = this.nightTick(t);
+    const gen = this.gen ? this.gen.tick(t) : false;
+    const marks = this.marksTick(t);
     if (this.anims.length) this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
-    if (moving || pulsing || night || this.anims.length || t < this.animUntil) this.invalidate();
+    if (moving || pulsing || night || gen || marks || this.anims.length || t < this.animUntil) this.invalidate();
   }
+
+  // ---------------------------------------------------------------- Night Shift: the generator and dawn
+
+  // The generator fills as the crews feed it, glows at night, and throws sparks when sabotaged.
+  syncGenerator(v) {
+    if (!this.gen) return;
+    const ns = v.ns;
+    if (!ns) return;
+    this.gen.setFill(ns.power / ns.target);
+    this.gen.setNight(this.nightTarget || 0);
+    if (this.genPower !== undefined && ns.power < this.genPower) this.gen.spark(now());
+    this.genPower = ns.power;
+  }
+
+  // At dawn (and through the vote), a marker at every camp that was hit last night:
+  // a smashed window where a raid got in, a shield where a guard or a deadbolt stopped it.
+  syncMarks(v, T) {
+    const ns = v.ns;
+    const rep = ns && ['dawn', 'vote'].includes(v.phase) && v.status === 'playing' ? ns.reports[ns.reports.length - 1] : null;
+    const key = rep ? `${rep.night}|${rep.raids.map((r) => `${r.spot}${r.locked ? 'l' : r.blocked ? 'b' : 'r'}`).join(',')}` : '';
+    if (key === this.marksKey) return;
+    this.marksKey = key;
+    if (!this.markGroup) { this.markGroup = new THREE.Group(); this.root.add(this.markGroup); }
+    for (const m of this.markGroup.children) m.material.dispose();
+    this.markGroup.clear();
+    this.marks = [];
+    if (!rep) return;
+    const t0 = now();
+    rep.raids.forEach((r, k) => {
+      if (r.spot === null || r.spot === undefined || !T.verts[r.spot]) return;
+      const p = T.verts[r.spot];
+      const kind = r.locked || r.blocked ? 'held' : 'hit';
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: markTex(kind), depthTest: false, depthWrite: false, transparent: true, fog: false, toneMapped: false }));
+      sp.renderOrder = 15;
+      sp.userData = { x: p.x * U, z: p.y * U, t0: t0 + k * 250 };
+      this.markGroup.add(sp);
+      this.marks.push(sp);
+    });
+  }
+
+  marksTick(t) {
+    if (!this.marks || !this.marks.length) return false;
+    let busy = false;
+    for (const sp of this.marks) {
+      const u = sp.userData;
+      const k = Math.max(0, Math.min(1, (t - u.t0) / 450));
+      if (k < 1) busy = true;
+      const bob = 0.04 * Math.sin(t / 320 + u.x);
+      sp.position.set(u.x, TOP + 0.42 + bob + (1 - k) * 0.6, u.z);
+      const px = this.pxPerUnit(sp.position);
+      const want = Math.min(56, Math.max(30, px * 0.5));
+      sp.scale.setScalar(Math.max(0.0001, (want / px) * (k < 1 ? bounce(k) : 1)));
+      sp.material.opacity = k;
+    }
+    return busy || true; // they bob gently while they're up
+  }
+}
+
+const GEN_MODEL = 'generator';
+
+// The dawn markers: a smashed window (red) or a held door (shield, amber).
+const markCache = {};
+function markTex(kind) {
+  if (markCache[kind]) return markCache[kind];
+  const t = canvasTex(128, 128, (g) => {
+    const hit = kind === 'hit';
+    g.beginPath();
+    g.arc(64, 64, 56, 0, Math.PI * 2);
+    g.fillStyle = hit ? 'rgba(40,6,8,.94)' : 'rgba(30,24,6,.94)';
+    g.fill();
+    g.lineWidth = 6;
+    g.strokeStyle = hit ? '#ff3b3b' : '#ffb020';
+    g.stroke();
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    if (hit) {
+      // a window frame, smashed
+      g.strokeStyle = '#ffd9d9';
+      g.lineWidth = 5;
+      g.strokeRect(36, 34, 56, 60);
+      g.beginPath();
+      g.moveTo(64, 34); g.lineTo(64, 94); g.moveTo(36, 64); g.lineTo(92, 64);
+      g.stroke();
+      g.strokeStyle = '#ff3b3b';
+      g.lineWidth = 4;
+      g.beginPath();
+      g.moveTo(58, 58); g.lineTo(44, 40); g.moveTo(58, 58); g.lineTo(84, 44); g.moveTo(58, 58);
+      g.lineTo(80, 86); g.moveTo(58, 58); g.lineTo(40, 82); g.moveTo(58, 58); g.lineTo(52, 92);
+      g.stroke();
+    } else {
+      // a shield
+      g.fillStyle = '#ffb020';
+      g.beginPath();
+      g.moveTo(64, 30); g.lineTo(92, 40); g.lineTo(90, 68); g.quadraticCurveTo(84, 88, 64, 98);
+      g.quadraticCurveTo(44, 88, 38, 68); g.lineTo(36, 40); g.closePath();
+      g.fill();
+      g.strokeStyle = '#2a2006';
+      g.lineWidth = 6;
+      g.beginPath();
+      g.moveTo(50, 64); g.lineTo(61, 75); g.lineTo(79, 52);
+      g.stroke();
+    }
+  });
+  markCache[kind] = t;
+  return t;
 }
 
 const NIGHT_SKY = new THREE.Color(0x52669e);

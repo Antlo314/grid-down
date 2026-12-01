@@ -79,5 +79,18 @@ for (const needle of ["'narrator-toggle'", 'rulesRead(0)', 'tourSay(', 'lgSay(']
 const { LOBBY_VOICED, lobbyLines } = await import('../public/js/ui/lobbyguide.js');
 if (LOBBY_VOICED) for (const [n] of lobbyLines()) check(fs.existsSync(path.join(root, 'public/assets/audio', `${n}.mp3`)), `missing lobby guide line ${n}.mp3 (run scripts/eleven/generate.mjs --only lobby/, then import.mjs --only lobby/)`);
 
+// Night Shift: the narrator's lines, the night's loops, and the wiring
+const nsa = read('public/js/ui/nsaudio.js');
+const NS_VOICE = [...nsa.match(/NS_VOICE = \[([\s\S]*?)\]/)[1].matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
+const nsBody = nsa.slice(nsa.indexOf('export function nsAudio'));
+check(NS_VOICE.length === 18, `expected 18 Night Shift narrator lines, found ${NS_VOICE.length}`);
+for (const n of NS_VOICE) {
+  sizeOk(`ns/${n}.mp3`, 60_000);
+  check(n.startsWith('ev-') ? nsBody.includes('`ev-${') : nsBody.includes(`'${n}'`), `Night Shift line '${n}' is never said`);
+}
+for (const n of ['night_ambience', 'heartbeat', 'generator_hum']) { sizeOk(`ns/${n}.mp3`, 300_000); check(nsBody.includes(`'${n}'`), `loop ${n} never plays`); }
+for (const n of ['nightFall', 'dawn', 'glass', 'sparks', 'radioTip', 'cutoff', 'nightCard']) check(nsBody.includes(`sfx.${n}(`), `sfx.${n} never plays in Night Shift`);
+check(main.includes('nsAudio(v,') && main.includes('nsAudioStop()'), 'Night Shift audio not wired into main.js');
+
 if (bad) { console.error(`${bad} audio check(s) failed`); process.exit(1); }
-console.log(`audio ok: ${sfxFiles.length} sfx, ${musicFiles.length} music, ${used.size} sfx calls wired, ${lines.length} narrator lines`);
+console.log(`audio ok: ${sfxFiles.length} sfx, ${musicFiles.length} music, ${used.size} sfx calls wired, ${lines.length} narrator lines, ${NS_VOICE.length} Night Shift lines`);
