@@ -3314,6 +3314,19 @@ function sheetSteal(v) {
     }).join('')}</div>`;
 }
 
+// Your cards right now, under a trade offer: what it would take (or what you're short)
+// and what it would bring in, so you can decide without closing the panel.
+function offerHand(h, t) {
+  return `<div class="offer-hand"><span class="label">Your cards</span><div class="oh-row" style="--n:${R.res.length}">${R.res.map((r) => {
+    const have = h[r] || 0;
+    const out = (t.want && t.want[r]) || 0;
+    const inn = (t.give && t.give[r]) || 0;
+    const short = out > have;
+    const tag = out ? (short ? `need ${out}` : `−${out}`) : inn ? `+${inn}` : esc(rname(r));
+    return `<div class="oh${out ? (short ? ' short' : ' out') : ''}${inn ? ' in' : ''}" style="--rc:${rcol(r)}" title="${esc(rname(r))}">${ric(r)}<b>${have}</b><small>${tag}</small></div>`;
+  }).join('')}</div></div>`;
+}
+
 function sheetOffer(v) {
   const t = v.trade;
   if (!t) return '';
@@ -3322,6 +3335,7 @@ function sheetOffer(v) {
   const can = canPay(h, t.want);
   return `<h2><i class="dot" style="--pc:${colorHex(from.color)}"></i>${esc(from.name)} wants to trade</h2>
     <div class="offer-box"><div><span class="label">You get</span>${bundleChips(t.give)}</div><div><span class="label">You give</span>${bundleChips(t.want)}</div></div>
+    ${offerHand(h, t)}
     <div class="row2">
       <button class="btn big" data-act="decline">Pass</button>
       <button class="btn primary big" data-act="accept" ${can ? '' : 'disabled'}>${can ? 'Deal' : "You don't have it"}</button>

@@ -604,6 +604,18 @@ footer { text-align: center; color: #b7c0cc; font-size: 12px; letter-spacing: .0
 .offer-box { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px; border-radius: 14px; background: var(--panel2); border: 1px solid var(--line); margin-bottom: 4px; }
 .offer-box > div { display: flex; flex-wrap: wrap; gap: 5px; align-content: flex-start; }
 .offer-box .label { width: 100%; margin: 0 0 4px; }
+.offer-hand { margin: 8px 0 4px; }
+.offer-hand .label { display: block; margin: 0 0 6px; }
+.oh-row { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 6px; }
+.oh { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 2px; border-radius: 10px; background: var(--panel2); border: 1px solid color-mix(in srgb, var(--rc) 45%, transparent); }
+.oh .ic { width: 20px; height: 20px; color: var(--rc); }
+.oh b { font-size: 20px; line-height: 1.1; color: #fff; }
+.oh small { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.oh.out { border-color: var(--amber); box-shadow: 0 0 0 1px rgba(255, 176, 32, .35); }
+.oh.out small { color: var(--amber); font-weight: 800; }
+.oh.short { border-color: #ff5a5a; background: rgba(255, 59, 59, .12); }
+.oh.short small { color: #ff8f8f; font-weight: 800; }
+.oh.in small { color: #7ddc8a; font-weight: 800; }
 .answers { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 0; }
 .ans { display: flex; align-items: center; gap: 8px; font-weight: 700; }
 .ans em { margin-left: auto; font-style: normal; color: var(--muted); font-weight: 600; font-size: 13px; }
