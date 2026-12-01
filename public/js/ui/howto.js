@@ -47,6 +47,24 @@ export function howtoPages(v, R) {
     ];
   }
 
+  if (v.mode === 'teams' && v.teams) {
+    const t = v.teams;
+    const names = ['Team Sun', 'Team Tide'];
+    const mate = v.players.map((p, j) => j).filter((j) => j !== v.me && t.of[j] === t.mine).map((j) => esc(v.players[j].name));
+    return [
+      ['Teams', `<p>Two teams: <b>${names[0]}</b> and <b>${names[1]}</b>. Partners sit across from each other, so the turns go back and forth between the teams.</p>
+        ${t.mine !== null && t.mine !== undefined ? `<p class="ht-role">You are on <b>${names[t.mine]}</b> with <b>${mate.join(' and ')}</b>.</p>` : ''}
+        <p>Your points and your partner's add up. <b>First team to ${t.goal} points</b> gets the grid back on.</p>`],
+      ['Getting set up', `<p>Everyone rolls to see who goes first. Then each crew places <b>2 ${camp}s</b>, each with a <b>${route}</b>.</p>
+        <p>Pick spots near your partner's so you can share what you make.</p>`],
+      yourTurn,
+      ['Help your partner', `<p>On your turn, open <b>Trade</b> and pick <b>Partner</b> to send cards for free, up to 3 a turn.</p>
+        <p>You can see your partner's hand. The Raiders never take from your own partner, and a Black Market card leaves their cards alone.</p>`],
+      raiders,
+      ['Any time', `<p>The bar under the crews shows both teams' points. Tap <b>${icon('info')}</b> for the full rules.</p><p>Good luck out there.</p>`],
+    ];
+  }
+
   return [
     ['The goal', `<p>A solar storm took out the power. <b>First crew to ${goal} points</b> gets the grid back on.</p>
       <p>Points: each ${camp} is 1, each ${strong} is 2. ${esc(R.bonuses.longest.name)} and ${esc(R.bonuses.army.name)} are worth 2 more, and some cards are secret points.</p>`],
@@ -66,7 +84,7 @@ export function howtoSheet(v, R, i) {
   const [title, body] = pages[k];
   const last = k === pages.length - 1;
   return `<div class="howto">
-      <div class="ht-top"><span class="ht-tag">HOW IT WORKS${v.mode === 'nightshift' ? ' · NIGHT SHIFT' : ''}</span><span class="ht-n">${k + 1} / ${pages.length}</span></div>
+      <div class="ht-top"><span class="ht-tag">HOW IT WORKS${v.mode === 'nightshift' ? ' · NIGHT SHIFT' : v.mode === 'teams' ? ' · TEAMS' : ''}</span><span class="ht-n">${k + 1} / ${pages.length}</span></div>
       <h2>${title}</h2>
       <div class="ht-body">${body}</div>
       <div class="ht-dots">${pages.map((_, j) => `<i class="${j === k ? 'on' : ''}"></i>`).join('')}</div>

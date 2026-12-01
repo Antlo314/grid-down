@@ -495,4 +495,28 @@ console.log('ok  idle connections get hung up');
   console.log('ok  Night Shift room: host picks it, 4+ crews, one clock per night phase, plays to the end');
 }
 
+// Teams room: the host picks it, it starts with 4 (or 6) crews only, partners sit across.
+{
+  const T1 = 'connTM1';
+  const T2 = 'connTM2';
+  hub.connect(T1);
+  hub.connect(T2);
+  const made3 = ask(T1, { t: 'create', name: 'Host', pid: 'player-tm-0001' });
+  assert.ok(made3.ok);
+  assert.ok(ask(T2, { t: 'join', code: made3.code, name: 'Guest', pid: 'player-tm-0002' }).ok);
+  assert.ok(ask(T1, { t: 'setMode', mode: 'teams' }).ok);
+  assert.equal(last(T1, 'room').room.mode, 'teams');
+  assert.ok(ask(T1, { t: 'addBot' }).ok);
+  const short = ask(T1, { t: 'start' });
+  assert.equal(short.ok, false, 'Teams with 3 crews');
+  assert.match(short.error, /4 or 6/);
+  assert.ok(ask(T1, { t: 'addBot' }).ok);
+  assert.ok(ask(T1, { t: 'start' }).ok);
+  const g = last(T1, 'game');
+  assert.equal(g.state.mode, 'teams');
+  assert.deepEqual(g.state.teams.of, [0, 1, 0, 1]);
+  assert.equal(g.state.teams.points.length, 2);
+  console.log('ok  Teams room: host picks it, 4 or 6 crews, partners across');
+}
+
 console.log('all hub checks passed');

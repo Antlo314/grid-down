@@ -10,11 +10,16 @@
 //   const r = act(s, playerId, { type: 'ROLL' })   // { ok, state, events } or { ok:false, error }
 //   actors(s)            → player indexes the game is waiting on
 //   viewFor(s, playerId) → what that player may see (other hands hidden)
-// opts.mode = 'nightshift' plays the Night Shift mode on the same board (./nightshift.js).
+// opts.mode = 'nightshift' plays the Night Shift mode on the same board (./nightshift.js);
+// opts.mode = 'teams' plays two teams of partners (./teams.js).
 
 import { PLAYER_COLORS, buildTopology, cleanAvatar } from './board.js';
 import { getRules } from './rules/index.js';
 import * as NS from './nightshift.js';
+import * as TM from './teams.js';
+
+const isNS = (s) => s.mode === NS.MODE;
+export const isTeams = (s) => !!s && s.mode === TM.MODE;
 
 export const STATE_VERSION = 4;
 
@@ -59,8 +64,9 @@ export function createGame(seats, opts = {}) {
   if (seats.length < R.players.min || seats.length > R.players.max) {
     throw new Error(`${R.name} needs ${R.players.min}-${R.players.max} players`);
   }
-  if (opts.mode && opts.mode !== NS.MODE) throw new Error(`Unknown mode: ${opts.mode}`);
-  if (opts.mode && seats.length < NS.MIN_PLAYERS) throw new Error(`Night Shift needs at least ${NS.MIN_PLAYERS} players`);
+  if (opts.mode && opts.mode !== NS.MODE && opts.mode !== TM.MODE) throw new Error(`Unknown mode: ${opts.mode}`);
+  if (opts.mode === TM.MODE && !TM.SIZES.includes(seats.length)) throw new Error('Teams needs 4 or 6 players');
+  if (opts.mode === NS.MODE && seats.length < NS.MIN_PLAYERS) throw new Error(`Night Shift needs at least ${NS.MIN_PLAYERS} players`);
   const T = buildTopology(R.board, R.ports.length);
   if (R.zoneCount !== T.hexes.length) throw new Error(`${R.id}: ${R.zoneCount} zones for ${T.hexes.length} hexes`);
   if (R.numbers.length !== R.numberedCount) throw new Error(`${R.id}: ${R.numbers.length} numbers for ${R.numberedCount} zones`);
@@ -134,7 +140,8 @@ export function createGame(seats, opts = {}) {
     s.turn = 0;
     log(s, 'The grid is down. Every crew rolls a die: the highest lays out the city and places first.');
   }
-  if (s.mode) {
+  if (s.mode === TM.MODE) TM.init(s, api(s));
+  if (isNS(s)) {
     NS.init(s, api(s));
     // The City Generator takes the middle zone (in place of a Dead Zone).
     NS.board(s, R, T);
@@ -426,7 +433,7 @@ function produce(s, sum, ev) {
     for (const v of T.hexes[h].v) {
       const b = s.verts[v];
       if (!b) continue;
-      if (s.mode && NS.isOut(s, b.p)) continue; // cut off the grid: their camps go quiet
+      if (isNS(s) && NS.isOut(s, b.p)) continue; // cut off the grid: their camps go quiet
       let n = levelYield(R, b.lvl);
       if (R.hooks.yieldOf) n = R.hooks.yieldOf(s, h, b, n);
       owed[b.p][t.res] += n;
@@ -535,7 +542,7 @@ const CARD_EFFECTS = {
     let got = 0;
     const from = {};
     s.players.forEach((o, j) => {
-      if (j === i) return;
+      if (j === i || TM.partners(s, i, j)) return; // Teams: your partner keeps theirs
       if (o.hand[r]) from[j] = o.hand[r];
       got += o.hand[r];
       p.hand[r] += o.hand[r];
@@ -709,7 +716,7 @@ const HANDLERS = {
     const victims = [];
     for (const v of T.hexes[h].v) {
       const b = s.verts[v];
-      if (b && b.p !== i && total(s.players[b.p].hand) > 0 && !victims.includes(b.p)) victims.push(b.p);
+      if (b && b.p !== i && !TM.partners(s, i, b.p) && total(s.players[b.p].hand) > 0 && !victims.includes(b.p)) victims.push(b.p);
     }
     if (!victims.length) return finishRaiders(s);
     s.phase = 'steal';
@@ -887,6 +894,25 @@ const HANDLERS = {
     s.turnActs++;
   },
 
+  // Teams: hand cards to your partner on your turn (up to TM.GIFT_MAX a turn).
+  GIFT(s, i, m, ev) {
+    if (!isTeams(s)) no('Only partners in Teams can do that');
+    requireTurn(s, i, 'main');
+    const R = rulesOf(s);
+    const j = m.to;
+    if (!Number.isInteger(j) || !TM.partners(s, i, j)) no('Pick your partner');
+    const give = cleanBundle(R, m.give);
+    const n = total(give);
+    if (!n) no('Pick cards to send');
+    if (s.teams.gifts + n > TM.GIFT_MAX) no(`You can send ${TM.GIFT_MAX} cards a turn`);
+    if (!canPay(s.players[i].hand, give)) no("You don't have that to give");
+    swap(s, i, j, give, {});
+    s.teams.gifts += n;
+    log(s, `${nm(s, i)} sent ${n} card${n > 1 ? 's' : ''} to ${nm(s, j)}.`);
+    ev.push({ t: 'gift', p: i, to: j, n, give });
+    s.turnActs++;
+  },
+
   END_TURN(s, i, m, ev) {
     requireTurn(s, i, 'main');
     const R = rulesOf(s);
@@ -898,7 +924,8 @@ const HANDLERS = {
     s.trade = null;
     s.tradesThisTurn = 0;
     s.turnActs = 0;
-    if (s.mode) NS.nextTurn(s, ev, api(s));
+    if (s.teams) s.teams.gifts = 0;
+    if (isNS(s)) NS.nextTurn(s, ev, api(s));
     else {
       s.turn = (s.turn + 1) % s.players.length;
       if (s.turn === (s.first || 0)) s.round++;
@@ -924,6 +951,7 @@ function swap(s, a, b, give, want) {
 }
 
 function checkWin(s, ev) {
+  if (isTeams(s)) return TM.checkWin(s, ev, pointsOf, (t) => log(s, t));
   if (s.status !== 'playing' || s.phase === 'setup' || s.mode) return; // Night Shift has its own (nightshift.js)
   const i = s.turn;
   if (pointsOf(s, i) >= s.winPoints) {
@@ -944,8 +972,8 @@ export function act(state, pid, move) {
   const R = rulesOf(state);
   const type = move && typeof move.type === 'string' ? move.type : '';
   const own = Object.prototype.hasOwnProperty;
-  if (state.mode && NS.isOut(state, i)) return { ok: false, error: "You're off the grid. Watch how it ends." };
-  const modeMove = state.mode && own.call(NS.moves, type) ? NS.moves[type] : null;
+  if (isNS(state) && NS.isOut(state, i)) return { ok: false, error: "You're off the grid. Watch how it ends." };
+  const modeMove = isNS(state) && own.call(NS.moves, type) ? NS.moves[type] : null;
   const custom = modeMove || (R.hooks.moves && own.call(R.hooks.moves, type) ? R.hooks.moves[type] : null);
   const handler = custom || (own.call(HANDLERS, type) ? HANDLERS[type] : null);
   if (!handler) return { ok: false, error: 'Unknown move' };
@@ -955,7 +983,7 @@ export function act(state, pid, move) {
     if (custom) custom(s, i, move, ev, api(s));
     else handler(s, i, move, ev);
     if (R.hooks.afterAction) R.hooks.afterAction(s, i, move, ev, api(s));
-    if (s.mode) NS.afterAction(s);
+    if (isNS(s)) NS.afterAction(s);
   } catch (err) {
     if (err instanceof Oops) return { ok: false, error: err.message };
     throw err;
@@ -996,7 +1024,7 @@ function tally(s, ev) {
 export function actors(s) {
   if (!s || s.status !== 'playing') return [];
   if (s.phase === 'discard' && s.discard) return Object.keys(s.discard).map(Number);
-  if (s.mode) { const a = NS.actors(s); if (a) return a; }
+  if (isNS(s)) { const a = NS.actors(s); if (a) return a; }
   const out = [s.turn];
   if (s.trade) {
     s.players.forEach((_, j) => {
@@ -1020,8 +1048,9 @@ export function viewFor(s, pid) {
   v.players.forEach((p, j) => {
     p.handCount = total(p.hand);
     p.cardCount = p.cards.length + p.fresh.length;
-    p.points = pointsOf(s, j, open || j === me);
-    if (j !== me && !open) {
+    const mate = me >= 0 && !!TM.partners(s, me, j); // Teams: partners see each other's hands
+    p.points = pointsOf(s, j, open || j === me || mate);
+    if (j !== me && !open && !mate) {
       p.hand = null;
       p.cards = [];
       p.fresh = [];
@@ -1032,7 +1061,8 @@ export function viewFor(s, pid) {
     if (e.t === 'buy' && me !== e.p) { const { card, ...rest } = e; return rest; }
     return e;
   });
-  if (s.mode) NS.view(s, v, me);
+  if (isNS(s)) NS.view(s, v, me);
+  if (isTeams(s)) TM.view(s, v, me, pointsOf);
   return v;
 }
 

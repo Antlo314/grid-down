@@ -9,12 +9,20 @@ import {
   canPay, total, emptyHand, viewFor,
 } from './engine.js';
 import * as NS from './nightshift.js';
+import * as TM from './teams.js';
+
+const mates = (s, i, j) => TM.partners(s, i, j);
+// How close the other side is to winning: a rival crew's points, or a rival team's.
+function rivalNear(s, i, j) {
+  if (!s.teams) return pointsOf(s, j) >= s.winPoints - 2;
+  return TM.teamPoints(s, s.teams.of[j], pointsOf) >= s.teams.goal - 2;
+}
 
 export function botAction(s, pid) {
   const i = s.players.findIndex((p) => p.id === pid);
   if (i < 0 || s.status !== 'playing') return null;
   const R = rulesOf(s);
-  if (s.mode) {
+  if (s.mode === NS.MODE) {
     const m = nsMove(s, i);
     if (m !== undefined) return m;
   }
@@ -56,7 +64,7 @@ export function timeoutMove(s, pid) {
   const i = s.players.findIndex((p) => p.id === pid);
   if (i < 0 || s.status !== 'playing') return null;
   if (s.phase === 'discard') return botAction(s, pid);
-  if (s.mode && NS.isOut(s, i)) return null;
+  if (s.mode === NS.MODE && NS.isOut(s, i)) return null;
   if (s.phase === 'dusk') return s.ns.choices[i] ? null : { type: 'NIGHT', act: 'rest' };
   if (s.phase === 'dawn') return s.ns.ready.includes(i) ? null : { type: 'TALK' };
   if (s.phase === 'vote') return Object.prototype.hasOwnProperty.call(s.ns.votes, i) ? null : { type: 'VOTE', at: null };
@@ -240,11 +248,30 @@ function mainMove(s, i) {
   if (s.deck.length && canPay(h, R.cardCost) && (!g || g.kind === 'radio' || missing(h, g.cost) > 2)) {
     return { type: 'BUY_CARD' };
   }
+  const gift = giftMove(s, i, g);
+  if (gift) return gift;
   const trade = bankMove(s, i, g);
   if (trade) return trade;
   const offer = offerMove(s, i, g);
   if (offer) return offer;
   return { type: 'END_TURN' };
+}
+
+// Teams: hand a spare card to a partner who needs it for what they're saving for.
+function giftMove(s, i, g) {
+  if (!s.teams || s.teams.gifts >= TM.GIFT_MAX) return null;
+  const R = rulesOf(s);
+  const h = s.players[i].hand;
+  for (const j of TM.membersOf(s, s.teams.of[i])) {
+    if (j === i) continue;
+    const pg = goal(s, j);
+    if (!pg) continue;
+    const ph = s.players[j].hand;
+    if (missing(ph, pg.cost) > 2) continue; // only when it gets them close
+    const r = R.res.find((x) => (ph[x] || 0) < (pg.cost[x] || 0) && h[x] - ((g && g.cost[x]) || 0) >= 1);
+    if (r) { const give = emptyHand(R); give[r] = 1; return { type: 'GIFT', to: j, give }; }
+  }
+  return null;
 }
 
 function bankMove(s, i, g) {
@@ -285,11 +312,13 @@ function judgeOffer(s, i) {
   const me = s.players[i];
   const no = { type: 'DECLINE', id: t.id };
   if (!canPay(me.hand, t.want)) return no;
-  if (pointsOf(s, t.from) >= s.winPoints - 2) return no; // don't help the leader finish
+  const mate = mates(s, i, t.from);
+  if (!mate && rivalNear(s, i, t.from)) return no; // don't help the leader finish
   const after = { ...me.hand };
   for (const r of R.res) after[r] += (t.give[r] || 0) - (t.want[r] || 0);
   const before = goalMissing(s, i, me.hand);
   const now = goalMissing(s, i, after);
+  if (mate && now <= before + 1) return { type: 'ACCEPT', id: t.id }; // help a partner out
   if (now < before || (now === before && total(t.give) > total(t.want))) return { type: 'ACCEPT', id: t.id };
   return no;
 }
@@ -319,7 +348,7 @@ function cardMove(s, i) {
   if (k) return k;
   const mono = cardsWith(R, me, 'monopoly');
   if (mono.length) {
-    const pick = bestOf(R.res, (r) => s.players.reduce((a, p, j) => a + (j === i ? 0 : p.hand[r]), 0));
+    const pick = bestOf(R.res, (r) => s.players.reduce((a, p, j) => a + (j === i || mates(s, i, j) ? 0 : p.hand[r]), 0));
     if (pick.score >= 3) return { type: 'PLAY_CARD', card: mono[0], res: pick.best };
   }
   const roads = cardsWith(R, me, 'roads');
@@ -363,7 +392,7 @@ function chooseDiscard(s, i, n) {
 
 function bestRaiderHex(s, i) {
   const T = topoOf(s);
-  const lead = Math.max(...s.players.map((_, j) => (j === i ? 0 : pointsOf(s, j, false))));
+  const lead = Math.max(...s.players.map((_, j) => (j === i || mates(s, i, j) ? 0 : pointsOf(s, j, false))));
   const choices = T.hexes.map((_, h) => h).filter((h) => h !== s.raiders);
   return bestOf(choices, (h) => {
     const pips = PIPS[s.tiles[h].num] || 0;
@@ -371,7 +400,7 @@ function bestRaiderHex(s, i) {
     for (const v of T.hexes[h].v) {
       const b = s.verts[v];
       if (!b) continue;
-      if (b.p === i) sc -= 100;
+      if (b.p === i || mates(s, i, b.p)) sc -= 100;
       else sc += b.lvl * pips * (1 + (pointsOf(s, b.p, false) === lead ? 0.5 : 0)) + (total(s.players[b.p].hand) ? 0.5 : 0);
     }
     return sc - h * 1e-6;

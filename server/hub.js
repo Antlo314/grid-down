@@ -15,6 +15,7 @@ import { animMs } from '../public/js/shared/pace.js';
 import { PLAYER_COLORS, BOT_NAMES, cleanAvatar } from '../public/js/shared/board.js';
 import { getRules, hasRules, cleanLength } from '../public/js/shared/rules/index.js';
 import { MODE as NIGHT_SHIFT, MIN_PLAYERS as NS_MIN } from '../public/js/shared/nightshift.js';
+import { MODE as TEAMS, SIZES as TEAM_SIZES } from '../public/js/shared/teams.js';
 
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -69,7 +70,7 @@ export function createHub(opts = {}) {
   }
 
   const pickable = (id) => typeof id === 'string' && hasRules(id) && !getRules(id).hidden;
-  const cleanMode = (m) => (m === NIGHT_SHIFT ? NIGHT_SHIFT : null);
+  const cleanMode = (m) => (m === NIGHT_SHIFT || m === TEAMS ? m : null);
   const rulesFor = (room) => getRules(room.rules);
 
   function roomView(room) {
@@ -551,7 +552,8 @@ export function createHub(opts = {}) {
       const R = rulesFor(room);
       if (room.players.length < R.players.min) return reply(connId, m.rid, { ok: false, error: `${R.name} needs at least ${R.players.min} crews` });
       if (room.players.length > R.players.max) return reply(connId, m.rid, { ok: false, error: `${R.name} fits ${R.players.max} crews at most` });
-      if (room.mode && room.players.length < NS_MIN) return reply(connId, m.rid, { ok: false, error: `Night Shift needs at least ${NS_MIN} crews. Add CPUs or wait for people.` });
+      if (room.mode === TEAMS && !TEAM_SIZES.includes(room.players.length)) return reply(connId, m.rid, { ok: false, error: 'Teams needs 4 or 6 crews. Add CPUs or wait for people.' });
+      if (room.mode === NIGHT_SHIFT && room.players.length < NS_MIN) return reply(connId, m.rid, { ok: false, error: `Night Shift needs at least ${NS_MIN} crews. Add CPUs or wait for people.` });
       // random seating = random turn order
       const order = room.players.slice();
       for (let i = order.length - 1; i > 0; i--) {
@@ -561,7 +563,7 @@ export function createHub(opts = {}) {
       room.state = createGame(order.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot, avatar: p.avatar })), { rules: room.rules, mode: room.mode || undefined, winPoints: room.winPoints || 10, seed: crypto.randomInt(2 ** 31) });
       room.startedAt = now();
       room.phaseKey = null;
-      log(`game started in ${room.code}: ${R.id}${room.mode ? ' night shift' : ''}, ${room.players.length} crews (${room.players.filter((p) => p.isBot).length} CPU)`);
+      log(`game started in ${room.code}: ${R.id}${room.mode ? ` ${room.mode}` : ''}, ${room.players.length} crews (${room.players.filter((p) => p.isBot).length} CPU)`);
       reply(connId, m.rid, { ok: true });
       broadcastRoom(room);
       schedule(room);

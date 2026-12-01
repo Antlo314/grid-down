@@ -32,6 +32,7 @@ import {
 } from './ui/nightshift.js';
 import { howtoSheet, howtoCount } from './ui/howto.js';
 import { MIN_PLAYERS as NS_MIN, ROLE_NAMES } from './shared/nightshift.js';
+import { SIZES as TEAM_SIZES, goalFor as teamGoal, TEAMS, GIFT_MAX } from './shared/teams.js';
 
 const app = $('app');
 const ONLINE_OK = serverConfigured();
@@ -44,7 +45,7 @@ const CAME_FOR_LOBBY = LOBBY_LINK;
 // Online builds ask everyone to sign in (Google, or a name + PIN) before they play.
 // S.pro: undefined while we ask the server, false if it keeps no profiles (then nobody is walled off).
 const walled = () => ONLINE_OK && S.pro !== false && !account();
-const S = { screen: null, session: null, panel: null, cpus: 2, pass: ['', ''], joining: false, map: store.get('gd.map', 'base'), len: cleanLength(store.get('gd.len', 10)), mode: store.get('gd.mode', '') === 'nightshift' ? 'nightshift' : null };
+const S = { screen: null, session: null, panel: null, cpus: 2, pass: ['', ''], joining: false, map: store.get('gd.map', 'base'), len: cleanLength(store.get('gd.len', 10)), mode: cleanModeId(store.get('gd.mode', '')) };
 // The rules pack on screen right now (the game's, the lobby's, or the one picked on home).
 let R = getRules(S.map);
 let G = freshG();
@@ -361,14 +362,15 @@ function renderHomePanel() {
   R = getRules(S.map);
   fitCounts();
   if (S.panel === 'practice') {
-    const lo = Math.max(S.mode ? NS_MIN - 1 : 1, R.players.min - 1);
+    const lo = Math.max(S.mode === 'nightshift' ? NS_MIN - 1 : 1, R.players.min - 1);
     const hi = R.players.max - 1;
-    const counts = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
+    const counts = S.mode === 'teams' ? TEAM_SIZES.map((n) => n - 1).filter((n) => n <= hi) : Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
     body = `<h2>Practice vs CPU</h2>
       <p class="muted">You against computer crews. Good for learning the city.</p>
       ${modePicker()}
       ${mapPicker()}
-      ${S.mode ? '' : lengthPicker()}
+      ${S.mode === 'nightshift' ? '' : lengthPicker()}
+      ${S.mode === 'teams' ? `<p class="hint">You and a CPU partner against two CPUs (or 3 on 3 in the Metro map). Your team needs ${teamGoal(S.cpus + 1, S.len)} points together.</p>` : ''}
       <p class="label">CPU crews</p>
       <div class="seg" style="--n:${counts.length}">${counts.map((n) => `<button class="${S.cpus === n ? 'on' : ''}" data-act="cpus" data-n="${n}">${n}</button>`).join('')}</div>
       <button class="btn primary big" data-act="start-practice">Start</button>`;
@@ -417,16 +419,26 @@ function mapPicker(act = 'map', current = S.map, enabled = true) {
   return `<p class="label">Map</p><div class="maps">${packs.map((p) => `<button class="mapbtn${p.id === current ? ' on' : ''}" data-act="${act}" data-id="${esc(p.id)}" ${enabled ? '' : 'disabled'}>${icon('map')}<span><b>${esc(p.short)}</b><small>${esc(p.blurb)}</small></span></button>`).join('')}</div>`;
 }
 
-// Classic, or Night Shift (secret Looters, nights and votes).
+// Classic, Teams (2 on 2 or 3 on 3), or Night Shift (secret Looters, nights and votes).
 function modePicker(act = 'mode', current = S.mode, enabled = true) {
   const opt = (id, name, sub) => `<button class="${(current || null) === id ? 'on' : ''}" data-act="${act}" data-id="${id || ''}" ${enabled ? '' : 'disabled'}><b>${name}</b><small>${sub}</small></button>`;
-  return `<p class="label">Game</p><div class="seg lens ns-modes" style="--n:2">${opt(null, 'Classic', 'First to the points')}${opt('nightshift', 'Night Shift', `Find the Looters · ${NS_MIN}+ crews`)}</div>`;
+  return `<p class="label">Game</p><div class="seg lens ns-modes" style="--n:3">${opt(null, 'Classic', 'First to the points')}${opt('teams', 'Teams', '2 on 2 · 3 on 3')}${opt('nightshift', 'Night Shift', `Find the Looters · ${NS_MIN}+`)}</div>`;
+}
+function cleanModeId(m) { return m === 'nightshift' || m === 'teams' ? m : null; }
+const MODE_NAMES = { nightshift: 'Night Shift', teams: 'Teams' };
+// Why a room can't start yet (or '' when it can).
+function roomShort(room, n, min) {
+  if (room.mode === 'teams' && !TEAM_SIZES.includes(n)) return `Teams needs 4 or 6 crews (you have ${n}). Send the link, or add CPUs.`;
+  const need = room.mode === 'nightshift' ? Math.max(min, NS_MIN) : min;
+  if (n < need) return `${room.mode === 'nightshift' ? 'Night Shift' : esc(R.short)} needs at least ${need} crews. Send the link, or add CPUs.`;
+  return '';
 }
 
 // Keep the CPU count and the pass & play names inside what the picked map allows.
 function fitCounts() {
   const P = getRules(S.map).players;
-  S.cpus = Math.min(P.max - 1, Math.max(Math.max(S.mode ? NS_MIN - 1 : 1, P.min - 1), S.cpus));
+  S.cpus = Math.min(P.max - 1, Math.max(Math.max(S.mode === 'nightshift' ? NS_MIN - 1 : 1, P.min - 1), S.cpus));
+  if (S.mode === 'teams') S.cpus = P.max >= 6 && S.cpus >= 5 ? 5 : 3;
   while (S.pass.length < P.min) S.pass.push('');
   if (S.pass.length > P.max) S.pass.length = P.max;
 }
@@ -1181,7 +1193,7 @@ function updateStreet() {
       : `<button class="btn" data-act="street-watch" data-code="${esc(r.code)}">${icon('zoom')} Watch</button>`;
     return `<div class="st-room">
       <div class="st-room-top"><b>${esc(r.host)}'s game</b>${state}</div>
-      <small>${esc(RR.short)} · ${r.mode ? 'Night Shift' : `${esc(lengthName(r.winPoints || 10))} (${r.winPoints || 10} pts)`} · ${r.names.map(esc).join(', ')}${r.watchers ? ` · ${r.watchers} watching` : ''}</small>
+      <small>${esc(RR.short)} · ${r.mode === 'nightshift' ? 'Night Shift' : `${r.mode === 'teams' ? 'Teams · ' : ''}${esc(lengthName(r.winPoints || 10))} (${r.winPoints || 10} pts)`} · ${r.names.map(esc).join(', ')}${r.watchers ? ` · ${r.watchers} watching` : ''}</small>
       ${btn}
     </div>`;
   }).join('') : '<p class="muted st-empty">No open games right now. Tap <b>Start a game</b> and people here can join you.</p>';
@@ -1381,17 +1393,17 @@ function renderLobby() {
     <div class="room-help">${isHost
     ? `<b>This is your room.</b> Send the link (or the 4-letter code) to friends, or wait for people from the open lobby. Pick a map, add CPU crews to fill seats, then tap <b>Start game</b>.`
     : `<b>You're in.</b> The host picks the map and starts the game when everyone's here. Tap the mic to talk with the room.`}</div>
-    ${isHost ? modePicker('room-mode', room.mode || null) : `<div class="map-now">${icon(room.mode ? 'dead' : 'crown')}<span>Game: <b>${room.mode ? 'Night Shift' : 'Classic'}</b>${room.mode ? ' · secret Looters, nights and votes' : ''}</span></div>`}
+    ${isHost ? modePicker('room-mode', room.mode || null) : `<div class="map-now">${icon(room.mode === 'nightshift' ? 'dead' : 'crown')}<span>Game: <b>${MODE_NAMES[room.mode] || 'Classic'}</b>${room.mode === 'nightshift' ? ' · secret Looters, nights and votes' : room.mode === 'teams' ? ' · partners sit across, team points win' : ''}</span></div>`}
     ${isHost ? mapPicker('room-map', R.id) : `<div class="map-now">${icon('map')}<span>Map: <b>${esc(R.short)}</b> · ${esc(R.blurb)}</span></div>`}
-    ${room.mode ? '' : isHost ? lengthPicker('room-len', room.winPoints || 10) : `<div class="map-now">${icon('end')}<span>Length: <b>${esc(lengthName(room.winPoints || 10))}</b> · first to ${room.winPoints || 10} points</span></div>`}
+    ${room.mode === 'nightshift' ? '' : isHost ? lengthPicker('room-len', room.winPoints || 10) : `<div class="map-now">${icon('end')}<span>Length: <b>${esc(lengthName(room.winPoints || 10))}</b> · first to ${room.winPoints || 10} points</span></div>`}
     <div class="seats">${seats.join('')}</div>
     ${isHost ? `<button class="btn ghost open-toggle" data-act="room-open" aria-pressed="${room.open !== false}">${icon(room.open !== false ? 'check' : 'x')} ${room.open !== false ? 'Listed in the open lobby (anyone can join or watch)' : 'Private: only people with the link'}</button>`
     : room.open === false ? '' : '<p class="hint">This room shows in the open lobby, so others can join or watch.</p>'}
     ${voiceSnapshot().joined ? '' : `<p class="hint">Tap the mic to talk with this room. The browser asks for the microphone only then.</p>`}
     ${isHost ? `
       <button class="btn" data-act="addbot" ${n >= max ? 'disabled' : ''}>${icon('cpu')} Add a CPU crew</button>
-      <button class="btn primary big" data-act="start" ${n < (room.mode ? Math.max(min, NS_MIN) : min) ? 'disabled' : ''}>Start game</button>
-      <p class="hint">${n < (room.mode ? Math.max(min, NS_MIN) : min) ? `${room.mode ? 'Night Shift' : esc(R.short)} needs at least ${room.mode ? Math.max(min, NS_MIN) : min} crews. Send the link, or add CPUs.` : `${n} of ${max} seats filled. Start when everyone's in.`}</p>`
+      <button class="btn primary big" data-act="start" ${roomShort(room, n, min) ? 'disabled' : ''}>Start game</button>
+      <p class="hint">${roomShort(room, n, min) || `${n} of ${max} seats filled. Start when everyone's in.`}</p>`
     : `<p class="waiting"><span class="pulse"></span>Waiting for ${esc(host ? host.name : 'the host')} to start…</p>`}
     ${voiceSnapshot().joined ? `<div class="voice-card"><h3>VOICE</h3>${voiceSettingsBlock()}</div>` : ''}
   </div>
@@ -1432,8 +1444,9 @@ function enterGame(s) {
   if (s.kind === 'online' && s.chatLog) G.chat = s.chatLog;
   const mode = s.kind === 'online' ? (s.watching ? `WATCHING ${esc(s.watching)}` : `ROOM ${esc(s.code)}`) : s.hotseat ? 'PASS &amp; PLAY' : 'PRACTICE';
   const goal = s.view().winPoints || 10;
-  const ns = !!s.view().mode;
-  const label = `${R.id === 'base' ? mode : `${mode} · ${esc(R.short.toUpperCase())}`}${ns ? ' · NIGHT SHIFT' : goal !== 10 ? ` · FIRST TO ${goal}` : ''}`;
+  const ns = s.view().mode === 'nightshift';
+  const teams = s.view().mode === 'teams';
+  const label = `${R.id === 'base' ? mode : `${mode} · ${esc(R.short.toUpperCase())}`}${ns ? ' · NIGHT SHIFT' : teams ? ` · TEAMS TO ${goal}` : goal !== 10 ? ` · FIRST TO ${goal}` : ''}`;
   app.innerHTML = `
 <main class="game${bigBoard() ? ' big-board' : ''}" id="game">
   <header class="topbar">
@@ -1442,6 +1455,7 @@ function enterGame(s) {
     <div class="top-side right">${s.kind === 'online' && !s.watching ? voiceBtn() : '<span class="iconbtn ghosted"></span>'}<button class="iconbtn" data-act="log" aria-label="Game log and chat">${icon('chat')}<i class="badge-n" id="g-unread"></i></button></div>
   </header>
   <section class="players" id="g-players"></section>
+  <section class="team-bar" id="g-teams"></section>
   <div class="status" id="g-status"></div>
   <div class="ns-strip" id="g-ns" ${ns ? '' : 'hidden'}></div>
   <section class="board-wrap" id="g-boardwrap">
@@ -2685,6 +2699,7 @@ function statusParts(v) {
   const you = mine ? 'YOUR TURN' : `${curName}'s turn`;
   if (v.status !== 'playing') {
     if (nsOn(v)) return v.ns.won === 'crew' ? { head: 'THE CREWS WIN', sub: 'The lights are back on' } : { head: 'THE LOOTERS WIN', sub: 'The city stays dark' };
+    if (v.teams) return { head: `${TEAMS[v.teams.won].name.toUpperCase()} WINS`, sub: v.teams.mine === v.teams.won ? 'You and your partner got the grid back on!' : 'got the grid back on!' };
     return { head: nameOf(v, v.winner), sub: 'got the grid back on!' };
   }
   const nss = nsStatus(v);
@@ -2834,7 +2849,7 @@ function renderPlayers(v) {
   host.classList.toggle('opening', opening);
   host.innerHTML = v.players.map((p, j) => {
     const active = v.status === 'playing' && j === v.turn && !(G.build && G.build.big);
-    const won = v.status !== 'playing' && (nsOn(v) ? (v.ns.roles[j] === 'looter') === (v.ns.won === 'looter') : j === v.winner);
+    const won = v.status !== 'playing' && (nsOn(v) ? (v.ns.roles[j] === 'looter') === (v.ns.won === 'looter') : v.teams ? v.teams.of[j] === v.teams.won : j === v.winner);
     let stats;
     let extra = '';
     if (opening) {
@@ -2850,12 +2865,31 @@ function renderPlayers(v) {
       const cards = Math.max(0, p.cardCount - (G.lag.cards[j] || 0));
       stats = `<div class="pstats"><b class="pts">${p.points}</b><span class="st" title="Resource cards">${icon('cards')}${hand}</span><span class="st" title="${esc(R.cardName)}s">${icon('radio')}${cards}</span>${v.longest === j ? `<span class="bonus" title="${esc(R.bonuses.longest.name)}">${icon('route')}</span>` : ''}${v.army === j ? `<span class="bonus" title="${esc(R.bonuses.army.name)}">${icon('shield')}</span>` : ''}</div>`;
     }
-    return `<div class="pchip${active && !nsPhase(v) ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}${extra}${nsOn(v) && v.ns.out[j] ? ' ns-out' : ''}" data-j="${j}" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}">
+    return `<div class="pchip${active && !nsPhase(v) ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}${extra}${nsOn(v) && v.ns.out[j] ? ' ns-out' : ''}${v.teams ? ' tm' : ''}" data-j="${j}" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}${v.teams ? `;--tc:${TEAMS[v.teams.of[j]].hex}` : ''}">
       <div class="prow"><div class="pname">${faceHTML(p)}<span>${esc(p.name)}</span>${nsTag(v, j)}${supMark(room && (room.players.find((rp) => rp.id === p.id) || {}).sup)}${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>${voicePeerBtn(p)}</div>
       ${stats}
     </div>`;
   }).join('');
+  renderTeamBar(v);
   applyVoiceChrome();
+}
+
+// Teams: a small tag on each crew's chip, and the two teams' scores under the chips.
+function teamTag(v, j) {
+  if (!v.teams) return '';
+  const t = TEAMS[v.teams.of[j]];
+  return `<em class="tm-tag" style="--tc:${t.hex}">${v.teams.mine === v.teams.of[j] && j !== v.me ? 'PARTNER' : t.name.replace('Team ', '').toUpperCase()}</em>`;
+}
+function renderTeamBar(v) {
+  const el = $('g-teams');
+  if (!el) return;
+  if (!v.teams) { el.innerHTML = ''; el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = TEAMS.map((t, k) => {
+    const pts = v.teams.points[k];
+    const pct = Math.min(100, Math.round((pts / v.teams.goal) * 100));
+    return `<div class="tm-score${v.teams.mine === k ? ' mine' : ''}${v.teams.won === k ? ' won' : ''}" style="--tc:${t.hex}"><b>${esc(t.name)}${v.teams.mine === k ? ' (you)' : ''}</b><span class="tm-bar"><i style="width:${pct}%"></i></span><b class="tm-pts">${pts}<small>/${v.teams.goal}</small></b></div>`;
+  }).join('');
 }
 
 function renderBoard(v) {
@@ -3209,7 +3243,23 @@ function sheetTrade(v) {
   const p = v.players[me];
   const h = p.hand;
   const s = sess();
-  const tabs = `<div class="tabs"><button class="${G.tradeTab === 'supply' ? 'on' : ''}" data-act="trade-tab" data-tab="supply">With the supply</button><button class="${G.tradeTab === 'crews' ? 'on' : ''}" data-act="trade-tab" data-tab="crews">With crews</button></div>`;
+  const mates = v.teams ? v.players.map((q, j) => j).filter((j) => j !== me && v.teams.of[j] === v.teams.of[me]) : [];
+  const tabs = `<div class="tabs"><button class="${G.tradeTab === 'supply' ? 'on' : ''}" data-act="trade-tab" data-tab="supply">With the supply</button><button class="${G.tradeTab === 'crews' ? 'on' : ''}" data-act="trade-tab" data-tab="crews">With crews</button>${mates.length ? `<button class="${G.tradeTab === 'partner' ? 'on' : ''}" data-act="trade-tab" data-tab="partner">Partner</button>` : ''}</div>`;
+  if (G.tradeTab === 'partner' && mates.length) {
+    const left = GIFT_MAX - (v.teams.gifts || 0);
+    const n = total(G.trade.give);
+    const stepG = (r) => {
+      const k = G.trade.give[r];
+      return `<div class="stepper" style="--rc:${rcol(r)}">${ric(r)}<i class="st-have">have<br>${h[r]}</i><button data-act="step" data-side="give" data-r="${r}" data-d="-1" ${k > 0 ? '' : 'disabled'}>${icon('minus')}</button><b>${k}</b><button data-act="step" data-side="give" data-r="${r}" data-d="1" ${k < h[r] && n < left ? '' : 'disabled'}>${icon('plus')}</button></div>`;
+    };
+    const myTurnNow = myTurn(v) && v.phase === 'main';
+    return `<h2>Trade</h2>${tabs}
+      <p class="muted">Send cards to your partner for free, up to ${GIFT_MAX} a turn (${left} left this turn).</p>
+      <div class="partner-hands">${mates.map((j) => { const q = v.players[j]; return `<div class="ph-row" style="--pc:${colorHex(q.color)}"><b>${esc(q.name)} has</b>${q.hand ? bundleChips(q.hand) : ''}</div>`; }).join('')}</div>
+      <p class="label">You send</p>${R.res.map(stepG).join('')}
+      <div class="deal-with">${mates.map((j) => `<button class="btn primary" style="--pc:${colorHex(v.players[j].color)}" data-act="gift" data-j="${j}" ${myTurnNow && n > 0 && n <= left ? '' : 'disabled'}><i class="dot"></i>Send to ${esc(v.players[j].name)}</button>`).join('')}</div>
+      ${myTurnNow ? '' : '<p class="hint">You can send cards on your own turn, after you roll.</p>'}`;
+  }
   if (G.tradeTab === 'supply') {
     const give = G.bankGive;
     const rate = give ? rateFor(v, me, give) : null;
@@ -3868,6 +3918,7 @@ function sheetOver(v) {
   }).sort((a, b) => b.pts - a.pts);
   const w = v.players[v.winner];
   const isHost = s.kind === 'online' && s.room && s.room.hostId === s.pid;
+  const tw = v.teams ? TEAMS[v.teams.won] : null;
   if (nsOn(v)) {
     return `${nsOverHead(v, faceHTML)}
     <div class="row2">
@@ -3883,11 +3934,12 @@ function sheetOver(v) {
       ${clipHTML('grid-on', 'over-clip')}
       <img class="trophy" src="${window.GD_UI || 'assets/ui/'}trophy.webp" alt="">
       <div class="tape"><span>LIGHTS ON</span></div>
-      <h2>${faceHTML(w, 'big')}${esc(w.name)}</h2><p>got the grid back on and runs the city.</p>
+      ${tw ? `<h2 style="color:${tw.hex}">${esc(tw.name)}</h2><p>${v.players.map((q, j) => (v.teams.of[j] === v.teams.won ? esc(q.name) : null)).filter(Boolean).join(' + ')} got the grid back on with ${v.teams.points[v.teams.won]} points.</p>`
+    : `<h2>${faceHTML(w, 'big')}${esc(w.name)}</h2><p>got the grid back on and runs the city.</p>`}
     </div>
     <div class="standings">${rows.map((r, k) => `
-      <div class="stand${r.j === v.winner ? ' win' : ''}" style="--pc:${colorHex(r.p.color)}">
-        <span class="rank">${k + 1}</span>${faceHTML(r.p)}<b class="nm">${nameSup(r.p.name, s.kind === 'online' && s.room && (s.room.players.find((rp) => rp.id === r.p.id) || {}).sup)}</b>
+      <div class="stand${(v.teams ? v.teams.of[r.j] === v.teams.won : r.j === v.winner) ? ' win' : ''}" style="--pc:${colorHex(r.p.color)}">
+        <span class="rank">${k + 1}</span>${faceHTML(r.p)}<b class="nm">${nameSup(r.p.name, s.kind === 'online' && s.room && (s.room.players.find((rp) => rp.id === r.p.id) || {}).sup)}${teamTag(v, r.j)}</b>
         <small>${plural(r.camps, R.pieces.camp.name)} · ${plural(r.strong, R.pieces.stronghold.name)}${v.longest === r.j ? ` · ${esc(R.bonuses.longest.name.toLowerCase())}` : ''}${v.army === r.j ? ` · ${esc(R.bonuses.army.name.toLowerCase())}` : ''}${r.blocks ? ` · ${r.blocks} secret point card${r.blocks > 1 ? 's' : ''}` : ''}</small>
         <b class="pts">${r.pts}</b>
       </div>`).join('')}</div>
@@ -3972,9 +4024,14 @@ const ACTIONS = {
   'tour-done': () => endTour(),
   'tour-play': () => endTour('practice'),
   cpus: (el) => { S.cpus = Number(el.dataset.n); renderHomePanel(); },
-  mode: (el) => { S.mode = el.dataset.id === 'nightshift' ? 'nightshift' : null; store.set('gd.mode', S.mode || ''); renderHomePanel(); },
+  mode: (el) => {
+    S.mode = cleanModeId(el.dataset.id);
+    store.set('gd.mode', S.mode || '');
+    if (S.mode === 'teams' && getRules(S.map).players.max < 4) S.map = 'base';
+    renderHomePanel();
+  },
   'room-mode': async (el) => {
-    const r = await sess().setMode(el.dataset.id === 'nightshift' ? 'nightshift' : null);
+    const r = await sess().setMode(cleanModeId(el.dataset.id));
     if (!r.ok && r.error) toast(esc(r.error), 'error');
   },
   // Night Shift
@@ -4228,6 +4285,10 @@ const ACTIONS = {
   },
   'offer-send': () => send({ type: 'OFFER', give: G.trade.give, want: G.trade.want }),
   'offer-cancel': async () => { await send({ type: 'CANCEL_OFFER' }); },
+  gift: async (el) => {
+    const r = await send({ type: 'GIFT', to: Number(el.dataset.j), give: G.trade.give });
+    if (r.ok) { sfx.trade(); resetDrafts(); renderSheet(view(), true); }
+  },
   deal: async (el) => {
     const r = await send({ type: 'DEAL', with: Number(el.dataset.j), give: G.trade.give, want: G.trade.want });
     if (r.ok) { resetDrafts(); closeSheet(); }
