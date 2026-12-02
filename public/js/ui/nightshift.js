@@ -6,6 +6,7 @@
 import { icon } from './icons.js';
 import { esc } from './dom.js';
 import { colorHex } from '../shared/board.js';
+import { artImg, hasArt, nightCardArt, roleArt, eventArt, genArt } from './art.js';
 import { ROLE_NAMES, reportLines, claimText, NIGHT_CARDS, NIGHT_EVENTS, CARD_EVERY, HAND_MAX, inLight } from '../shared/nightshift.js';
 
 // A Night card, as a tappable tile (or a plain one when act is empty).
@@ -13,15 +14,30 @@ export function cardTile(k, { on = false, act = '', i = 0, sm = false } = {}) {
   const c = NIGHT_CARDS[k];
   if (!c) return '';
   const tag = act ? 'button' : 'div';
-  return `<${tag} class="ns-ncard ${c.side}${on ? ' on' : ''}${sm ? ' sm' : ''}"${act ? ` data-act="${act}" data-c="${k}" data-i="${i}"` : ''}>${icon(c.icon)}<b>${c.name}</b>${sm ? '' : `<small>${c.text}</small>`}</${tag}>`;
+  const pic = artImg(nightCardArt(k), 'ns-ncard-art');
+  return `<${tag} class="ns-ncard ${c.side}${on ? ' on' : ''}${sm ? ' sm' : ''}${pic ? ' has-art' : ''}"${act ? ` data-act="${act}" data-c="${k}" data-i="${i}"` : ''}>${pic}${icon(c.icon)}<b>${c.name}</b>${sm ? '' : `<small>${c.text}</small>`}</${tag}>`;
 }
 
 // Tonight's event, as a banner.
-export function eventBox(v, { past = false } = {}) {
+export function eventBox(v, { past = false, calm = false } = {}) {
   const e = v.ns && NIGHT_EVENTS[v.ns.event];
-  if (!e || v.ns.event === 'calm') return '';
-  return `<div class="ns-event ev-${v.ns.event}">${icon(e.icon)}<div><b>${past ? 'Last night: ' : ''}${e.name}</b><small>${e.text}</small></div></div>`;
+  if (!e || (v.ns.event === 'calm' && !(calm && hasArt(eventArt('calm'))))) return '';
+  const pic = artImg(eventArt(v.ns.event), 'ns-event-art');
+  return `<div class="ns-event ev-${v.ns.event}${pic ? ' has-art' : ''}">${pic}${icon(e.icon)}<div><b>${past ? 'Last night: ' : ''}${e.name}</b><small>${e.text}</small></div></div>`;
 }
+
+// A wide strip cut from a tall splash, at the top of a panel ('' when the art is missing).
+const banner = (name, cls = '') => {
+  const pic = artImg(name, 'ns-banner-art');
+  return pic ? `<div class="ns-banner ${cls}">${pic}</div>` : '';
+};
+// Did last night's report say the generator was sabotaged?
+const sabotaged = (ns) => {
+  const rep = ns && ns.reports && ns.reports[ns.reports.length - 1];
+  return !!(rep && rep.sabotage && !rep.sabotage.blocked && rep.night === ns.night);
+};
+// The City Generator's picture for its current state ('' when missing).
+export const genPic = (ns, cls = 'ns-gen-art') => artImg(genArt(ns, sabotaged(ns)), cls, 'City Generator');
 
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const nm = (v, j) => esc((v.players[j] && v.players[j].name) || '');
@@ -60,7 +76,7 @@ export function nsStrip(v) {
   const nCards = v.me >= 0 && ns.cards && ns.cards[v.me] ? ns.cards[v.me].length : 0;
   const ev = nsPhase(v) && ns.event && ns.event !== 'calm' ? NIGHT_EVENTS[ns.event] : null;
   const roleBtn = role
-    ? `<button class="ns-role r-${role}" data-act="ns-role">${icon(role === 'looter' ? 'dead' : 'shield')}<span>${v.me >= 0 && ns.out[v.me] ? 'Off the grid' : `You: <b>${ROLE_NAMES[role]}</b>`}</span>${nCards && !ns.out[v.me] ? `<i class="ns-cardn" title="Night cards">${nCards}</i>` : ''}</button>${ev ? `<span class="ns-ev-chip" title="${esc(ev.text)}">${icon(ev.icon)}</span>` : ''}`
+    ? `<button class="ns-role r-${role}" data-act="ns-role">${icon(role === 'looter' ? 'dead' : 'shield')}<span>${v.me >= 0 && ns.out[v.me] ? 'Off the grid' : `You: <b>${ROLE_NAMES[role]}</b>`}</span>${nCards && !ns.out[v.me] ? `<i class="ns-cardn${hasArt('card-back-night') ? ' has-art' : ''}" title="Night cards">${artImg('card-back-night', 'ns-cardn-art')}<span>${nCards}</span></i>` : ''}</button>${ev ? `<span class="ns-ev-chip${hasArt(eventArt(ns.event)) ? ' has-art' : ''}" title="${esc(ev.name)}: ${esc(ev.text)}">${artImg(eventArt(ns.event), 'ns-ev-art')}${icon(ev.icon)}</span>` : ''}`
     : `<span class="ns-role">${icon('zoom')}<span>Watching</span></span>`;
   return `${roleBtn}
     <div class="ns-gen" title="City Generator"><span class="ns-gen-l">${icon('bolt')}<b>${Math.min(ns.power, ns.target)}</b>/${ns.target}</span><i class="ns-bar"><i style="width:${pct}%"></i></i></div>
@@ -172,8 +188,8 @@ export function nsNightSheet(v, d, face) {
   const cardReady = !card || !card.target || (d.cardAt !== null && d.cardAt !== undefined);
   const ready = m && (!MOVES[m].who || d.at !== null && d.at !== undefined) && cardReady;
   const pal = partners(v).filter((j) => !ns.out[j]);
-  return `<h2>${moon()} Night ${ns.night} falls</h2>
-    ${eventBox(v)}
+  return `${banner('splash-nightfall', 'night')}<h2>${moon()} Night ${ns.night} falls</h2>
+    ${eventBox(v, { calm: true })}
     <p class="muted">${role === 'looter' ? `You're a <b>Looter</b>${pal.length ? ` with ${pal.map((j) => nm(v, j)).join(' and ')}` : ''}. Nobody sees what you pick.` : 'Nobody sees what you pick.'}</p>
     <div class="ns-moves">${moves.map((k) => `<button class="ns-move${m === k ? ' on' : ''}${k === 'raid' || k === 'sabotage' ? ' bad' : ''}" data-act="ns-move" data-m="${k}"><b>${MOVES[k].t}</b><small>${MOVES[k].d}</small></button>`).join('')}</div>
     ${targets}
@@ -198,7 +214,7 @@ export function nsDawnSheet(v, d, face) {
       <button class="btn primary" data-act="ns-talk" data-say="1" ${d.about !== null && d.about !== undefined && d.kind ? '' : 'disabled'}>Say it</button>
     </div>
     <p class="hint">Talk it over on the mic or in chat too. Anyone can lie.</p>` : '<p class="muted"><span class="pulse"></span> Waiting on the others to finish talking…</p>';
-  return `<h2>Dawn</h2>
+  return `${banner('splash-dawn', 'dawn')}<h2>Dawn</h2>
     ${eventBox(v, { past: true })}
     <div class="ns-report">${lines.slice(1).map((l) => `<p>${l}</p>`).join('')}</div>
     <div class="ns-gen big"><span class="ns-gen-l">${icon('bolt')}Generator <b>${Math.min(ns.power, ns.target)}</b>/${ns.target}</span><i class="ns-bar"><i style="width:${Math.min(100, Math.round((100 * ns.power) / ns.target))}%"></i></i></div>
@@ -218,11 +234,11 @@ export function nsVoteSheet(v, d, face) {
   };
   if (!nsWaitingOnMe(v)) {
     const mv = ns.myVote;
-    return `<h2>The vote</h2><p class="ns-locked">${mv === null ? 'You skipped.' : mv !== undefined ? `You voted to cut off <b>${nm(v, mv)}</b>.` : 'Waiting…'}</p>
+    return `${banner('splash-cutoff', 'vote')}<h2>The vote</h2><p class="ns-locked">${mv === null ? 'You skipped.' : mv !== undefined ? `You voted to cut off <b>${nm(v, mv)}</b>.` : 'Waiting…'}</p>
       <p class="muted"><span class="pulse"></span> ${ns.voted.length} of ${live(v).length} have voted. The votes show once everyone's in.</p>`;
   }
   const pick = d.vote;
-  return `<h2>Vote</h2>
+  return `${banner('splash-cutoff', 'vote')}<h2>Vote</h2>
     <p class="muted">Most votes is cut off the grid, if that beats the skips and there's no tie. Their role is shown.</p>
     <div class="ns-faces">${others.map((j) => faceBtn(v, j, face, { on: pick === j, act: 'ns-pick', sub: heard(j) })).join('')}</div>
     <div class="row2">
@@ -239,7 +255,9 @@ export function nsFeedSheet(v, d, R, chip) {
   const toCard = CARD_EVERY - (fed % CARD_EVERY);
   const full = ((v.ns.cards && v.ns.cards[v.me]) || []).length >= HAND_MAX;
   const earns = Math.floor((fed + n) / CARD_EVERY) - Math.floor(fed / CARD_EVERY);
+  const gen = genPic(v.ns);
   return `<h2>${icon('bolt')} Feed the generator</h2>
+    ${gen ? `<div class="ns-gen-pic">${gen}</div>` : ''}
     ${surge ? `<div class="ns-event ev-surge">${icon('bolt')}<div><b>Power surge!</b><small>Everything you feed today counts double.</small></div></div>` : ''}
     <p class="muted">Every supply you put in adds 1 Power (Power cells add 2). At <b>${v.ns.target}</b> the lights come on and the crews win. Everyone sees how much you feed.</p>
     <p class="ns-cardline">${icon('cards')}<span>${full ? 'Your hand of Night cards is full.' : earns ? `This earns you <b>${earns} Night card${earns > 1 ? 's' : ''}</b>.` : `Feed <b>${toCard} more</b> for your next Night card.`}</span></p>
@@ -256,7 +274,9 @@ export function nsRoleSheet(v) {
   const hand = (v.ns.cards && v.ns.cards[v.me]) || [];
   const byNight = {};
   for (const n of notes) (byNight[n.night] ||= []).push(n);
-  return `<div class="ns-card r-${role}">
+  const pic = artImg(roleArt(role), 'ns-role-art');
+  return `<div class="ns-card r-${role}${pic ? ' has-art' : ''}">
+      ${pic}
       <div class="tape"><span>${role === 'looter' ? 'LOOTER' : role === 'watch' ? 'NIGHT WATCH' : 'CREW'}</span></div>
       <p>${ROLE_BLURB[role]}</p>
       ${role === 'looter' && pal.length ? `<p>Your partner: <b>${pal.map((j) => nm(v, j)).join(', ')}</b>.</p>` : ''}
@@ -277,7 +297,8 @@ export function nsOverHead(v, face) {
   const mineWon = v.me >= 0 && (ns.roles[v.me] === 'looter') === !crews;
   const why = crews ? (ns.power >= ns.target ? 'The generator came on. The lights are back.' : 'Every Looter was cut off the grid.')
     : (ns.night >= ns.nights ? 'The last night ended with the city still dark.' : 'The Looters matched the crews and took the streets.');
-  return `<div class="over-head ns-over ${crews ? 'crew' : 'looter'}">
+  const splash = artImg(crews ? 'splash-crews-win' : 'splash-looters-win', 'over-splash');
+  return `<div class="over-head ns-over ${crews ? 'crew' : 'looter'}${splash ? ' has-art' : ''}">${splash}
       <div class="tape"><span>${crews ? 'LIGHTS ON' : 'CITY STAYS DARK'}</span></div>
       <h2>${crews ? 'The crews win' : 'The Looters win'}</h2><p>${why}${v.me >= 0 ? ` <b>${mineWon ? 'You won.' : 'You lost.'}</b>` : ''}</p>
     </div>

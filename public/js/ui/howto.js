@@ -4,6 +4,13 @@
 
 import { icon } from './icons.js';
 import { esc } from './dom.js';
+import { artImg } from './art.js';
+
+// A picture for the top of each Night Shift and Teams page (public/assets/tour/howto-*.webp).
+// No picture for a page (or the file is missing): the page is text only, as before.
+const NS_PICS = ['howto-ns-1', 'howto-ns-2', 'howto-ns-3', 'howto-ns-4', 'howto-ns-5', 'howto-ns-6', 'howto-ns-7', 'howto-ns-8'];
+const TEAM_PICS = ['howto-team-1', 'howto-team-2', null, 'howto-team-4', 'howto-team-5', 'howto-team-6'];
+const withPics = (pages, pics) => pages.map((p, k) => (pics[k] ? [p[0], p[1], pics[k]] : p));
 
 // Pages for this game: [title, html]. R is the game's rules pack.
 export function howtoPages(v, R) {
@@ -25,7 +32,7 @@ export function howtoPages(v, R) {
       ? '<p class="ht-role looter">You are a <b>LOOTER</b>. Keep it secret.</p>'
       : role === 'watch' ? '<p class="ht-role">You are the <b>NIGHT WATCH</b>, a crew who sees more at night.</p>'
         : role ? '<p class="ht-role">You are a <b>CREW</b>.</p>' : '';
-    return [
+    return withPics([
       ['Night Shift', `<p>Same city, same building and trading. But <b>${ns.roles && ns.roles.filter((r) => r === 'looter').length > 1 ? 'two crews are' : 'one crew is'} secretly a Looter</b>, out to keep the city dark.</p>
         ${roleLine}
         <p>Tap your role at the top any time to see it again, plus what you saw at night.</p>`],
@@ -44,14 +51,14 @@ export function howtoPages(v, R) {
         <p>Then vote someone off the grid, or skip. Most votes (more than the skips, no tie) is cut off and their role is shown.</p>`],
       ['How to win', `<p><b>Crews:</b> fill the generator, or cut off every Looter.</p>
         <p><b>Looters:</b> match the crews in number, or keep the city dark until night ${ns.nights} ends.</p>`],
-    ];
+    ], NS_PICS);
   }
 
   if (v.mode === 'teams' && v.teams) {
     const t = v.teams;
     const names = ['Team Sun', 'Team Tide'];
     const mate = v.players.map((p, j) => j).filter((j) => j !== v.me && t.of[j] === t.mine).map((j) => esc(v.players[j].name));
-    return [
+    return withPics([
       ['Teams', `<p>Two teams: <b>${names[0]}</b> and <b>${names[1]}</b>. Partners sit across from each other, so the turns go back and forth between the teams.</p>
         ${t.mine !== null && t.mine !== undefined ? `<p class="ht-role">You are on <b>${names[t.mine]}</b> with <b>${mate.join(' and ')}</b>.</p>` : ''}
         <p>Your points and your partner's add up. <b>First team to ${t.goal} points</b> gets the grid back on.</p>`],
@@ -62,7 +69,7 @@ export function howtoPages(v, R) {
         <p>You can see your partner's hand. The Raiders never take from your own partner, and a Black Market card leaves their cards alone.</p>`],
       raiders,
       ['Any time', `<p>The bar under the crews shows both teams' points. Tap <b>${icon('info')}</b> for the full rules.</p><p>Good luck out there.</p>`],
-    ];
+    ], TEAM_PICS);
   }
 
   return [
@@ -81,10 +88,12 @@ export function howtoPages(v, R) {
 export function howtoSheet(v, R, i) {
   const pages = howtoPages(v, R);
   const k = Math.max(0, Math.min(i || 0, pages.length - 1));
-  const [title, body] = pages[k];
+  const [title, body, pic] = pages[k];
+  const img = pic ? artImg(pic, 'ht-art') : '';
   const last = k === pages.length - 1;
   return `<div class="howto">
       <div class="ht-top"><span class="ht-tag">HOW IT WORKS${v.mode === 'nightshift' ? ' · NIGHT SHIFT' : v.mode === 'teams' ? ' · TEAMS' : ''}</span><span class="ht-n">${k + 1} / ${pages.length}</span></div>
+      ${img ? `<div class="ht-pic">${img}</div>` : ''}
       <h2>${title}</h2>
       <div class="ht-body">${body}</div>
       <div class="ht-dots">${pages.map((_, j) => `<i class="${j === k ? 'on' : ''}"></i>`).join('')}</div>

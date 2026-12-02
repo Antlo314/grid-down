@@ -7,7 +7,7 @@ import { getRules, listRules, LENGTHS, cleanLength, lengthName } from './shared/
 import { boardSVG, tileBackSVG } from './ui/boardView.js';
 import { createRoller } from './ui/rollDie.js';
 import { icon } from './ui/icons.js';
-import { resArt, cardArt, bonusArt, backArt, keyArt, miniCard } from './ui/art.js';
+import { resArt, cardArt, bonusArt, backArt, keyArt, miniCard, artImg, hasArt } from './ui/art.js';
 import { sfx, unlock, setMusic, audio, setSfxOn, setMusicOn, setVolume, playCue, speak, stopSpeech, preload } from './ui/sound.js'; // AUDIO-WIRED
 import { nsAudio, nsAudioStop } from './ui/nsaudio.js';
 import { walkName, walkOkName, rulesSections } from './ui/narration.js';
@@ -421,7 +421,11 @@ function mapPicker(act = 'map', current = S.map, enabled = true) {
 
 // Classic, Teams (2 on 2 or 3 on 3), or Night Shift (secret Looters, nights and votes).
 function modePicker(act = 'mode', current = S.mode, enabled = true) {
-  const opt = (id, name, sub) => `<button class="${(current || null) === id ? 'on' : ''}" data-act="${act}" data-id="${id || ''}" ${enabled ? '' : 'disabled'}><b>${name}</b><small>${sub}</small></button>`;
+  // Each mode's painted tile behind its button (assets/ui/tile-<mode>.webp); plain buttons without it.
+  const opt = (id, name, sub) => {
+    const pic = artImg(`tile-${id || 'classic'}`, 'mode-art');
+    return `<button class="${(current || null) === id ? 'on' : ''}${pic ? ' has-art' : ''}" data-act="${act}" data-id="${id || ''}" ${enabled ? '' : 'disabled'}>${pic}<b>${name}</b><small>${sub}</small></button>`;
+  };
   return `<p class="label">Game</p><div class="seg lens ns-modes" style="--n:3">${opt(null, 'Classic', 'First to the points')}${opt('teams', 'Teams', '2 on 2 · 3 on 3')}${opt('nightshift', 'Night Shift', `Find the Looters · ${NS_MIN}+`)}</div>`;
 }
 function cleanModeId(m) { return m === 'nightshift' || m === 'teams' ? m : null; }
@@ -2878,7 +2882,8 @@ function renderPlayers(v) {
 function teamTag(v, j) {
   if (!v.teams) return '';
   const t = TEAMS[v.teams.of[j]];
-  return `<em class="tm-tag" style="--tc:${t.hex}">${v.teams.mine === v.teams.of[j] && j !== v.me ? 'PARTNER' : t.name.replace('Team ', '').toUpperCase()}</em>`;
+  const emb = artImg(`emblem-${t.id}`, 'tm-emb');
+  return `<em class="tm-tag${emb ? ' has-art' : ''}" style="--tc:${t.hex}">${emb}${v.teams.mine === v.teams.of[j] && j !== v.me ? 'PARTNER' : t.name.replace('Team ', '').toUpperCase()}</em>`;
 }
 function renderTeamBar(v) {
   const el = $('g-teams');
@@ -2888,7 +2893,8 @@ function renderTeamBar(v) {
   el.innerHTML = TEAMS.map((t, k) => {
     const pts = v.teams.points[k];
     const pct = Math.min(100, Math.round((pts / v.teams.goal) * 100));
-    return `<div class="tm-score${v.teams.mine === k ? ' mine' : ''}${v.teams.won === k ? ' won' : ''}" style="--tc:${t.hex}"><b>${esc(t.name)}${v.teams.mine === k ? ' (you)' : ''}</b><span class="tm-bar"><i style="width:${pct}%"></i></span><b class="tm-pts">${pts}<small>/${v.teams.goal}</small></b></div>`;
+    const emb = artImg(`emblem-${t.id}`, 'tm-emb');
+    return `<div class="tm-score${v.teams.mine === k ? ' mine' : ''}${v.teams.won === k ? ' won' : ''}${emb ? ' has-art' : ''}" style="--tc:${t.hex}"><b>${emb}${esc(t.name)}${v.teams.mine === k ? ' (you)' : ''}</b><span class="tm-bar"><i style="width:${pct}%"></i></span><b class="tm-pts">${pts}<small>/${v.teams.goal}</small></b></div>`;
   }).join('');
 }
 
@@ -3253,7 +3259,10 @@ function sheetTrade(v) {
       return `<div class="stepper" style="--rc:${rcol(r)}">${ric(r)}<i class="st-have">have<br>${h[r]}</i><button data-act="step" data-side="give" data-r="${r}" data-d="-1" ${k > 0 ? '' : 'disabled'}>${icon('minus')}</button><b>${k}</b><button data-act="step" data-side="give" data-r="${r}" data-d="1" ${k < h[r] && n < left ? '' : 'disabled'}>${icon('plus')}</button></div>`;
     };
     const myTurnNow = myTurn(v) && v.phase === 'main';
+    const team = TEAMS[v.teams.of[me]];
+    const cards = [artImg(`card-team-${team.id}`, 'pt-card', team.name), artImg('card-partner', 'pt-card', 'Partner')].filter(Boolean).join('');
     return `<h2>Trade</h2>${tabs}
+      ${cards ? `<div class="partner-cards">${cards}</div>` : ''}
       <p class="muted">Send cards to your partner for free, up to ${GIFT_MAX} a turn (${left} left this turn).</p>
       <div class="partner-hands">${mates.map((j) => { const q = v.players[j]; return `<div class="ph-row" style="--pc:${colorHex(q.color)}"><b>${esc(q.name)} has</b>${q.hand ? bundleChips(q.hand) : ''}</div>`; }).join('')}</div>
       <p class="label">You send</p>${R.res.map(stepG).join('')}
@@ -3930,8 +3939,9 @@ function sheetOver(v) {
     ${supportBtn('ghost')}
     <button class="link" data-act="close-sheet">See the final map</button>`;
   }
-  return `<div class="over-head" style="--pc:${colorHex(w.color)}">
-      ${clipHTML('grid-on', 'over-clip')}
+  const teamSplash = tw ? artImg(`splash-${tw.id}-wins`, 'over-splash') || artImg('splash-crews-win', 'over-splash') : '';
+  return `<div class="over-head${teamSplash ? ' has-art' : ''}" style="--pc:${colorHex(w.color)}">
+      ${teamSplash || clipHTML('grid-on', 'over-clip')}
       <img class="trophy" src="${window.GD_UI || 'assets/ui/'}trophy.webp" alt="">
       <div class="tape"><span>LIGHTS ON</span></div>
       ${tw ? `<h2 style="color:${tw.hex}">${esc(tw.name)}</h2><p>${v.players.map((q, j) => (v.teams.of[j] === v.teams.won ? esc(q.name) : null)).filter(Boolean).join(' + ')} got the grid back on with ${v.teams.points[v.teams.won]} points.</p>`

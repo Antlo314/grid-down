@@ -1880,3 +1880,58 @@ button.ns-ncard { cursor: pointer; }
 .tm-tag { font-style: normal; font-size: 9px; font-weight: 800; letter-spacing: .04em; color: #111; background: var(--tc); border-radius: 4px; padding: 1px 4px; margin-left: 4px; }
 .partner-hands { display: grid; gap: 6px; margin: 6px 0 10px; }
 .ph-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+
+/* ------------------------------------------------------------------ new art (art.js, manifest.json)
+   Every rule here only applies with .has-art, which is only set when the image exists;
+   a failed image removes itself and the class, so the old look comes back. */
+/* Night cards: the painting on top, name below; the line icon hides */
+.ns-ncard.has-art { padding: 5px 5px 8px; }
+.ns-ncard.has-art > .ic { display: none; }
+.ns-ncard-art { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px; margin-bottom: 3px; box-shadow: 0 2px 8px rgba(0, 0, 0, .5); }
+.ns-ncard.sm .ns-ncard-art { aspect-ratio: 1; }
+/* the Night card count on the role pill: a tiny card back */
+.ns-cardn.has-art { width: 18px; min-width: 0; height: 26px; top: -9px; right: -7px; padding: 0; border-radius: 4px; overflow: hidden; border: 1px solid #ffd60a; background: #111; }
+.ns-cardn-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ns-cardn.has-art span { position: relative; display: block; line-height: 24px; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+/* tonight's event: chip in the strip, card in the banner */
+.ns-ev-chip.has-art { overflow: hidden; border: 1px solid rgba(140, 165, 255, .5); }
+.ns-ev-chip.has-art > .ic { display: none; }
+.ns-ev-art { width: 100%; height: 100%; object-fit: cover; }
+.ns-event.has-art { padding: 6px 12px 6px 6px; }
+.ns-event.has-art > .ic { display: none; }
+.ns-event-art { width: 54px; height: 72px; flex: none; object-fit: cover; border-radius: 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, .5); }
+/* a strip of splash art at the top of the night, dawn and vote panels */
+.ns-banner { height: 112px; margin: -4px 0 6px; border-radius: 12px; overflow: hidden; position: relative; }
+.ns-banner::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(7, 8, 11, 0) 45%, rgba(7, 8, 11, .85)); }
+.ns-banner-art { width: 100%; height: 100%; object-fit: cover; object-position: center 50%; display: block; }
+.ns-banner.night .ns-banner-art { object-position: center 36%; }
+.ns-banner.dawn .ns-banner-art { object-position: center 30%; }
+.ns-banner.vote .ns-banner-art { object-position: center 78%; }
+/* the generator's state in the Feed panel */
+.ns-gen-pic { display: flex; justify-content: center; margin: 2px 0 6px; }
+.ns-gen-art { width: min(190px, 52vw); aspect-ratio: 1; object-fit: cover; border-radius: 14px; border: 1px solid rgba(255, 214, 10, .35); box-shadow: 0 0 22px rgba(255, 176, 32, .18); }
+/* role card */
+.ns-card.has-art { display: grid; grid-template-columns: 92px 1fr; column-gap: 12px; align-items: start; }
+.ns-card.has-art > :not(.ns-role-art) { grid-column: 2; }
+.ns-role-art { grid-row: 1 / span 4; width: 92px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; box-shadow: 0 3px 12px rgba(0, 0, 0, .6); }
+/* win screens: the splash fills the head, dimmed under the words */
+.over-head.has-art { min-height: 260px; background-image: none; }
+.over-head > img.over-splash { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 45%; z-index: 0; opacity: .72; }
+.over-head.has-art::after { content: ''; position: absolute; inset: 0; z-index: 0; background: linear-gradient(rgba(7, 8, 11, .25), rgba(7, 8, 11, .8)); }
+/* Teams: emblems on the tags and score bar, team cards on the Partner tab */
+.tm-emb { width: 14px; height: 14px; object-fit: contain; vertical-align: -3px; margin-right: 3px; }
+.tm-score.has-art .tm-emb { width: 18px; height: 18px; vertical-align: -4px; }
+.partner-cards { display: flex; gap: 10px; justify-content: center; margin: 4px 0 8px; }
+.pt-card { width: 96px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; box-shadow: 0 3px 12px rgba(0, 0, 0, .6); }
+/* mode picker: the mode's tile behind the words */
+.seg.lens button.has-art { position: relative; overflow: hidden; height: 74px; justify-content: flex-end; padding-bottom: 7px; color: #fff; }
+.seg.lens button.has-art > .mode-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; opacity: .8; filter: brightness(1.35); transition: opacity .2s; }
+.seg.lens button.has-art::after { content: ''; position: absolute; inset: 0; z-index: 0; background: linear-gradient(rgba(7, 8, 11, 0) 20%, rgba(7, 8, 11, .88)); }
+.seg.lens button.has-art > b, .seg.lens button.has-art > small { position: relative; z-index: 1; text-shadow: 0 1px 3px #000; }
+.seg.lens button.has-art small { color: #dfe4ec; }
+.seg.lens button.has-art.on > .mode-art { opacity: 1; }
+.seg.lens button.has-art.on { box-shadow: 0 0 0 2px var(--amber) inset; }
+.seg.lens button.has-art.on b { color: var(--amber); }
+/* How it works: a picture at the top of each Night Shift and Teams page */
+.howto .ht-pic { margin: 2px 0 6px; border-radius: 12px; overflow: hidden; aspect-ratio: 780 / 400; background: #0d1018; }
+.howto .ht-art { display: block; width: 100%; height: 100%; object-fit: cover; }

@@ -1,0 +1,599 @@
+{
+ "art": {
+  "card-ns-flashlight": {
+   "src": "assets/cards/card-ns-flashlight.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 29172,
+   "sheet": "Grid Down 2x2 Event Card Set.png"
+  },
+  "card-ns-deadbolt": {
+   "src": "assets/cards/card-ns-deadbolt.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 44876,
+   "sheet": "Grid Down 2x2 Event Card Set.png"
+  },
+  "card-ns-radio": {
+   "src": "assets/cards/card-ns-radio.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 35310,
+   "sheet": "Grid Down 2x2 Event Card Set.png"
+  },
+  "card-ns-smoke": {
+   "src": "assets/cards/card-ns-smoke.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 24992,
+   "sheet": "Grid Down 2x2 Event Card Set.png"
+  },
+  "card-ns-lightsout": {
+   "src": "assets/cards/card-ns-lightsout.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 56490,
+   "sheet": "Grid Down 2x2 Utility Card Set.png"
+  },
+  "card-ns-faketip": {
+   "src": "assets/cards/card-ns-faketip.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 51466,
+   "sheet": "Grid Down 2x2 Utility Card Set.png"
+  },
+  "card-back-night": {
+   "src": "assets/cards/card-back-night.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 24922,
+   "sheet": "Grid Down 2x2 Utility Card Set.png"
+  },
+  "card-role-crew": {
+   "src": "assets/cards/card-role-crew.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 34596,
+   "sheet": "Grid Down 2x2 Utility Card Set.png"
+  },
+  "card-role-looter": {
+   "src": "assets/cards/card-role-looter.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 38824,
+   "sheet": "Grid Down 2x2 Atmosphere Card Set.png"
+  },
+  "card-role-watch": {
+   "src": "assets/cards/card-role-watch.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 25412,
+   "sheet": "Grid Down 2x2 Atmosphere Card Set.png"
+  },
+  "card-event-calm": {
+   "src": "assets/cards/card-event-calm.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 17858,
+   "sheet": "Grid Down 2x2 Atmosphere Card Set.png"
+  },
+  "card-event-moon": {
+   "src": "assets/cards/card-event-moon.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 59704,
+   "sheet": "Grid Down 2x2 Atmosphere Card Set.png"
+  },
+  "card-event-storm": {
+   "src": "assets/cards/card-event-storm.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 58800,
+   "sheet": "Grid Down 2x2 Weather Card Set.png"
+  },
+  "card-event-fog": {
+   "src": "assets/cards/card-event-fog.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 17310,
+   "sheet": "Grid Down 2x2 Weather Card Set.png"
+  },
+  "card-event-sirens": {
+   "src": "assets/cards/card-event-sirens.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 26200,
+   "sheet": "Grid Down 2x2 Weather Card Set.png"
+  },
+  "card-event-drop": {
+   "src": "assets/cards/card-event-drop.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 26508,
+   "sheet": "Grid Down 2x2 Weather Card Set.png"
+  },
+  "card-event-surge": {
+   "src": "assets/cards/card-event-surge.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 66264,
+   "sheet": "Grid Down 2x2 Crew Card Set.png"
+  },
+  "card-team-sun": {
+   "src": "assets/cards/card-team-sun.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 42698,
+   "sheet": "Grid Down 2x2 Crew Card Set.png"
+  },
+  "card-team-tide": {
+   "src": "assets/cards/card-team-tide.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 41004,
+   "sheet": "Grid Down 2x2 Crew Card Set.png"
+  },
+  "card-partner": {
+   "src": "assets/cards/card-partner.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 38718,
+   "sheet": "Grid Down 2x2 Crew Card Set.png"
+  },
+  "card-raid-scrap": {
+   "src": "assets/cards/card-raid-scrap.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 70212,
+   "sheet": "Grid Down 2x2 Scavenge Card Set.png"
+  },
+  "card-raid-ammo": {
+   "src": "assets/cards/card-raid-ammo.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 74706,
+   "sheet": "Grid Down 2x2 Scavenge Card Set.png"
+  },
+  "card-raid-gas": {
+   "src": "assets/cards/card-raid-gas.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 56374,
+   "sheet": "Grid Down 2x2 Scavenge Card Set.png"
+  },
+  "card-raid-ambush": {
+   "src": "assets/cards/card-raid-ambush.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 29680,
+   "sheet": "Grid Down 2x2 Scavenge Card Set.png"
+  },
+  "card-raid-toll": {
+   "src": "assets/cards/card-raid-toll.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 38882,
+   "sheet": "Grid Down 2x2 Raider Faction Card Set.png"
+  },
+  "card-raid-burn": {
+   "src": "assets/cards/card-raid-burn.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 51984,
+   "sheet": "Grid Down 2x2 Raider Faction Card Set.png"
+  },
+  "card-back-raider": {
+   "src": "assets/cards/card-back-raider.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 76476,
+   "sheet": "Grid Down 2x2 Raider Faction Card Set.png"
+  },
+  "card-role-boss": {
+   "src": "assets/cards/card-role-boss.webp",
+   "w": 600,
+   "h": 900,
+   "bytes": 46942,
+   "sheet": "Grid Down 2x2 Raider Faction Card Set.png"
+  },
+  "ic-moon": {
+   "src": "assets/ui/ic-moon.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 8548,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-lock": {
+   "src": "assets/ui/ic-lock.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 10194,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-flashlight": {
+   "src": "assets/ui/ic-flashlight.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 8158,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-storm": {
+   "src": "assets/ui/ic-storm.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 10774,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-fog": {
+   "src": "assets/ui/ic-fog.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 8400,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-siren": {
+   "src": "assets/ui/ic-siren.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 7300,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-smoke": {
+   "src": "assets/ui/ic-smoke.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 8808,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-eye": {
+   "src": "assets/ui/ic-eye.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 10340,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-glass": {
+   "src": "assets/ui/ic-glass.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 11508,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-gift": {
+   "src": "assets/ui/ic-gift.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 13294,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-team": {
+   "src": "assets/ui/ic-team.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 12762,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-vote": {
+   "src": "assets/ui/ic-vote.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 9976,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-generator": {
+   "src": "assets/ui/ic-generator.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 12830,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-power-core": {
+   "src": "assets/ui/ic-power-core.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 9756,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-hideout": {
+   "src": "assets/ui/ic-hideout.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 11412,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "ic-roadblock": {
+   "src": "assets/ui/ic-roadblock.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 11852,
+   "sheet": "Grid Down 4x4 Game Icon Set.png"
+  },
+  "splash-raiders-win": {
+   "src": "assets/ui/splash-raiders-win.webp",
+   "w": 1080,
+   "h": 1920,
+   "bytes": 170218,
+   "sheet": "Grid Down 2x2 Faction Sign Set 2.png"
+  },
+  "sign-lantern": {
+   "src": "assets/ui/sign-lantern.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 14826,
+   "sheet": "Grid Down 2x2 Faction Sign Set 2.png"
+  },
+  "sign-looter": {
+   "src": "assets/ui/sign-looter.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 16176,
+   "sheet": "Grid Down 2x2 Faction Sign Set 2.png"
+  },
+  "sign-cutoff": {
+   "src": "assets/ui/sign-cutoff.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 17404,
+   "sheet": "Grid Down 2x2 Faction Sign Set 2.png"
+  },
+  "howto-ns-1": {
+   "src": "assets/tour/howto-ns-1.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 28086,
+   "sheet": "Grid Down How-To Illustration Set 1.png"
+  },
+  "howto-ns-2": {
+   "src": "assets/tour/howto-ns-2.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 34586,
+   "sheet": "Grid Down How-To Illustration Set 1.png"
+  },
+  "howto-ns-3": {
+   "src": "assets/tour/howto-ns-3.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 35730,
+   "sheet": "Grid Down How-To Illustration Set 1.png"
+  },
+  "howto-ns-4": {
+   "src": "assets/tour/howto-ns-4.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 35584,
+   "sheet": "Grid Down How-To Illustration Set 1.png"
+  },
+  "howto-ns-5": {
+   "src": "assets/tour/howto-ns-5.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 37056,
+   "sheet": "Grid Down How-To Illustration Set 2.png"
+  },
+  "howto-ns-6": {
+   "src": "assets/tour/howto-ns-6.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 30952,
+   "sheet": "Grid Down How-To Illustration Set 2.png"
+  },
+  "howto-ns-7": {
+   "src": "assets/tour/howto-ns-7.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 26716,
+   "sheet": "Grid Down How-To Illustration Set 2.png"
+  },
+  "howto-ns-8": {
+   "src": "assets/tour/howto-ns-8.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 24742,
+   "sheet": "Grid Down How-To Illustration Set 2.png"
+  },
+  "howto-team-1": {
+   "src": "assets/tour/howto-team-1.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 38068,
+   "sheet": "Grid Down How-To Illustration Set 3.png"
+  },
+  "howto-team-2": {
+   "src": "assets/tour/howto-team-2.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 29278,
+   "sheet": "Grid Down How-To Illustration Set 3.png"
+  },
+  "howto-team-4": {
+   "src": "assets/tour/howto-team-4.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 28776,
+   "sheet": "Grid Down How-To Illustration Set 3.png"
+  },
+  "howto-team-5": {
+   "src": "assets/tour/howto-team-5.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 14462,
+   "sheet": "Grid Down How-To Illustration Set 3.png"
+  },
+  "howto-team-6": {
+   "src": "assets/tour/howto-team-6.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 21432,
+   "sheet": "Grid Down How-To Illustration Set 4.png"
+  },
+  "howto-raid-1": {
+   "src": "assets/tour/howto-raid-1.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 31746,
+   "sheet": "Grid Down How-To Illustration Set 4.png"
+  },
+  "howto-raid-2": {
+   "src": "assets/tour/howto-raid-2.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 45512,
+   "sheet": "Grid Down How-To Illustration Set 4.png"
+  },
+  "howto-raid-3": {
+   "src": "assets/tour/howto-raid-3.webp",
+   "w": 780,
+   "h": 400,
+   "bytes": 31508,
+   "sheet": "Grid Down How-To Illustration Set 4.png"
+  },
+  "splash-nightfall": {
+   "src": "assets/ui/splash-nightfall.webp",
+   "w": 1080,
+   "h": 1920,
+   "bytes": 112480,
+   "sheet": "Grid Down Splash Illustration Set 1.png"
+  },
+  "splash-dawn": {
+   "src": "assets/ui/splash-dawn.webp",
+   "w": 1080,
+   "h": 1920,
+   "bytes": 124082,
+   "sheet": "Grid Down Splash Illustration Set 1.png"
+  },
+  "splash-cutoff": {
+   "src": "assets/ui/splash-cutoff.webp",
+   "w": 1080,
+   "h": 1920,
+   "bytes": 75580,
+   "sheet": "Grid Down Splash Illustration Set 1.png"
+  },
+  "splash-crews-win": {
+   "src": "assets/ui/splash-crews-win.webp",
+   "w": 1080,
+   "h": 1920,
+   "bytes": 163638,
+   "sheet": "Grid Down Splash Illustration Set 1.png"
+  },
+  "splash-looters-win": {
+   "src": "assets/ui/splash-looters-win.webp",
+   "w": 1080,
+   "h": 1920,
+   "bytes": 63848,
+   "sheet": "Grid Down Splash Illustration Set 2.png"
+  },
+  "poster-classic": {
+   "src": "assets/ui/poster-classic.webp",
+   "w": 1080,
+   "h": 1920,
+   "bytes": 106842,
+   "sheet": "Grid Down Splash Illustration Set 2.png"
+  },
+  "poster-teams": {
+   "src": "assets/ui/poster-teams.webp",
+   "w": 1080,
+   "h": 1920,
+   "bytes": 69072,
+   "sheet": "Grid Down Splash Illustration Set 2.png"
+  },
+  "poster-nightshift": {
+   "src": "assets/ui/poster-nightshift.webp",
+   "w": 1080,
+   "h": 1920,
+   "bytes": 94920,
+   "sheet": "Grid Down Splash Illustration Set 2.png"
+  },
+  "gen-empty": {
+   "src": "assets/ui/gen-empty.webp",
+   "w": 600,
+   "h": 600,
+   "bytes": 21032,
+   "sheet": "Grid Down Generator State Set.png"
+  },
+  "gen-half": {
+   "src": "assets/ui/gen-half.webp",
+   "w": 600,
+   "h": 600,
+   "bytes": 29770,
+   "sheet": "Grid Down Generator State Set.png"
+  },
+  "gen-full": {
+   "src": "assets/ui/gen-full.webp",
+   "w": 600,
+   "h": 600,
+   "bytes": 46080,
+   "sheet": "Grid Down Generator State Set.png"
+  },
+  "gen-sabotaged": {
+   "src": "assets/ui/gen-sabotaged.webp",
+   "w": 600,
+   "h": 600,
+   "bytes": 32004,
+   "sheet": "Grid Down Generator State Set.png"
+  },
+  "tile-classic": {
+   "src": "assets/ui/tile-classic.webp",
+   "w": 900,
+   "h": 600,
+   "bytes": 51954,
+   "sheet": "Grid Down Map Tile Set.png"
+  },
+  "share-classic": {
+   "src": "assets/cards/share-classic.jpg",
+   "w": 1200,
+   "h": 630,
+   "bytes": 116162,
+   "sheet": "Grid Down Map Tile Set.png"
+  },
+  "tile-teams": {
+   "src": "assets/ui/tile-teams.webp",
+   "w": 900,
+   "h": 600,
+   "bytes": 37172,
+   "sheet": "Grid Down Map Tile Set.png"
+  },
+  "share-teams": {
+   "src": "assets/cards/share-teams.jpg",
+   "w": 1200,
+   "h": 630,
+   "bytes": 94326,
+   "sheet": "Grid Down Map Tile Set.png"
+  },
+  "tile-nightshift": {
+   "src": "assets/ui/tile-nightshift.webp",
+   "w": 900,
+   "h": 600,
+   "bytes": 41504,
+   "sheet": "Grid Down Map Tile Set.png"
+  },
+  "share-nightshift": {
+   "src": "assets/cards/share-nightshift.jpg",
+   "w": 1200,
+   "h": 630,
+   "bytes": 96242,
+   "sheet": "Grid Down Map Tile Set.png"
+  },
+  "tile-raiders": {
+   "src": "assets/ui/tile-raiders.webp",
+   "w": 900,
+   "h": 600,
+   "bytes": 40168,
+   "sheet": "Grid Down Map Tile Set.png"
+  },
+  "share-raiders": {
+   "src": "assets/cards/share-raiders.jpg",
+   "w": 1200,
+   "h": 630,
+   "bytes": 97298,
+   "sheet": "Grid Down Map Tile Set.png"
+  },
+  "poster-raiders": {
+   "src": "assets/ui/poster-raiders.webp",
+   "w": 1080,
+   "h": 1920,
+   "bytes": 166028,
+   "sheet": "Grid Down Raider Faction Poster.png"
+  }
+ }
+}
