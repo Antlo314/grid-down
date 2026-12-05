@@ -433,14 +433,16 @@ function mapPicker(act = 'map', current = S.map, enabled = true) {
 
 // Classic, Teams (2 on 2 or 3 on 3), Night Shift (secret Looters, nights and votes), or
 // Raiders (every crew against a spreading Raider gang).
-function modePicker(act = 'mode', current = S.mode, enabled = true) {
+function modePicker(act = 'mode', current = S.mode, enabled = true, raiders = true) {
   // Each mode's painted tile behind its button (assets/ui/tile-<mode>.webp); plain buttons without it.
   const opt = (id, name, sub) => {
     const pic = artImg(`tile-${id || 'classic'}`, 'mode-art');
     return `<button class="${(current || null) === id ? 'on' : ''}${pic ? ' has-art' : ''}" data-act="${act}" data-id="${id || ''}" ${enabled ? '' : 'disabled'}>${pic}<b>${name}</b><small>${sub}</small></button>`;
   };
-  return `<p class="label">Game</p><div class="seg lens ns-modes" style="--n:2">${opt(null, 'Classic', 'First to the points')}${opt('raiders', 'Raiders', 'Stop the gang · 2+')}${opt('teams', 'Teams', '2 on 2 · 3 on 3')}${opt('nightshift', 'Night Shift', `Find the Looters · ${NS_MIN}+`)}</div>`;
+  return `<p class="label">Game</p><div class="seg lens ns-modes" style="--n:2">${opt(null, 'Classic', 'First to the points')}${raiders ? opt('raiders', 'Raiders', 'Stop the gang · 2+') : ''}${opt('teams', 'Teams', '2 on 2 · 3 on 3')}${opt('nightshift', 'Night Shift', `Find the Looters · ${NS_MIN}+`)}</div>`;
 }
+// Online Raiders needs a game server that knows it: an older server leaves the mode out of room.modes.
+const roomRunsRaiders = (room) => !!(room && Array.isArray(room.modes) && room.modes.includes('raiders'));
 function cleanModeId(m) { return m === 'nightshift' || m === 'teams' || m === 'raiders' ? m : null; }
 const MODE_NAMES = { nightshift: 'Night Shift', teams: 'Teams', raiders: 'Raiders' };
 // Why a room can't start yet (or '' when it can).
@@ -1410,7 +1412,7 @@ function renderLobby() {
     <div class="room-help">${isHost
     ? `<b>This is your room.</b> Send the link (or the 4-letter code) to friends, or wait for people from the open lobby. Pick a map, add CPU crews to fill seats, then tap <b>Start game</b>.`
     : `<b>You're in.</b> The host picks the map and starts the game when everyone's here. Tap the mic to talk with the room.`}</div>
-    ${isHost ? modePicker('room-mode', room.mode || null) : `<div class="map-now">${icon(room.mode === 'nightshift' ? 'dead' : 'crown')}<span>Game: <b>${MODE_NAMES[room.mode] || 'Classic'}</b>${room.mode === 'nightshift' ? ' · secret Looters, nights and votes' : room.mode === 'teams' ? ' · partners sit across, team points win' : room.mode === 'raiders' ? ' · stop the Raider gang before it takes the city' : ''}</span></div>`}
+    ${isHost ? modePicker('room-mode', room.mode || null, true, roomRunsRaiders(room)) : `<div class="map-now">${icon(room.mode === 'nightshift' ? 'dead' : 'crown')}<span>Game: <b>${MODE_NAMES[room.mode] || 'Classic'}</b>${room.mode === 'nightshift' ? ' · secret Looters, nights and votes' : room.mode === 'teams' ? ' · partners sit across, team points win' : room.mode === 'raiders' ? ' · stop the Raider gang before it takes the city' : ''}</span></div>`}
     ${isHost ? mapPicker('room-map', R.id) : `<div class="map-now">${icon('map')}<span>Map: <b>${esc(R.short)}</b> · ${esc(R.blurb)}</span></div>`}
     ${room.mode === 'nightshift' ? '' : isHost ? lengthPicker('room-len', room.winPoints || 10) : `<div class="map-now">${icon('end')}<span>Length: <b>${esc(lengthName(room.winPoints || 10))}</b> · first to ${room.winPoints || 10} points</span></div>`}
     <div class="seats">${seats.join('')}</div>

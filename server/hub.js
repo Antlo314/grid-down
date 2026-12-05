@@ -79,6 +79,7 @@ export function createHub(opts = {}) {
       code: room.code,
       rules: room.rules,
       mode: room.mode || null,
+      modes: [NIGHT_SHIFT, TEAMS, RAIDERS], // the modes this server runs (an older client page hides what its server lacks)
       winPoints: room.winPoints || 10,
       hostId: room.hostId,
       status: room.state ? room.state.status : 'lobby',
