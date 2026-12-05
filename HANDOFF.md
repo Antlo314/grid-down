@@ -171,4 +171,4 @@ Pass & play seats have no face picker yet; they show initials.
 ## Team emblem (Dec 5, branch team-emblem, on top of mobile-visual-polish)
 - Team Sun's emblem is in: `public/assets/ui/emblem-sun.webp` (256px, cut to a circle on a transparent background from Ant's 1024px ElevenLabs PNG) and `emblem-sun` in `public/assets/manifest.json`. It shows on each Sun crew's tag on the crew chips and on Team Sun's score bar (20px there, was 18).
 - A 512px copy is kept in `art/source/emblem-sun-512.webp` for bigger uses later.
-- Team Tide has no emblem yet, so its tags still show text. Add `emblem-tide` the same way when the art exists.
+- Team Tide's emblem (Ant's blue wave badge, same cut) is in too: `public/assets/ui/emblem-tide.webp`, `emblem-tide` in the manifest, 512px copy in `art/source/emblem-tide-512.webp`. Both teams now show emblems.

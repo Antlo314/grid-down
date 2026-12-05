@@ -601,6 +601,13 @@
    "h": 256,
    "bytes": 22916,
    "sheet": "griddown-emblem.png (ElevenLabs, Dec 5)"
+  },
+  "emblem-tide": {
+   "src": "assets/ui/emblem-tide.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 29028,
+   "sheet": "griddown-tide-emblem.png (ElevenLabs, Dec 5)"
   }
  }
 }
