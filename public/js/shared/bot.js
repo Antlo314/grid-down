@@ -10,6 +10,7 @@ import {
 } from './engine.js';
 import * as NS from './nightshift.js';
 import * as TM from './teams.js';
+import * as RD from './raiders.js';
 
 const mates = (s, i, j) => TM.partners(s, i, j);
 // How close the other side is to winning: a rival crew's points, or a rival team's.
@@ -203,6 +204,7 @@ function goal(s, i, hand = s.players[i].hand) {
   if (campSpots) options.push({ kind: 'camp', cost: R.pieces.camp.cost, pri: 1 });
   if (!campSpots && me.left.route > 0 && routeSpotsFor(s, i).length) options.push({ kind: 'route', cost: R.pieces.route.cost, pri: 0.5 });
   if (s.deck.length) options.push({ kind: 'radio', cost: R.cardCost, pri: 2 });
+  if (s.rd && RD.takedownSpots(s, topoOf(s), i).length) options.push({ kind: 'takedown', cost: RD.takedownCost(s), pri: rdDanger(s) <= 2 ? -1 : 0.8 });
   if (!options.length) return null;
   return bestOf(options, (o) => -(missing(hand, o.cost) * 10 + o.pri)).best;
 }
@@ -227,6 +229,8 @@ function mainMove(s, i) {
   }
   const card = cardMove(s, i);
   if (card) return card;
+  const urgent = s.rd ? rdMove(s, i, true) : null;
+  if (urgent) return urgent;
 
   if (me.left.stronghold > 0 && canPay(h, R.pieces.stronghold.cost)) {
     const v = bestStronghold(s, i);
@@ -244,6 +248,8 @@ function mainMove(s, i) {
       if (e !== null) return { type: 'BUILD', what: 'route', at: e };
     }
   }
+  const raid = s.rd ? rdMove(s, i, false) : null;
+  if (raid) return raid;
   const g = goal(s, i);
   if (s.deck.length && canPay(h, R.cardCost) && (!g || g.kind === 'radio' || missing(h, g.cost) > 2)) {
     return { type: 'BUY_CARD' };
@@ -255,6 +261,39 @@ function mainMove(s, i) {
   const offer = offerMove(s, i, g);
   if (offer) return offer;
   return { type: 'END_TURN' };
+}
+
+// ------------------------------------------------------------------ Raiders
+// How many more hideouts the gang needs to take the city.
+const rdDanger = (s) => s.rd.max - s.rd.hideouts.length;
+
+// What a hideout costs this crew: the production it blocks.
+function rdHurt(s, i, h) {
+  const T = topoOf(s);
+  const pips = PIPS[s.tiles[h].num] || 0;
+  let n = 0;
+  for (const v of T.hexes[h].v) if (s.verts[v] && s.verts[v].p === i) n += s.verts[v].lvl;
+  return pips * n;
+}
+
+// urgent: only when the city is about to fall (before building anything).
+function rdMove(s, i, urgent) {
+  const T = topoOf(s);
+  const h = s.players[i].hand;
+  const danger = rdDanger(s);
+  if (urgent && danger > 2) return null;
+  const downs = RD.takedownSpots(s, T, i);
+  if (downs.length && canPay(h, RD.takedownCost(s))) {
+    return { type: 'TAKEDOWN', hex: bestOf(downs, (x) => rdHurt(s, i, x) + (PIPS[s.tiles[x].num] || 0) * 0.1 - x * 1e-6).best };
+  }
+  if (urgent) return null;
+  // A roadblock on a zone of ours the gang could move into next.
+  const threat = new Set(RD.spreadSpots(s, T));
+  const blocks = RD.roadblockSpots(s, T, i).filter((x) => threat.has(x) && rdHurt(s, i, x) >= 4);
+  if (blocks.length && canPay(h, RD.ROADBLOCK_COST) && (danger <= 3 || total(h) >= 6)) {
+    return { type: 'ROADBLOCK', hex: bestOf(blocks, (x) => rdHurt(s, i, x) - x * 1e-6).best };
+  }
+  return null;
 }
 
 // Teams: hand a spare card to a partner who needs it for what they're saving for.

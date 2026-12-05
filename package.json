@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node scripts/test-rules.js && node scripts/test-expansions.js && node scripts/test-hub.js && node scripts/test-profiles.js && node scripts/test-social.js && node scripts/test-nightshift.js && node scripts/test-teams.js && node scripts/test-audio.js && node scripts/simulate.js 200",
+    "test": "node scripts/test-rules.js && node scripts/test-expansions.js && node scripts/test-hub.js && node scripts/test-profiles.js && node scripts/test-social.js && node scripts/test-nightshift.js && node scripts/test-teams.js && node scripts/test-raiders.js && node scripts/test-audio.js && node scripts/simulate.js 200",
     "test:voice": "node scripts/test-voice-browsers.js",
     "simulate": "node scripts/simulate.js 500",
     "fuzz": "node scripts/simulate.js 60 --fuzz",

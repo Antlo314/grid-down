@@ -437,7 +437,8 @@ export function createProfiles({ store = memoryStore(), now = () => Date.now(), 
     const awards = gameAwards(state);
     const winner = state.winner;
     // Night Shift: everyone on the winning side won; it doesn't move ratings (they're for the classic game).
-    const team = state.mode ? nsWinners(state) : null;
+    // Raiders: the crew that got to the points won as usual; if the gang took the city, nobody did.
+    const team = state.mode && state.mode !== 'raiders' ? nsWinners(state) : null;
     const isWin = (seat) => (team ? team.includes(seat) : seat === winner);
     const K = 32;
     const delta = new Map(loaded.map((l) => [l.p.id, 0]));

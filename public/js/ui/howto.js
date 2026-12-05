@@ -5,11 +5,13 @@
 import { icon } from './icons.js';
 import { esc } from './dom.js';
 import { artImg } from './art.js';
+import { RAID_EVERY } from '../shared/raiders.js';
 
 // A picture for the top of each Night Shift and Teams page (public/assets/tour/howto-*.webp).
 // No picture for a page (or the file is missing): the page is text only, as before.
 const NS_PICS = ['howto-ns-1', 'howto-ns-2', 'howto-ns-3', 'howto-ns-4', 'howto-ns-5', 'howto-ns-6', 'howto-ns-7', 'howto-ns-8'];
 const TEAM_PICS = ['howto-team-1', 'howto-team-2', null, 'howto-team-4', 'howto-team-5', 'howto-team-6'];
+const RAID_PICS = ['howto-raid-1', null, null, 'howto-raid-2', 'howto-raid-3', null];
 const withPics = (pages, pics) => pages.map((p, k) => (pics[k] ? [p[0], p[1], pics[k]] : p));
 
 // Pages for this game: [title, html]. R is the game's rules pack.
@@ -52,6 +54,22 @@ export function howtoPages(v, R) {
       ['How to win', `<p><b>Crews:</b> fill the generator, or cut off every Looter.</p>
         <p><b>Looters:</b> match the crews in number, or keep the city dark until night ${ns.nights} ends.</p>`],
     ], NS_PICS);
+  }
+
+  if (v.mode === 'raiders' && v.rd) {
+    const rd = v.rd;
+    const max = rd.max || 7;
+    return withPics([
+      ['Raiders', `<p>Same city, same race: <b>first crew to ${goal} points</b> wins. But a <b>Raider gang</b>, run by the game, is moving in.</p>
+        <p>The gang's <b>Boss</b> holds the Dead Zone as a lair. Every ${RAID_EVERY} crew turns the Boss plays a Raider card: the gang spreads, takes a toll, burns a route or ambushes the leader.</p>`],
+      ['Getting set up', `<p>Everyone rolls to see who goes first. Then each crew places <b>2 ${camp}s</b>, each with a <b>${route}</b>.</p>`],
+      yourTurn,
+      ['Tear them down', `<p>A zone with a <b>hideout</b> pays nobody. On your turn, open <b>Build</b> and <b>Tear down</b> a hideout that touches your ${camp}s or routes (Parts + Fuel).</p>
+        <p>Each one is <b>+1 point</b> for you, and the zone pays again. The lair can't be torn down.</p>`],
+      ['Roadblocks', `<p>Under <b>Build</b> you also have <b>2 Roadblocks</b> (Parts + Water). Put one on a zone next to your ${camp}s and the gang can <b>never</b> move in there.</p>`],
+      ['Don\'t let them take the city', `<p>The bar at the top shows how many hideouts the gang holds. At <b>${max}</b> they take the city and <b>every crew loses</b>, the leader too.</p>
+        <p>A 7 still sends the old Raiders token, as usual.</p>`],
+    ], RAID_PICS);
   }
 
   if (v.mode === 'teams' && v.teams) {

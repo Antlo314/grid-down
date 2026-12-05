@@ -11,15 +11,18 @@
 //   actors(s)            → player indexes the game is waiting on
 //   viewFor(s, playerId) → what that player may see (other hands hidden)
 // opts.mode = 'nightshift' plays the Night Shift mode on the same board (./nightshift.js);
-// opts.mode = 'teams' plays two teams of partners (./teams.js).
+// opts.mode = 'teams' plays two teams of partners (./teams.js);
+// opts.mode = 'raiders' pits every crew against a spreading Raider gang (./raiders.js).
 
 import { PLAYER_COLORS, buildTopology, cleanAvatar } from './board.js';
 import { getRules } from './rules/index.js';
 import * as NS from './nightshift.js';
 import * as TM from './teams.js';
+import * as RD from './raiders.js';
 
 const isNS = (s) => s.mode === NS.MODE;
 export const isTeams = (s) => !!s && s.mode === TM.MODE;
+const isRD = RD.isRD;
 
 export const STATE_VERSION = 4;
 
@@ -64,7 +67,7 @@ export function createGame(seats, opts = {}) {
   if (seats.length < R.players.min || seats.length > R.players.max) {
     throw new Error(`${R.name} needs ${R.players.min}-${R.players.max} players`);
   }
-  if (opts.mode && opts.mode !== NS.MODE && opts.mode !== TM.MODE) throw new Error(`Unknown mode: ${opts.mode}`);
+  if (opts.mode && opts.mode !== NS.MODE && opts.mode !== TM.MODE && opts.mode !== RD.MODE) throw new Error(`Unknown mode: ${opts.mode}`);
   if (opts.mode === TM.MODE && !TM.SIZES.includes(seats.length)) throw new Error('Teams needs 4 or 6 players');
   if (opts.mode === NS.MODE && seats.length < NS.MIN_PLAYERS) throw new Error(`Night Shift needs at least ${NS.MIN_PLAYERS} players`);
   const T = buildTopology(R.board, R.ports.length);
@@ -141,6 +144,10 @@ export function createGame(seats, opts = {}) {
     log(s, 'The grid is down. Every crew rolls a die: the highest lays out the city and places first.');
   }
   if (s.mode === TM.MODE) TM.init(s, api(s));
+  if (isRD(s)) {
+    RD.init(s, api(s));
+    if (!s.layout) RD.board(s, R);
+  }
   if (isNS(s)) {
     NS.init(s, api(s));
     // The City Generator takes the middle zone (in place of a Dead Zone).
@@ -355,6 +362,7 @@ export function pointsOf(s, i, hidden = true) {
     }
   }
   if (R.hooks.extraPoints) pts += R.hooks.extraPoints(s, i, hidden) || 0;
+  if (s.rd) pts += RD.extraPoints(s, i);
   return pts;
 }
 
@@ -430,6 +438,7 @@ function produce(s, sum, ev) {
     if (t.num !== sum) return;
     hit.push(h);
     if (h === s.raiders || !t.res) return;
+    if (isRD(s) && RD.held(s, h)) return; // a Raider hideout: the zone pays nobody
     for (const v of T.hexes[h].v) {
       const b = s.verts[v];
       if (!b) continue;
@@ -457,7 +466,9 @@ function produce(s, sum, ev) {
   if (lines.length) log(s, lines.join(' · '));
   else if (hit.includes(s.raiders) && hit.length === 1) log(s, 'The Raiders are holding that zone. Nothing comes in.');
   else log(s, 'Nothing came in.');
-  ev.push({ t: 'produce', hexes: hit, blocked: hit.includes(s.raiders) ? s.raiders : null, gains, short });
+  const hideouts = isRD(s) ? hit.filter((h) => RD.held(s, h)) : [];
+  if (hideouts.length && !lines.length) s.log[s.log.length - 1].text = 'The Raiders hold that zone. Nothing comes in.';
+  ev.push({ t: 'produce', hexes: hit, blocked: hit.includes(s.raiders) ? s.raiders : null, hideouts, gains, short });
 }
 
 function startRaid(s, ev) {
@@ -664,6 +675,7 @@ const HANDLERS = {
     if (!done) return;
     numberTiles(s, R, T);
     s.layout = null;
+    if (isRD(s)) RD.board(s, R);
     e.all = s.tiles.length;
     e.ports = T.ports.length;
     log(s, `${nm(s, i)} laid out the city. The numbers are down and the Raiders sit on the ${R.zones[s.tiles[s.raiders].zone].name}.`);
@@ -930,8 +942,12 @@ const HANDLERS = {
       s.turn = (s.turn + 1) % s.players.length;
       if (s.turn === (s.first || 0)) s.round++;
       s.phase = 'roll';
-      log(s, `${nm(s, s.turn)}'s turn.`);
-      ev.push({ t: 'turn', p: s.turn });
+      // Raiders: every few crew turns the Boss makes a move.
+      if (isRD(s)) RD.afterTurn(s, ev, api(s), pointsOf);
+      if (s.status === 'playing') {
+        log(s, `${nm(s, s.turn)}'s turn.`);
+        ev.push({ t: 'turn', p: s.turn });
+      }
     }
     if (R.hooks.afterTurn) R.hooks.afterTurn(s, i, ev, api(s));
   },
@@ -952,7 +968,7 @@ function swap(s, a, b, give, want) {
 
 function checkWin(s, ev) {
   if (isTeams(s)) return TM.checkWin(s, ev, pointsOf, (t) => log(s, t));
-  if (s.status !== 'playing' || s.phase === 'setup' || s.mode) return; // Night Shift has its own (nightshift.js)
+  if (s.status !== 'playing' || s.phase === 'setup' || (s.mode && !isRD(s))) return; // Night Shift has its own (nightshift.js)
   const i = s.turn;
   if (pointsOf(s, i) >= s.winPoints) {
     s.status = 'over';
@@ -973,7 +989,8 @@ export function act(state, pid, move) {
   const type = move && typeof move.type === 'string' ? move.type : '';
   const own = Object.prototype.hasOwnProperty;
   if (isNS(state) && NS.isOut(state, i)) return { ok: false, error: "You're off the grid. Watch how it ends." };
-  const modeMove = isNS(state) && own.call(NS.moves, type) ? NS.moves[type] : null;
+  const modeMove = isNS(state) && own.call(NS.moves, type) ? NS.moves[type]
+    : isRD(state) && own.call(RD.moves, type) ? RD.moves[type] : null;
   const custom = modeMove || (R.hooks.moves && own.call(R.hooks.moves, type) ? R.hooks.moves[type] : null);
   const handler = custom || (own.call(HANDLERS, type) ? HANDLERS[type] : null);
   if (!handler) return { ok: false, error: 'Unknown move' };
@@ -1063,6 +1080,7 @@ export function viewFor(s, pid) {
   });
   if (isNS(s)) NS.view(s, v, me);
   if (isTeams(s)) TM.view(s, v, me, pointsOf);
+  if (isRD(s)) RD.view(s, v);
   return v;
 }
 

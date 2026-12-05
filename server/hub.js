@@ -16,6 +16,7 @@ import { PLAYER_COLORS, BOT_NAMES, cleanAvatar } from '../public/js/shared/board
 import { getRules, hasRules, cleanLength } from '../public/js/shared/rules/index.js';
 import { MODE as NIGHT_SHIFT, MIN_PLAYERS as NS_MIN } from '../public/js/shared/nightshift.js';
 import { MODE as TEAMS, SIZES as TEAM_SIZES } from '../public/js/shared/teams.js';
+import { MODE as RAIDERS } from '../public/js/shared/raiders.js';
 
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -70,7 +71,7 @@ export function createHub(opts = {}) {
   }
 
   const pickable = (id) => typeof id === 'string' && hasRules(id) && !getRules(id).hidden;
-  const cleanMode = (m) => (m === NIGHT_SHIFT || m === TEAMS ? m : null);
+  const cleanMode = (m) => (m === NIGHT_SHIFT || m === TEAMS || m === RAIDERS ? m : null);
   const rulesFor = (room) => getRules(room.rules);
 
   function roomView(room) {

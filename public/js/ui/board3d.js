@@ -15,6 +15,7 @@ import { PIPS, colorHex, HEX_SIZE } from '../shared/board.js';
 import { rulesOf, topoOf } from '../shared/engine.js';
 import { ICON_PATHS } from './icons.js';
 import { buildGenerator } from './generator3d.js';
+import { art } from './art.js';
 
 const U = 1 / HEX_SIZE; // board px → world units (1 unit = a zone's corner radius)
 const PLATE_R = 0.9;
@@ -601,6 +602,7 @@ class Board3D {
     this.syncRaiders(v, T);
     this.syncGenerator(v);
     this.syncMarks(v, T);
+    this.syncGang(v, T);
     this.setBuild(ui.build || null);
     this.syncHeld(v);
     this.syncFlash(ui.flash || new Set());
@@ -1047,6 +1049,7 @@ class Board3D {
     this.verts.clear();
     this.edges.clear();
     if (this.raiders) { this.pieceGroup.remove(this.raiders.obj); this.raiders = null; }
+    this.gangKey = null;
   }
 
   syncPieces(v, T) {
@@ -1132,7 +1135,7 @@ class Board3D {
   syncHeld(v) {
     (this.tiles || []).forEach((t, i) => {
       if (!t) return;
-      const held = v.raiders === i;
+      const held = v.raiders === i || !!(v.rd && v.rd.hideouts.includes(i));
       if (t.res && t.numbered) t.tok.material.map = tokenTex(t.num, held);
       t.held = held;
       if (t.badge) t.badge.material.opacity = held ? 0.45 : 1;
@@ -1335,9 +1338,9 @@ class Board3D {
         this.spotGroup.add(bar);
         this.spots.push({ id, obj: bar, pts: [A.clone().lerp(B, 0.2), A.clone().lerp(B, 0.8)] });
       }
-    } else if (mode === 'raiders' || mode === 'layout') {
+    } else if (mode === 'raiders' || mode === 'layout' || mode === 'rd-down' || mode === 'rd-block') {
       this.spotKind = 'h';
-      const lay = mode === 'layout';
+      const lay = mode === 'layout' || mode === 'rd-block';
       const geo = this.hRing || (this.hRing = hexRing(PLATE_R * 0.78, PLATE_R * 0.9));
       for (const id of ids) {
         const h = T.hexes[id];
@@ -1750,6 +1753,41 @@ class Board3D {
     });
   }
 
+  // Raiders mode: a shack on every hideout the gang holds, and the crews' roadblocks
+  // (tyres and chain, ringed in the crew's colour). Sprites, so they face the camera.
+  syncGang(v, T) {
+    const rd = v.rd;
+    const laid = rd && v.tiles.every(Boolean);
+    const key = laid ? `${rd.hideouts.join(',')}|${Object.entries(rd.blocks).map(([h, p]) => `${h}:${p}`).join(',')}` : '';
+    if (key === this.gangKey) return;
+    this.gangKey = key;
+    if (!this.gangGroup) { this.gangGroup = new THREE.Group(); this.root.add(this.gangGroup); }
+    for (const m of this.gangGroup.children) m.material.dispose();
+    this.gangGroup.clear();
+    if (!laid) return;
+    const sprite = (tex, size) => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
+      sp.scale.setScalar(size);
+      sp.renderOrder = 12;
+      this.gangGroup.add(sp);
+      return sp;
+    };
+    for (const hx of rd.hideouts) {
+      const h = T.hexes[hx];
+      if (!h) continue;
+      const lair = rd.lairs.includes(hx);
+      const sp = sprite(gangTex('hideout'), lair ? 0.95 : 0.8);
+      sp.position.set(h.x * U, TOP + (lair ? 0.5 : 0.42), h.y * U - 0.28);
+    }
+    for (const [hx, p] of Object.entries(rd.blocks)) {
+      const h = T.hexes[hx];
+      if (!h) continue;
+      const sp = sprite(gangTex('roadblock', colorHex(v.players[p].color)), 0.5);
+      sp.position.set(h.x * U + 0.46, TOP + 0.3, h.y * U + 0.12);
+    }
+    this.invalidate();
+  }
+
   marksTick(t) {
     if (!this.marks || !this.marks.length) return false;
     let busy = false;
@@ -1769,6 +1807,52 @@ class Board3D {
 }
 
 const GEN_MODEL = 'generator';
+
+// The hideout shack and the roadblock, from the art (drawn badges until it loads, or if it's missing).
+const gangCache = {};
+function gangTex(kind, ring = null) {
+  const key = `${kind}|${ring || ''}`;
+  if (gangCache[key]) return gangCache[key];
+  const url = art(kind === 'hideout' ? 'ic-hideout' : 'ic-roadblock');
+  const img = url && typeof Image !== 'undefined' ? new Image() : null;
+  const draw = (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    if (ring) {
+      g.beginPath();
+      g.arc(w / 2, h / 2, w / 2 - 8, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(10,12,16,.82)';
+      g.fill();
+      g.lineWidth = 10;
+      g.strokeStyle = ring;
+      g.stroke();
+    }
+    if (img && img.complete && img.naturalWidth) {
+      const pad = ring ? 30 : 0;
+      g.drawImage(img, pad, pad, w - pad * 2, h - pad * 2);
+    } else if (kind === 'hideout') {
+      g.fillStyle = '#5a3a2a';
+      g.strokeStyle = '#ff3b3b';
+      g.lineWidth = 8;
+      g.beginPath(); g.moveTo(48, 200); g.lineTo(48, 110); g.lineTo(128, 50); g.lineTo(208, 110); g.lineTo(208, 200); g.closePath();
+      g.fill(); g.stroke();
+    } else {
+      g.fillStyle = '#222';
+      g.fillRect(70, 110, 116, 40);
+    }
+  };
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  draw(c.getContext('2d'), 256, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  gangCache[key] = t;
+  if (img) {
+    img.decoding = 'async';
+    img.onload = () => { draw(c.getContext('2d'), 256, 256); t.needsUpdate = true; if (instance) instance.invalidate(); };
+    img.src = url;
+  }
+  return t;
+}
 
 // The dawn markers: a smashed window (red) or a held door (shield, amber).
 const markCache = {};

@@ -34,6 +34,8 @@ import { howtoSheet, howtoCount } from './ui/howto.js';
 import { ambient, sparks, celebrate } from './ui/ambient.js';
 import { sheetDrag } from './ui/sheetdrag.js';
 import { MIN_PLAYERS as NS_MIN, ROLE_NAMES } from './shared/nightshift.js';
+import { RAID_CARDS, ROADBLOCK_COST as RD_BLOCK_COST } from './shared/raiders.js';
+import { rdOn, rdSpots, rdMaxHint, rdStrip, rdBuildRows, rdInfoSheet, rdCardLine, rdOverHead, rdTag, rdRulesHTML, rdCardFace, rdCardBack, RD_MODES } from './ui/raiders.js';
 import { SIZES as TEAM_SIZES, goalFor as teamGoal, TEAMS, GIFT_MAX } from './shared/teams.js';
 
 const app = $('app');
@@ -380,6 +382,7 @@ function renderHomePanel() {
       ${mapPicker()}
       ${S.mode === 'nightshift' ? '' : lengthPicker()}
       ${S.mode === 'teams' ? `<p class="hint">You and a CPU partner against two CPUs (or 3 on 3 in the Metro map). Your team needs ${teamGoal(S.cpus + 1, S.len)} points together.</p>` : ''}
+      ${S.mode === 'raiders' ? `<p class="hint">A Raider gang spreads hideouts across the city. Tear them down for points before they hold ${rdMaxHint(R, S.cpus + 1)}, or every crew loses.</p>` : ''}
       <p class="label">CPU crews</p>
       <div class="seg" style="--n:${counts.length}">${counts.map((n) => `<button class="${S.cpus === n ? 'on' : ''}" data-act="cpus" data-n="${n}">${n}</button>`).join('')}</div>
       <button class="btn primary big" data-act="start-practice">Start</button>`;
@@ -428,17 +431,18 @@ function mapPicker(act = 'map', current = S.map, enabled = true) {
   return `<p class="label">Map</p><div class="maps">${packs.map((p) => `<button class="mapbtn${p.id === current ? ' on' : ''}" data-act="${act}" data-id="${esc(p.id)}" ${enabled ? '' : 'disabled'}>${icon('map')}<span><b>${esc(p.short)}</b><small>${esc(p.blurb)}</small></span></button>`).join('')}</div>`;
 }
 
-// Classic, Teams (2 on 2 or 3 on 3), or Night Shift (secret Looters, nights and votes).
+// Classic, Teams (2 on 2 or 3 on 3), Night Shift (secret Looters, nights and votes), or
+// Raiders (every crew against a spreading Raider gang).
 function modePicker(act = 'mode', current = S.mode, enabled = true) {
   // Each mode's painted tile behind its button (assets/ui/tile-<mode>.webp); plain buttons without it.
   const opt = (id, name, sub) => {
     const pic = artImg(`tile-${id || 'classic'}`, 'mode-art');
     return `<button class="${(current || null) === id ? 'on' : ''}${pic ? ' has-art' : ''}" data-act="${act}" data-id="${id || ''}" ${enabled ? '' : 'disabled'}>${pic}<b>${name}</b><small>${sub}</small></button>`;
   };
-  return `<p class="label">Game</p><div class="seg lens ns-modes" style="--n:3">${opt(null, 'Classic', 'First to the points')}${opt('teams', 'Teams', '2 on 2 · 3 on 3')}${opt('nightshift', 'Night Shift', `Find the Looters · ${NS_MIN}+`)}</div>`;
+  return `<p class="label">Game</p><div class="seg lens ns-modes" style="--n:2">${opt(null, 'Classic', 'First to the points')}${opt('raiders', 'Raiders', 'Stop the gang · 2+')}${opt('teams', 'Teams', '2 on 2 · 3 on 3')}${opt('nightshift', 'Night Shift', `Find the Looters · ${NS_MIN}+`)}</div>`;
 }
-function cleanModeId(m) { return m === 'nightshift' || m === 'teams' ? m : null; }
-const MODE_NAMES = { nightshift: 'Night Shift', teams: 'Teams' };
+function cleanModeId(m) { return m === 'nightshift' || m === 'teams' || m === 'raiders' ? m : null; }
+const MODE_NAMES = { nightshift: 'Night Shift', teams: 'Teams', raiders: 'Raiders' };
 // Why a room can't start yet (or '' when it can).
 function roomShort(room, n, min) {
   if (room.mode === 'teams' && !TEAM_SIZES.includes(n)) return `Teams needs 4 or 6 crews (you have ${n}). Send the link, or add CPUs.`;
@@ -1206,7 +1210,7 @@ function updateStreet() {
       : `<button class="btn" data-act="street-watch" data-code="${esc(r.code)}">${icon('zoom')} Watch</button>`;
     return `<div class="st-room">
       <div class="st-room-top"><b>${esc(r.host)}'s game</b>${state}</div>
-      <small>${esc(RR.short)} · ${r.mode === 'nightshift' ? 'Night Shift' : `${r.mode === 'teams' ? 'Teams · ' : ''}${esc(lengthName(r.winPoints || 10))} (${r.winPoints || 10} pts)`} · ${r.names.map(esc).join(', ')}${r.watchers ? ` · ${r.watchers} watching` : ''}</small>
+      <small>${esc(RR.short)} · ${r.mode === 'nightshift' ? 'Night Shift' : `${r.mode === 'teams' ? 'Teams · ' : r.mode === 'raiders' ? 'Raiders · ' : ''}${esc(lengthName(r.winPoints || 10))} (${r.winPoints || 10} pts)`} · ${r.names.map(esc).join(', ')}${r.watchers ? ` · ${r.watchers} watching` : ''}</small>
       ${btn}
     </div>`;
   }).join('') : '<p class="muted st-empty">No open games right now. Tap <b>Start a game</b> and people here can join you.</p>';
@@ -1406,7 +1410,7 @@ function renderLobby() {
     <div class="room-help">${isHost
     ? `<b>This is your room.</b> Send the link (or the 4-letter code) to friends, or wait for people from the open lobby. Pick a map, add CPU crews to fill seats, then tap <b>Start game</b>.`
     : `<b>You're in.</b> The host picks the map and starts the game when everyone's here. Tap the mic to talk with the room.`}</div>
-    ${isHost ? modePicker('room-mode', room.mode || null) : `<div class="map-now">${icon(room.mode === 'nightshift' ? 'dead' : 'crown')}<span>Game: <b>${MODE_NAMES[room.mode] || 'Classic'}</b>${room.mode === 'nightshift' ? ' · secret Looters, nights and votes' : room.mode === 'teams' ? ' · partners sit across, team points win' : ''}</span></div>`}
+    ${isHost ? modePicker('room-mode', room.mode || null) : `<div class="map-now">${icon(room.mode === 'nightshift' ? 'dead' : 'crown')}<span>Game: <b>${MODE_NAMES[room.mode] || 'Classic'}</b>${room.mode === 'nightshift' ? ' · secret Looters, nights and votes' : room.mode === 'teams' ? ' · partners sit across, team points win' : room.mode === 'raiders' ? ' · stop the Raider gang before it takes the city' : ''}</span></div>`}
     ${isHost ? mapPicker('room-map', R.id) : `<div class="map-now">${icon('map')}<span>Map: <b>${esc(R.short)}</b> · ${esc(R.blurb)}</span></div>`}
     ${room.mode === 'nightshift' ? '' : isHost ? lengthPicker('room-len', room.winPoints || 10) : `<div class="map-now">${icon('end')}<span>Length: <b>${esc(lengthName(room.winPoints || 10))}</b> · first to ${room.winPoints || 10} points</span></div>`}
     <div class="seats">${seats.join('')}</div>
@@ -1459,7 +1463,8 @@ function enterGame(s) {
   const goal = s.view().winPoints || 10;
   const ns = s.view().mode === 'nightshift';
   const teams = s.view().mode === 'teams';
-  const label = `${R.id === 'base' ? mode : `${mode} · ${esc(R.short.toUpperCase())}`}${ns ? ' · NIGHT SHIFT' : teams ? ` · TEAMS TO ${goal}` : goal !== 10 ? ` · FIRST TO ${goal}` : ''}`;
+  const raid = s.view().mode === 'raiders';
+  const label = `${R.id === 'base' ? mode : `${mode} · ${esc(R.short.toUpperCase())}`}${ns ? ' · NIGHT SHIFT' : teams ? ` · TEAMS TO ${goal}` : `${raid ? ' · RAIDERS' : ''}${goal !== 10 ? ` · FIRST TO ${goal}` : ''}`}`;
   app.innerHTML = `
 <main class="game${bigBoard() ? ' big-board' : ''}" id="game">
   <header class="topbar">
@@ -1471,6 +1476,7 @@ function enterGame(s) {
   <section class="team-bar" id="g-teams"></section>
   <div class="status" id="g-status"></div>
   <div class="ns-strip" id="g-ns" ${ns ? '' : 'hidden'}></div>
+  <div class="ns-strip rd-strip" id="g-rd" hidden></div>
   <section class="board-wrap" id="g-boardwrap">
     <div class="board-holder" id="g-board"></div>
     <div class="board3d-holder" id="g-board3d"></div>
@@ -1616,6 +1622,7 @@ function paint(v = SHOW.shown || view()) {
   renderPlayers(v);
   renderStatus(v);
   renderNS(v);
+  renderRD(v);
   renderBanner(v);
   renderBoard(v);
   renderDice(v);
@@ -1897,6 +1904,12 @@ function tipFor(v) {
     if ((v.phase === 'main' || v.phase === 'roll') && !G.sheet) list.push(['ns-rolechip', 'Tap <b>your role</b> at the top any time: your Night cards, what you saw at night, and how to win.']);
     if (v.phase === 'dusk' && nsWaitingOnMe(v) && !G.sheet) list.push(['ns-tapcamp', 'Pick <b>Guard</b> or <b>Patrol</b> in the night panel, then you can tap a glowing camp right on the board.']);
   }
+  if (rdOn(v) && v.rd.max) {
+    const quietRd = v.phase === 'main' && mine && !G.mode && !G.sheet;
+    if ((v.phase === 'main' || v.phase === 'roll') && !G.sheet) list.push(['rd-strip', `Raiders: the gang holds <b>${v.rd.hideouts.length}</b> hideouts. At <b>${v.rd.max}</b> they take the city and everyone loses. Tap <b>the Boss</b> at the top to see what's coming.`]);
+    if (quietRd && rdSpots(v, 'rd-down').length) list.push(['rd-down', 'A hideout touches your crew. Tap <b>Build</b> and <b>Tear down</b> to clear it for <b>+1 point</b>. The zone pays again.']);
+    if (quietRd && v.rd.hideouts.length >= v.rd.max - 2) list.push(['rd-close', `The gang is ${v.rd.max - v.rd.hideouts.length} hideout${v.rd.max - v.rd.hideouts.length === 1 ? '' : 's'} from taking the city. Tear one down or put up a <b>Roadblock</b> (under <b>Build</b>).`]);
+  }
   if (v.phase === 'order' && mine) list.push(['order', 'Everyone rolls one die. <b>Press and hold</b> anywhere on the board, shake, and <b>let go</b> to roll. The highest roll lays out the city and places first.']);
   if (v.phase === 'layout' && mine) list.push(['layout', 'You rolled highest, so <b>you lay out the city</b>. Tap an empty spot to drop the next face-down zone there, or tap <b>Place the rest</b> to drop them all at random. Then you place the first camp.']);
   if (v.phase === 'setup' && mine && v.setup.need === 'camp' && setupRound(v) === 1) list.push(['camp1', 'Tap a glowing corner for your first camp. Corners touching <b>6s and 8s</b> pay most often, and touching different resources lets you build more.']);
@@ -1955,6 +1968,7 @@ function spotsFor(v, mode) {
   if (mode === 'stronghold') return strongholdSpotsFor(v, me);
   if (mode === 'raiders') return v.tiles.map((_, i) => i).filter((i) => i !== v.raiders);
   if (mode === 'layout') return v.tiles.map((t, i) => (t ? -1 : i)).filter((i) => i >= 0);
+  if (RD_MODES.includes(mode)) return rdSpots(v, mode);
   if (mode === 'ns') return nsTapSpots(v);
   return [];
 }
@@ -2439,6 +2453,51 @@ function present(prev, v, ev) {
         finish.push(() => { say(); G.orderShow = false; });
         break;
       }
+      // Raiders mode: the Boss draws a card, the gang spreads, crews hit back
+      case 'rd-card': {
+        const c = RAID_CARDS[e.card];
+        if (!c) break;
+        plan.post += pace(2600);
+        after.push(() => {
+          sfx.raid(0.6);
+          announce(`RAIDER TURN · ${c.name.toUpperCase()}`, rdCardLine(v, e, who), pace(3200));
+          const boss = document.querySelector('#g-rd .rd-boss');
+          revealCard({ at: boss || boardMiddle(), mid: boardMiddle(), back: rdCardBack(), face: rdCardFace(e.card), to: boss, cls: 'rd-reveal', hold: pace(1100), ms: pace(2400) });
+          if (e.lost && e.lost[me]) later(pace(1500), () => { toast(`The Raiders took ${e.lost[me]} card${e.lost[me] > 1 ? 's' : ''} from you`, 'error'); vibrate(30); });
+          if (e.burned) later(pace(1300), () => { G.flash = new Set(); G.boardKey = ''; paint(); });
+        });
+        break;
+      }
+      case 'rd-hideout':
+        after.push(() => later(pace(900), () => {
+          sfx.raidersMove(0.8);
+          G.flash = new Set([e.hex]);
+          G.boardKey = '';
+          paint();
+          later(1300, () => { G.flash = new Set(); G.boardKey = ''; paint(); });
+        }));
+        break;
+      case 'rd-takedown':
+        lands.push(() => {
+          sfx.stronghold(e.p === me ? 1 : 0.6);
+          vibrate(25);
+          later(200, () => {
+            const at = boardPoint(v, e.hex);
+            if (at) sparks($('g-boardwrap'), at.x, at.y, { color: colorHex(v.players[e.p].color), n: 34, power: 1.1 });
+          });
+          if (e.p === me) later(pace(500), () => toast('Hideout torn down · +1 point', 'gain'));
+        });
+        break;
+      case 'rd-block':
+        lands.push(() => {
+          sfx.camp(e.p === me ? 1 : 0.6);
+          later(200, () => {
+            const at = boardPoint(v, e.hex);
+            if (at) sparks($('g-boardwrap'), at.x, at.y, { color: colorHex(v.players[e.p].color), n: 16, power: 0.7 });
+          });
+        });
+        after.push(() => flyCost(v, e.p, RD_BLOCK_COST));
+        break;
       case 'raiders':
         plan.post += pace(PACE.raiders);
         lands.push(() => {
@@ -2759,6 +2818,7 @@ function statusParts(v) {
   if (v.status !== 'playing') {
     if (nsOn(v)) return v.ns.won === 'crew' ? { head: 'THE CREWS WIN', sub: 'The lights are back on' } : { head: 'THE LOOTERS WIN', sub: 'The city stays dark' };
     if (v.teams) return { head: `${TEAMS[v.teams.won].name.toUpperCase()} WINS`, sub: v.teams.mine === v.teams.won ? 'You and your partner got the grid back on!' : 'got the grid back on!' };
+    if (rdOn(v) && v.rd.won === 'raiders') return { head: 'THE RAIDERS WIN', sub: 'The gang took the city' };
     return { head: nameOf(v, v.winner), sub: 'got the grid back on!' };
   }
   const nss = nsStatus(v);
@@ -2845,6 +2905,15 @@ function renderNS(v) {
   const html = nsStrip(v);
   if (G.nsStrip !== html) { G.nsStrip = html; el.innerHTML = html; }
   el.classList.toggle('dark', v.status === 'playing' && v.phase === 'dusk');
+}
+
+// Raiders: the Boss, the hideouts the gang holds, the next raider turn.
+function renderRD(v) {
+  const el = $('g-rd');
+  if (!el) return;
+  const html = rdStrip(v);
+  el.hidden = !html;
+  if (G.rdStrip !== html) { G.rdStrip = html; el.innerHTML = html; }
 }
 
 // On a crew's chip: cut off (and what they were), a Looter you know, ready or not this phase.
@@ -3186,7 +3255,7 @@ function renderSheet(v, force = false) {
     case 'market': body = sheetMarket(v); break;
     case 'log': body = sheetLog(v); break;
     case 'menu': body = sheetMenu(v); break;
-    case 'rules': body = `<h2>How to play</h2><button class="btn ht-open" data-act="howto-open">${icon('info')} Quick walkthrough</button>${nsOn(v) ? nsRulesHTML(v) : ''}${sess() && sess().kind === 'local' && !nsOn(v) ? tourButton() : ''}${rulesHTML()}`; break;
+    case 'rules': body = `<h2>How to play</h2><button class="btn ht-open" data-act="howto-open">${icon('info')} Quick walkthrough</button>${nsOn(v) ? nsRulesHTML(v) : ''}${rdOn(v) ? rdRulesHTML(v, R) : ''}${sess() && sess().kind === 'local' && !nsOn(v) ? tourButton() : ''}${rulesHTML()}`; break;
     case 'end': body = sheetEnd(v); break;
     case 'over': body = sheetOver(v); break;
     case 'ns-night': body = nsFirst(v, 'ns-night') + nsNightSheet(v, G.ns, faceHTML); break;
@@ -3194,6 +3263,7 @@ function renderSheet(v, force = false) {
     case 'ns-vote': body = nsFirst(v, 'ns-vote') + nsVoteSheet(v, G.ns, faceHTML); break;
     case 'ns-feed': body = nsFirst(v, 'ns-feed') + nsFeedSheet(v, G.ns.feed, R, (r, n) => rchip(r, n)); break;
     case 'ns-role': body = nsRoleSheet(v); break;
+    case 'rd-info': body = rdOn(v) ? rdInfoSheet(v, R) : ''; break;
     case 'howto': body = howtoSheet(v, R, sh.i); break;
     default: body = '';
   }
@@ -3267,7 +3337,7 @@ function sheetBuild(v) {
         ${no === 'Need cards' ? `<small class="why">Short ${missingFor(pieceCost(r.k), h).map(([q, n]) => `${n} ${rname(q)}`).join(' + ')}. Tap <b>Trade</b> to get them.</small>` : ''}</div>
       <button class="btn ${no ? '' : 'primary'}" data-act="pick-build" data-k="${r.k}" ${no ? 'disabled' : ''}>${no ? esc(no) : r.k === 'radio' ? 'Buy' : 'Build'}</button>
     </div>`;
-  }).join('')}</div>`;
+  }).join('')}</div>${rdBuildRows(v, R, costChips, (cost, hand) => missingFor(cost, hand).map(([q, n]) => `${n} ${rname(q)}`).join(' + '))}`;
 }
 
 function pieceIcon(k, c) {
@@ -3983,8 +4053,8 @@ function sheetOver(v) {
   const w = v.players[v.winner];
   const isHost = s.kind === 'online' && s.room && s.room.hostId === s.pid;
   const tw = v.teams ? TEAMS[v.teams.won] : null;
-  if (nsOn(v)) {
-    return `${nsOverHead(v, faceHTML)}
+  if (nsOn(v) || (rdOn(v) && v.rd.won === 'raiders')) {
+    return `${nsOn(v) ? nsOverHead(v, faceHTML) : rdOverHead(v, faceHTML)}
     <div class="row2">
       ${s.watching ? `<button class="btn primary big" data-act="watch-leave">${icon('back')} Back to the lobby</button>` : s.kind === 'online'
     ? (isHost ? `<button class="btn primary big" data-act="rematch">Play again</button>` : '<p class="waiting"><span class="pulse"></span>Waiting on the host…</p>')
@@ -4005,7 +4075,7 @@ function sheetOver(v) {
     <div class="standings">${rows.map((r, k) => `
       <div class="stand${(v.teams ? v.teams.of[r.j] === v.teams.won : r.j === v.winner) ? ' win' : ''}" style="--pc:${colorHex(r.p.color)}">
         <span class="rank">${k + 1}</span>${faceHTML(r.p)}<b class="nm">${nameSup(r.p.name, s.kind === 'online' && s.room && (s.room.players.find((rp) => rp.id === r.p.id) || {}).sup)}${teamTag(v, r.j)}</b>
-        <small>${plural(r.camps, R.pieces.camp.name)} · ${plural(r.strong, R.pieces.stronghold.name)}${v.longest === r.j ? ` · ${esc(R.bonuses.longest.name.toLowerCase())}` : ''}${v.army === r.j ? ` · ${esc(R.bonuses.army.name.toLowerCase())}` : ''}${r.blocks ? ` · ${r.blocks} secret point card${r.blocks > 1 ? 's' : ''}` : ''}</small>
+        <small>${plural(r.camps, R.pieces.camp.name)} · ${plural(r.strong, R.pieces.stronghold.name)}${v.longest === r.j ? ` · ${esc(R.bonuses.longest.name.toLowerCase())}` : ''}${v.army === r.j ? ` · ${esc(R.bonuses.army.name.toLowerCase())}` : ''}${r.blocks ? ` · ${r.blocks} secret point card${r.blocks > 1 ? 's' : ''}` : ''}${rdTag(v, r.j)}</small>
         <b class="pts">${r.pts}</b>
       </div>`).join('')}</div>
     ${awardsBlock(v)}
@@ -4101,6 +4171,7 @@ const ACTIONS = {
   },
   // Night Shift
   'ns-role': () => openSheet('ns-role'),
+  'rd-info': () => openSheet('rd-info'),
   'ns-open': () => { const v = view(); const t = { dusk: 'ns-night', dawn: 'ns-dawn', vote: 'ns-vote' }[v.phase]; if (t) openSheet(t); },
   'ns-move': (el) => { const v = view(); G.ns.act = el.dataset.m; G.ns.at = null; autoMode(v); renderBoard(v); renderSheet(v, true); },
   'ns-at': (el) => { G.ns.at = el.dataset.j === 'gen' ? 'gen' : Number(el.dataset.j); renderSheet(view(), true); },
@@ -4557,6 +4628,12 @@ function boardAction(kind, id) {
   } else if (kind === 'e') {
     if (v.phase === 'setup') send({ type: 'PLACE_ROUTE', e: id });
     else build('route', id);
+  } else if (kind === 'h' && G.mode === 'rd-down') {
+    G.mode = null;
+    send({ type: 'TAKEDOWN', hex: id });
+  } else if (kind === 'h' && G.mode === 'rd-block') {
+    G.mode = null;
+    send({ type: 'ROADBLOCK', hex: id });
   } else if (kind === 'h') {
     send({ type: 'MOVE_RAIDERS', hex: id });
   }
@@ -4579,7 +4656,7 @@ async function build(what, at) {
 }
 
 // Taps that are fine while a move is still playing out on screen.
-const FREE_ACTS = new Set(['howto-open', 'howto-next', 'howto-back', 'howto-skip', 'autoend-toggle', 'bigboard', 'narrator-toggle', 'rules-say', 'menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
+const FREE_ACTS = new Set(['howto-open', 'howto-next', 'howto-back', 'howto-skip', 'autoend-toggle', 'bigboard', 'narrator-toggle', 'rules-say', 'menu', 'log', 'log-tab', 'close-sheet', 'sfx-toggle', 'music-toggle', 'hints-toggle', 'sound-panel', 'view', 'turn', 'recenter', 'zoom', 'rules', 'supply', 'speed', 'copy', 'share', 'leave-game', 'leave-confirm', 'home', 'results', 'rd-info', 'cover-ok', 'skip-build', 'tip-ok', 'tips-off', 'voice', 'voice-leave', 'voice-ptt', 'voice-duck', 'voice-peer', 'voice-pop', 'voice-pop-close']);
 
 // ---- playtime (the admin's Stats): a signed-in player with the game open and in use counts a
 // minute played, once a minute. A hidden tab never counts, and neither does a game left open

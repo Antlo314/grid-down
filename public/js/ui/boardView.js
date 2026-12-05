@@ -5,6 +5,7 @@
 import { PIPS, PLAYER_COLORS, colorHex, HEX_SIZE } from '../shared/board.js';
 import { rulesOf, topoOf } from '../shared/engine.js';
 import { ICON_PATHS } from './icons.js';
+import { art } from './art.js';
 
 const f = (n) => Math.round(n * 10) / 10;
 
@@ -178,7 +179,7 @@ export function boardSVG(v, ui = {}) {
       out.push(`<g class="slot" transform="translate(${f(h.x)},${f(h.y)})"><polygon points="${hexPoints(0, 0, HEX_SIZE * 0.86)}"/></g>`);
       return;
     }
-    const held = v.raiders === i;
+    const held = v.raiders === i || !!(v.rd && v.rd.hideouts.includes(i));
     const k = b && b.laid ? b.laid[i] : undefined;
     const build = b ? {
       lay: k === undefined ? null : at(k * b.plan.tileGap),
@@ -241,6 +242,28 @@ export function boardSVG(v, ui = {}) {
   });
   out.push(`<g class="pieces">${builds.join('')}</g>`);
 
+  // Raiders mode: the gang's hideouts (the lair is the Boss's), and the crews' roadblocks
+  if (v.rd && !(b && !b.numbers)) {
+    const marks = [];
+    const hideUrl = art('ic-hideout');
+    const blockUrl = art('ic-roadblock');
+    v.rd.hideouts.forEach((hx) => {
+      const h = T.hexes[hx];
+      if (!h || !v.tiles[hx]) return;
+      const lair = v.rd.lairs.includes(hx);
+      const pic = hideUrl ? `<image href="${hideUrl}" x="-22" y="-22" width="44" height="44"/>` : '<path class="rd-hut" d="M-15 12V-2L0-14 15-2v14z"/>';
+      marks.push(`<g class="rd-hide${lair ? ' lair' : ''}${flash.has(hx) ? ' new' : ''}" transform="translate(${f(h.x)},${f(h.y - 19)})"><g class="rd-in"><ellipse class="rd-shadow" cy="17" rx="19" ry="5"/>${pic}${lair ? '<text class="rd-lair" y="-24">LAIR</text>' : ''}</g></g>`);
+    });
+    Object.entries(v.rd.blocks).forEach(([hx, p]) => {
+      const h = T.hexes[hx];
+      if (!h) return;
+      const c = colorHex(v.players[p].color);
+      const pic = blockUrl ? `<image href="${blockUrl}" x="-15" y="-15" width="30" height="30"/>` : '<rect x="-12" y="-6" width="24" height="12" rx="2"/>';
+      marks.push(`<g class="rd-block" transform="translate(${f(h.x + 30)},${f(h.y + 8)})"><circle class="rd-block-bg" r="16" stroke="${c}"/>${pic}</g>`);
+    });
+    if (marks.length) out.push(`<g class="rd-marks">${marks.join('')}</g>`);
+  }
+
   // the Raiders (not until the city is laid out)
   const rh = v.raiders === null || v.raiders === undefined ? null : T.hexes[v.raiders];
   if (rh) {
@@ -264,10 +287,10 @@ export function boardSVG(v, ui = {}) {
       const pts = `x1="${f(A.x + (B.x - A.x) * k)}" y1="${f(A.y + (B.y - A.y) * k)}" x2="${f(B.x - (B.x - A.x) * k)}" y2="${f(B.y - (B.y - A.y) * k)}"`;
       hl.push(`<g class="espot" data-e="${id}"><line class="hitbox" ${pts}/><line class="ring" ${pts}/></g>`);
     }
-  } else if (ui.mode === 'raiders' || ui.mode === 'layout') {
+  } else if (ui.mode === 'raiders' || ui.mode === 'layout' || ui.mode === 'rd-down' || ui.mode === 'rd-block') {
     for (const id of ui.spots || []) {
       const h = T.hexes[id];
-      hl.push(`<polygon class="hspot${ui.mode === 'layout' ? ' lay-spot' : ''}" data-h="${id}" points="${hexPoints(h.x, h.y, HEX_SIZE * 0.86)}"/>`);
+      hl.push(`<polygon class="hspot${ui.mode === 'layout' || ui.mode === 'rd-block' ? ' lay-spot' : ''}" data-h="${id}" points="${hexPoints(h.x, h.y, HEX_SIZE * 0.86)}"/>`);
     }
   }
   if (hl.length) out.push(`<g class="hl">${hl.join('')}</g>`);
