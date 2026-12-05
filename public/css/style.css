@@ -1926,7 +1926,7 @@ button.ns-ncard { cursor: pointer; }
 .over-head.has-art::after { content: ''; position: absolute; inset: 0; z-index: 0; background: linear-gradient(rgba(7, 8, 11, .25), rgba(7, 8, 11, .8)); }
 /* Teams: emblems on the tags and score bar, team cards on the Partner tab */
 .tm-emb { width: 14px; height: 14px; object-fit: contain; vertical-align: -3px; margin-right: 3px; }
-.tm-score.has-art .tm-emb { width: 18px; height: 18px; vertical-align: -4px; }
+.tm-score.has-art .tm-emb { width: 20px; height: 20px; vertical-align: -5px; border-radius: 50%; }
 .partner-cards { display: flex; gap: 10px; justify-content: center; margin: 4px 0 8px; }
 .pt-card { width: 96px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; box-shadow: 0 3px 12px rgba(0, 0, 0, .6); }
 /* mode picker: the mode's tile behind the words */

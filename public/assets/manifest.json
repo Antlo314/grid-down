@@ -594,6 +594,13 @@
    "h": 1920,
    "bytes": 166028,
    "sheet": "Grid Down Raider Faction Poster.png"
+  },
+  "emblem-sun": {
+   "src": "assets/ui/emblem-sun.webp",
+   "w": 256,
+   "h": 256,
+   "bytes": 22916,
+   "sheet": "griddown-emblem.png (ElevenLabs, Dec 5)"
   }
  }
 }

@@ -167,3 +167,8 @@ Pass & play seats have no face picker yet; they show initials.
 - The walkthrough's pictures (public/assets/tour/) still show the old tokens and chips. Retake them with `node scripts/tour-shots.js` on the PC, so the fonts match what players see.
 - Everything is in the page (public/) except the one line in server.js; the Cloud Run server doesn't need a redeploy for it.
 
+
+## Team emblem (Dec 5, branch team-emblem, on top of mobile-visual-polish)
+- Team Sun's emblem is in: `public/assets/ui/emblem-sun.webp` (256px, cut to a circle on a transparent background from Ant's 1024px ElevenLabs PNG) and `emblem-sun` in `public/assets/manifest.json`. It shows on each Sun crew's tag on the crew chips and on Team Sun's score bar (20px there, was 18).
+- A 512px copy is kept in `art/source/emblem-sun-512.webp` for bigger uses later.
+- Team Tide has no emblem yet, so its tags still show text. Add `emblem-tide` the same way when the art exists.
