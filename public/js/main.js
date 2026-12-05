@@ -31,6 +31,8 @@ import {
   nsFeedSheet, nsRoleSheet, nsOverHead, nsWon, nsRulesHTML, nightLevel, nsWaitingOnMe,
 } from './ui/nightshift.js';
 import { howtoSheet, howtoCount } from './ui/howto.js';
+import { ambient, sparks, celebrate } from './ui/ambient.js';
+import { sheetDrag } from './ui/sheetdrag.js';
 import { MIN_PLAYERS as NS_MIN, ROLE_NAMES } from './shared/nightshift.js';
 import { SIZES as TEAM_SIZES, goalFor as teamGoal, TEAMS, GIFT_MAX } from './shared/teams.js';
 
@@ -144,6 +146,7 @@ const costWords = (cost) => R.res.filter((r) => cost[r]).map((r) => `${cost[r]} 
 
 // ================================================================== HOME
 
+let homeAt = 0;
 function renderHome() {
   S.screen = 'home';
   setMusic('menu');
@@ -153,13 +156,18 @@ function renderHome() {
   const saved = loadSaved();
   const name = store.get('gd.name', '');
   const invite = INVITE && ONLINE_OK;
+  // the first time the home screen shows, it rises in; a redraw moments later (the server
+  // answering) carries on from where the animation was instead of starting over
+  const nowT = performance.now();
+  if (!homeAt) homeAt = nowT;
+  const entering = nowT - homeAt < 1400;
   app.innerHTML = `
-<main class="home">
+<main class="home${entering ? ' enter' : ''}"${entering ? ` style="--et:${-Math.round(nowT - homeAt)}ms"` : ''}>
   ${keyArt()}
   <div class="home-inner">
     <div class="brand">
       <div class="tape"><span>CITYWIDE OUTAGE</span><span>DAY ONE</span></div>
-      <h1 class="logo"><span class="g1">GRID</span><span class="g2">DOWN</span></h1>
+      <h1 class="logo"><span class="g1">GRID</span><span class="g2" data-t="DOWN">DOWN</span></h1>
       <p class="tag">A solar storm knocked out the power across the whole city. No lights, no gas, no signal. Build supply routes, set up camps, trade, and survive the Raiders. <b>First crew to 10 points gets the grid back on.</b></p>
     </div>
     ${invite ? `<div class="invite-card">${icon('wifi')}<div><b>You're invited.</b> Room <span class="mono">${esc(INVITE)}</span> is waiting on you.</div></div>` : ''}
@@ -204,6 +212,7 @@ function renderHome() {
   </div>
   <div id="home-sheet"></div>
 </main>`;
+  ambient(app.querySelector('.home'), { count: 22 });
   renderHomePanel();
   if (walled()) mountGoogle();
 }
@@ -1479,9 +1488,26 @@ function enterGame(s) {
   <div class="cover" id="g-cover"></div>
 </main>`;
   G.roll = makeRoller();
+  ambient($('g-boardwrap'), { count: 14, before: $('g-dice') });
+  watchBoardShape();
   if (s.kind === 'local') s.on(() => { if (S.session === s) updateGame(); });
   updateGame();
   start3D();
+}
+
+// A tall board area (a phone held upright) has room under the 3D city: the stylesheet lays
+// the round tools along the bottom there (.tall) rather than down the side.
+let boardShapeObs = null;
+function watchBoardShape() {
+  const wrap = $('g-boardwrap');
+  if (boardShapeObs) boardShapeObs.disconnect();
+  if (!wrap || typeof ResizeObserver !== 'function') return;
+  boardShapeObs = new ResizeObserver(() => {
+    const w = wrap.clientWidth;
+    const h = wrap.clientHeight;
+    if (w && h) wrap.classList.toggle('tall', w / h < 0.9);
+  });
+  boardShapeObs.observe(wrap);
 }
 
 // The dice (ui/rollDie.js): every roll, the opening one-die roll and each turn's two dice,
@@ -1971,6 +1997,7 @@ function autoSheet(v) {
       const won = (nsOn(v) ? nsWon(v) : v.winner === me) || (sess() && sess().hotseat) || watching();
       playCue(won ? 'win' : 'lose');
       setTimeout(() => (won ? sfx.win() : sfx.lose()), 200);
+      if (won && !(s && s.tour)) setTimeout(() => celebrate(['#ffb020', '#ffe7a8', me >= 0 ? colorHex(v.players[me].color) : '#ffffff']), 350);
     }
     return;
   }
@@ -2137,6 +2164,29 @@ function boardPoint(v, h) {
   if (!p) return null;
   const r = wrap.getBoundingClientRect();
   return { x: Math.min(r.right - 18, Math.max(r.left + 18, p.x)), y: Math.min(r.bottom - 18, Math.max(r.top + 18, p.y)) };
+}
+
+// Where a piece that was just built is on screen: a camp or stronghold's corner, or the
+// middle of a route's street.
+function pieceScreen(v, e) {
+  const wrap = $('g-boardwrap');
+  if (!wrap) return null;
+  const T = topoOf(v);
+  let m = null;
+  if (e.what === 'route') {
+    const ed = T.edges[e.at];
+    if (ed) m = { x: (T.verts[ed.a].x + T.verts[ed.b].x) / 2, y: (T.verts[ed.a].y + T.verts[ed.b].y) / 2 };
+  } else if (T.verts[e.at]) m = { x: T.verts[e.at].x, y: T.verts[e.at].y };
+  if (!m) return null;
+  if (wrap.classList.contains('three') && B3.board) return B3.board.mapScreen(m.x, m.y);
+  const svg = $('g-board') && $('g-board').querySelector('svg');
+  const ctm = svg && svg.getScreenCTM && svg.getScreenCTM();
+  if (!ctm) return null;
+  const q = svg.createSVGPoint();
+  q.x = m.x;
+  q.y = m.y;
+  const t = q.matrixTransform(ctm);
+  return { x: t.x, y: t.y };
 }
 
 // The middle of the board: where a stolen card turns over for you to see.
@@ -2486,6 +2536,11 @@ function present(prev, v, ev) {
           G.newest = e;
           later(1300, () => { if (G.newest === e) { G.newest = null; G.boardKey = ''; } });
           sfx[e.what === 'stronghold' ? 'stronghold' : e.what === 'camp' ? 'camp' : 'route'](e.p === me ? 1 : 0.6);
+          // a puff of sparks in the crew's color where the piece goes down
+          later(e.what === 'route' ? 60 : 260, () => {
+            const at = pieceScreen(v, e);
+            if (at) sparks($('g-boardwrap'), at.x, at.y, { color: colorHex(v.players[e.p].color), n: e.what === 'stronghold' ? 30 : e.what === 'camp' ? 20 : 10, power: e.what === 'route' ? 0.6 : 1 });
+          });
         });
         if (!e.setup && !(e.what === 'route' && e.free)) after.push(() => flyCost(v, e.p, R.pieces[e.what] && R.pieces[e.what].cost));
         if (e.got && total(e.got)) {
@@ -2870,7 +2925,7 @@ function renderPlayers(v) {
       stats = `<div class="pstats"><b class="pts">${p.points}</b><span class="st" title="Resource cards">${icon('cards')}${hand}</span><span class="st" title="${esc(R.cardName)}s">${icon('radio')}${cards}</span>${v.longest === j ? `<span class="bonus" title="${esc(R.bonuses.longest.name)}">${icon('route')}</span>` : ''}${v.army === j ? `<span class="bonus" title="${esc(R.bonuses.army.name)}">${icon('shield')}</span>` : ''}</div>`;
     }
     return `<div class="pchip${active && !nsPhase(v) ? ' active' : ''}${j === v.me ? ' me' : ''}${won ? ' won' : ''}${extra}${nsOn(v) && v.ns.out[j] ? ' ns-out' : ''}${v.teams ? ' tm' : ''}" data-j="${j}" data-vp="${esc(p.id)}" style="--pc:${colorHex(p.color)}${v.teams ? `;--tc:${TEAMS[v.teams.of[j]].hex}` : ''}">
-      <div class="prow"><div class="pname">${faceHTML(p)}<span>${esc(p.name)}</span>${nsTag(v, j)}${supMark(room && (room.players.find((rp) => rp.id === p.id) || {}).sup)}${p.isBot ? icon('cpu', 'mini') : ''}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>${voicePeerBtn(p)}</div>
+      <div class="prow"><div class="pname"><i class="pface">${faceHTML(p)}${p.isBot ? `<i class="cpu-b" title="CPU crew">${icon('cpu')}</i>` : ''}</i><span>${esc(p.name)}</span>${nsTag(v, j)}${supMark(room && (room.players.find((rp) => rp.id === p.id) || {}).sup)}${!online(p.id) && !p.isBot ? '<em>away</em>' : ''}</div>${voicePeerBtn(p)}</div>
       ${stats}
     </div>`;
   }).join('');
@@ -4992,6 +5047,7 @@ function thanksToast() {
 }
 
 function boot() {
+  sheetDrag();
   renderHome();
   // First visit (invite links too): the opening cutscene. ?intro=0 skips it for dev.
   const intro = shouldAutoPlay() ? playIntro() : null;

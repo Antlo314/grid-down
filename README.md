@@ -89,6 +89,9 @@ followed; "CPU speed: fast" in the menu speeds it all up.
 | Screens, sheets, everything you tap | `public/js/main.js` |
 | Card art and title art | `public/assets/cards/`, `public/js/ui/art.js` |
 | Dice, flying cards, card flips (the on-screen show) | `public/js/ui/fx.js`, `present()` in `main.js` |
+| Embers over the home screen and the board, sparks where a piece is built, the win sparks | `public/js/ui/ambient.js` |
+| Pulling a panel down to close it (phones) | `public/js/ui/sheetdrag.js` |
+| The headline font for Android and Windows (Barlow Condensed, open license) | `public/assets/fonts/` |
 | How long each move takes to show (shared by screen, CPUs, server) | `public/js/shared/pace.js` |
 | The 3D city board (three.js) | `public/js/ui/board3d.js` |
 | The 3D models (shrunk for phones) | `public/assets/models/` |

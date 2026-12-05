@@ -1,5 +1,11 @@
 /* Grid Down: a city at night with the power out. Mobile first. */
 
+/* The heavy condensed headline face for phones and PCs that don't carry Avenir Next Condensed
+   (Android, Windows): Barlow Condensed, SIL Open Font License (assets/fonts/OFL.txt).
+   A device that has Avenir never downloads these. */
+@font-face { font-family: "GD Condensed"; font-weight: 800; font-style: normal; font-display: swap; src: url(../assets/fonts/barlow-condensed-800.woff2) format("woff2"); }
+@font-face { font-family: "GD Condensed"; font-weight: 900; font-style: normal; font-display: swap; src: url(../assets/fonts/barlow-condensed-900.woff2) format("woff2"); }
+
 :root {
   --bg: #07080b;
   --panel: #12151c;
@@ -10,7 +16,7 @@
   --amber: #ffb020;
   --amber2: #ff9a1a;
   --red: #ff3b3b;
-  --display: "Avenir Next Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Impact, sans-serif;
+  --display: "Avenir Next Condensed", "GD Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Impact, sans-serif;
   --body: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -1935,3 +1941,135 @@ button.ns-ncard { cursor: pointer; }
 /* How it works: a picture at the top of each Night Shift and Teams page */
 .howto .ht-pic { margin: 2px 0 6px; border-radius: 12px; overflow: hidden; aspect-ratio: 780 / 400; background: #0d1018; }
 .howto .ht-art { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+/* ================================================================== polish pass (Dec 4)
+   Phones first: crew chips you can read with four at the table, smaller overlays on short
+   screens, panels you can pull down, and more life in the dark (embers, a lit city). */
+
+/* ---- embers and ash (js/ui/ambient.js) ---- */
+.amb { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* home: they rise past the sign, and are gone before the buttons */
+.home > .amb { position: absolute; z-index: 2; inset: 0 0 auto 0; height: min(76vh, 640px); -webkit-mask-image: linear-gradient(180deg, #000 58%, transparent); mask-image: linear-gradient(180deg, #000 58%, transparent); }
+.board-wrap.zoom .amb { display: none; }
+
+/* ---- crew chips: the CPU mark rides on the face, so the name gets the row ---- */
+.pface { position: relative; flex: none; display: inline-grid; margin-right: 2px; font-style: normal; }
+.pname .pface .face-av { margin-right: 0; }
+.cpu-b { position: absolute; right: -4px; bottom: -3px; width: 13px; height: 13px; border-radius: 50%; display: grid; place-items: center; background: #0b0d12; box-shadow: 0 0 0 1px rgba(255, 255, 255, .24); color: #d5dbe6; font-style: normal; }
+.cpu-b .ic { width: 9px; height: 9px; stroke-width: 2.4; }
+.players.many .cpu-b { width: 11px; height: 11px; right: -3px; bottom: -3px; }
+.players.many .cpu-b .ic { width: 8px; height: 8px; }
+/* whose turn it is breathes */
+.pchip.active { animation: chipnow 2.4s ease-in-out infinite; }
+@keyframes chipnow { 50% { box-shadow: 0 0 0 1px var(--pc), 0 0 24px color-mix(in srgb, var(--pc) 62%, transparent); } }
+
+/* four crews across a phone: tighter chips, and the bonus marks hang on the corner
+   rather than pushing the counts off the edge */
+@media (max-width: 520px), (orientation: landscape) and (max-height: 560px) {
+  .players:not(.many):has(> .pchip:nth-child(4)) { gap: 5px; padding: 0 6px; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .pchip { padding: 6px 4px 6px 9px; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .pname { gap: 4px; font-size: 11.5px; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .face-av { width: 20px; height: 20px; font-size: 11px; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .pstats { gap: 3px; font-size: 11.5px; white-space: nowrap; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .pts { font-size: 19px; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .pstats .ic.img { width: 13px; height: 13px; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .st .ic { width: 11px; height: 11px; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .bonus { position: absolute; top: -6px; right: 5px; width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center; background: #1a1305; box-shadow: 0 0 0 1px var(--amber), 0 0 8px rgba(255, 176, 32, .5); }
+  .players:not(.many):has(> .pchip:nth-child(4)) .bonus + .bonus { right: 26px; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .bonus .ic { width: 11px; height: 11px; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .ofirst { padding: 2px 4px; font-size: 11px; }
+}
+
+/* ---- in the game: small touches ---- */
+.topbar .title b { text-shadow: 0 0 16px rgba(255, 176, 32, .38); }
+@media (pointer: coarse) { .topbar .iconbtn { width: 44px; height: 44px; } }
+/* your turn: a slow sheen across the status line */
+.status { position: relative; overflow: hidden; }
+.status.mine::after { content: ''; position: absolute; top: 0; bottom: 0; left: -36%; width: 32%; background: linear-gradient(100deg, transparent, rgba(255, 220, 150, .16), transparent); animation: sheen 5s ease-in-out infinite; pointer-events: none; }
+@keyframes sheen { 0%, 58% { transform: translateX(0); } 100% { transform: translateX(540%); } }
+.rcard.has-art { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 5px 12px rgba(0, 0, 0, .4); }
+
+/* ---- the flat map: a pool of moonlight under the city, dark at the edges, and
+        number tokens you can read from arm's length (ivory, like the 3D city's) ---- */
+.board-wrap:not(.three) { background: radial-gradient(ellipse 64% 48% at 50% 52%, rgba(92, 122, 190, .2), transparent 72%), linear-gradient(rgba(7, 8, 11, .38), rgba(7, 8, 11, .38)), url(../assets/ui/tex-table.webp) center / 420px; }
+.board-wrap:not(.three):not(.zoom)::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 96% 86% at 50% 50%, transparent 62%, rgba(4, 5, 8, .7) 100%); }
+.board .tile-base { fill: #10141c; }
+.board .tile-rim { stroke-width: 1.7; stroke-opacity: .66; }
+.board .chip-bg { fill: #ece6d6; stroke: #07080b; stroke-width: 1.6; }
+.board .chip text { fill: #15171c; font-weight: 900; }
+.board .chip.hot text { fill: #cf2a1e; }
+.board .chip .pips circle { fill: #59606d; }
+.board .chip.hot .pips circle { fill: #cf2a1e; }
+.board .chip.held .chip-bg { fill: #9d978b; stroke: var(--red); stroke-width: 2; }
+.board .pieces { filter: drop-shadow(0 2px 1.5px rgba(0, 0, 0, .8)); }
+.board-wrap.three::after { background: radial-gradient(ellipse 80% 74% at 50% 48%, transparent 60%, rgba(7, 8, 11, .5) 100%), linear-gradient(180deg, rgba(7, 8, 11, .5), transparent 14%, transparent 88%, rgba(7, 8, 11, .45)); }
+
+/* the round tools lie along the bottom when the board area is tall (the 3D city leaves
+   room under it there); main.js sets .tall */
+.board-wrap.three.tall .board-tools { flex-direction: row; align-items: flex-end; }
+
+/* ---- short phones held upright: every strip gives a little back to the board ---- */
+@media (orientation: portrait) and (max-height: 700px) {
+  .topbar { height: 42px; }
+  .status { margin-top: 5px; padding: 6px 10px; min-height: 0; }
+  .status .st-sub { font-size: 13px; }
+  .die { width: 30px; height: 30px; }
+  .dice { gap: 5px; padding: 5px 8px 5px 5px; border-radius: 12px; }
+  .dice b { font-size: 27px; }
+  .sup { width: 19px; height: 29px; }
+  .rcard.has-art { height: 60px; }
+  .btn.act, .btn.roll, .act-prompt { min-height: 50px; }
+  .actions { padding: 6px 8px; }
+  .ticker { height: 28px; margin-bottom: 4px; font-size: 13px; }
+  .board-tools { gap: 4px; }
+  .board-tools .iconbtn { width: 40px; height: 40px; }
+}
+@media (max-width: 380px) {
+  .sup { width: 20px; height: 30px; }
+  .supply { gap: 2px; padding: 3px; }
+}
+
+/* ---- panels: a grip to pull them down by (js/ui/sheetdrag.js), and room between rows ---- */
+@media (max-width: 639px) {
+  .sheet:has(> .sheet-x)::before { content: ''; position: absolute; top: 7px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 99px; background: rgba(255, 255, 255, .24); }
+  .sheet.dragging { will-change: transform; }
+}
+.sheet .tg-hand, .sheet .tg-goals, .sheet .rgrid { margin-bottom: 2px; }
+.sheet .tg-hand + .label, .sheet .tg-goals + .label, .sheet .rgrid + .label { margin-top: 16px; }
+
+/* ---- home: the sign comes on ---- */
+.home.enter .home-inner > * { animation: rise .6s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--et, 0ms) + var(--i, 0) * 70ms); }
+.home.enter .home-inner > :nth-child(2) { --i: 1; }
+.home.enter .home-inner > :nth-child(3) { --i: 2; }
+.home.enter .home-inner > :nth-child(4) { --i: 3; }
+.home.enter .home-inner > :nth-child(n + 5) { --i: 4; }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+/* DOWN surges now and then, the way a dead sign catches a stray current */
+.logo .g2 { position: relative; }
+.logo .g2::after { content: attr(data-t); position: absolute; left: 0; top: 0; color: transparent; text-shadow: 0 0 34px rgba(255, 196, 80, .95), 0 0 90px rgba(255, 150, 30, .6); opacity: 0; animation: surge 9s infinite; pointer-events: none; }
+@keyframes surge { 0%, 84%, 100% { opacity: 0; } 86% { opacity: .9; } 87.5% { opacity: .15; } 89% { opacity: 1; } 94% { opacity: 0; } }
+.card { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 18px 44px rgba(0, 0, 0, .5); }
+@media (prefers-reduced-motion: reduce) { .logo .g2::after, .status.mine::after { display: none; } }
+
+/* the room line under GRID DOWN stays on one line on a narrow phone */
+.topbar .title span { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 400px) { .topbar .title span { font-size: 11px; letter-spacing: .09em; } }
+@media (max-width: 520px), (orientation: landscape) and (max-height: 560px) {
+  .players:not(.many):has(> .pchip:nth-child(4)) .pface { margin-right: 0; }
+  /* Night Shift roles hang on the chip's top edge, so the name stays readable */
+  .players:not(.many):has(> .pchip:nth-child(4)) .ns-t.looter,
+  .players:not(.many):has(> .pchip:nth-child(4)) .ns-t.out { position: absolute; top: -7px; left: 7px; margin: 0; font-size: 9px; padding: 1px 4px; box-shadow: 0 0 0 1px rgba(7, 8, 11, .9); max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 520px), (orientation: landscape) and (max-height: 560px) {
+  .players:not(.many):has(> .pchip:nth-child(4)) .pname { font-size: 11px; letter-spacing: -.01em; }
+  .players:not(.many):has(> .pchip:nth-child(4)) .bonus { top: -9px; }
+}
+/* the sign itself is always set in the bundled condensed face, sized to fill a phone like a poster */
+.logo { font-family: "GD Condensed", var(--display); font-size: clamp(84px, 31vw, 148px); line-height: .82; letter-spacing: 0; }
+@media (max-height: 900px) and (orientation: portrait) {
+  .home-inner { gap: 13px; padding-top: calc(18px + env(safe-area-inset-top)); }
+  .logo { margin: 10px 0 2px; }
+  .tag { font-size: 14px; line-height: 1.42; }
+}
+/* the win: sparks over everything for a few seconds (ambient.js celebrate) */
+.amb-win { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 70; pointer-events: none; }

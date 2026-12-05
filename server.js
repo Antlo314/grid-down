@@ -35,6 +35,7 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2',
 };
 
 // Profiles live in Neon when DATABASE_URL is set; otherwise in memory (lost on restart).

@@ -26,7 +26,7 @@ const BASE_MODELS = ['zone-fuel', 'zone-parts', 'zone-water', 'zone-food', 'zone
   'piece-camp', 'piece-stronghold', 'raiders', 'trading-post', 'prop-streetlight', 'prop-wreck'];
 // Default camera tilt from straight down (radians). On a tall, narrow board area (the big board
 // on a phone) it looks down more steeply, so the city isn't squashed flat in the middle.
-const polarFor = (aspect) => (aspect < 0.72 ? 0.52 : aspect < 1.1 ? 0.74 : 0.66);
+const polarFor = (aspect) => (aspect < 0.72 ? 0.52 : aspect < 0.95 ? 0.62 : aspect < 1.1 ? 0.74 : 0.66);
 
 const zoneModel = (R, zone) => (R.zones[zone] && R.zones[zone].model) || `zone-${zone}`;
 const assetBase = () => (typeof window !== 'undefined' && window.GD_ASSETS) || 'assets/models/';
@@ -100,6 +100,28 @@ function glowTex() {
     });
   }
   return glowTexCache;
+}
+
+// Dark windows on a wall (and vents on a roof) for the blacked-out blocks around the board.
+let facadeTexCache = null;
+function facadeTex() {
+  if (!facadeTexCache) {
+    facadeTexCache = canvasTex(64, 64, (g) => {
+      const r = rng(91);
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, 64, 64);
+      for (let y = 0; y < 4; y++) {
+        for (let x = 0; x < 4; x++) {
+          g.fillStyle = `rgba(0,0,0,${0.3 + r() * 0.4})`;
+          g.fillRect(x * 16 + 3, y * 16 + 4, 10, 9);
+        }
+      }
+      g.strokeStyle = 'rgba(0,0,0,.5)';
+      g.lineWidth = 2;
+      g.strokeRect(1, 1, 62, 62);
+    });
+  }
+  return facadeTexCache;
 }
 
 let dashTexCache = null;
@@ -662,11 +684,111 @@ class Board3D {
       g.add(o);
     }
 
+    this.buildSkyline(g, R0, T.verts.length);
+
     const s = this.moon.shadow.camera;
     const ext = R0 + 1.4;
     s.left = -ext; s.right = ext; s.top = ext; s.bottom = -ext;
     s.near = 1; s.far = 40;
     s.updateProjectionMatrix();
+  }
+
+  // The rest of the city, blacked out, past the ring road: low blocks near the board rising to
+  // towers at the edge of the fog (never tall enough to stand between the camera and a zone),
+  // a pool of moonlight on the ground under the board, and a few windows lit by candle.
+  buildSkyline(g, R0, seed) {
+    for (const m of this.skyline || []) m.dispose();
+    this.skyline = [];
+    const r = rng(seed * 131 + 17);
+
+    const pool = new THREE.Mesh(
+      new THREE.CircleGeometry(R0 * 2.1, 40).rotateX(-Math.PI / 2),
+      this.mat('pool', () => new THREE.MeshBasicMaterial({ map: glowTex(), color: 0x5d76ad, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false })),
+    );
+    pool.position.y = 0.004;
+    pool.renderOrder = -1;
+    g.add(pool);
+
+    const inner = R0 + 2.1;
+    const outer = R0 + 9.5;
+    const step = 0.92;
+    const n = Math.ceil(outer / step);
+    const blocks = [];
+    for (let gx = -n; gx <= n; gx++) {
+      for (let gz = -n; gz <= n; gz++) {
+        const x = gx * step + (r() - 0.5) * 0.2;
+        const z = gz * step + (r() - 0.5) * 0.2;
+        const d = Math.hypot(x, z);
+        const lot = r();
+        const tall = 0.45 + r() * 0.75;
+        const w = 0.4 + r() * 0.36;
+        const dep = 0.4 + r() * 0.36;
+        const rot = (r() - 0.5) * 0.1;
+        if (d < inner || d > outer || lot < 0.17) continue;
+        // how tall a block can stand here and still not hide the board from a low camera
+        const room = (d - (R0 + 1.2)) * 0.34;
+        blocks.push({ x, z, w, dep, rot, h: Math.max(0.1, Math.min(2.7, room * tall)) });
+      }
+    }
+    if (!blocks.length) return;
+
+    const boxGeo = this.boxGeo || (this.boxGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0));
+    const town = new THREE.Group();
+    town.rotation.y = 0.27; // the streets out there don't line up with the screen
+    g.add(town);
+    // walls get the dark windows, roofs (the box's 3rd face group) stay plain
+    const wall = this.mat('skyline', () => new THREE.MeshStandardMaterial({ color: 0xffffff, map: facadeTex(), roughness: 0.94, metalness: 0 }));
+    const roof = this.mat('skyline-roof', () => new THREE.MeshStandardMaterial({ color: 0xc9cfdc, roughness: 1, metalness: 0 }));
+    const city = new THREE.InstancedMesh(boxGeo, [wall, wall, roof, roof, wall, wall], blocks.length);
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const col = new THREE.Color();
+    const lit = [];
+    blocks.forEach((b, i) => {
+      q.setFromAxisAngle(up, b.rot);
+      m4.compose(new THREE.Vector3(b.x, 0, b.z), q, new THREE.Vector3(b.w, b.h, b.dep));
+      city.setMatrixAt(i, m4);
+      const shade = 0.03 + r() * 0.045;
+      city.setColorAt(i, col.setRGB(shade * 0.9, shade, shade * 1.22));
+      // a lit window or two on the side facing the board
+      const k = r();
+      const count = b.h > 0.3 && k < 0.26 ? (k < 0.06 ? 3 : k < 0.14 ? 2 : 1) : 0;
+      for (let w = 0; w < count; w++) {
+        const alongX = Math.abs(b.x) > Math.abs(b.z);
+        const side = alongX ? -Math.sign(b.x) : -Math.sign(b.z);
+        const half = (alongX ? b.w : b.dep) / 2 + 0.006;
+        const span = (alongX ? b.dep : b.w) * 0.36;
+        const off = (r() - 0.5) * 2 * span;
+        const y = 0.12 + r() * Math.max(0.02, b.h - 0.24);
+        const local = alongX ? new THREE.Vector3(side * half, y, off) : new THREE.Vector3(off, y, side * half);
+        local.applyAxisAngle(up, b.rot);
+        lit.push({ x: b.x + local.x, y, z: b.z + local.z, ry: (alongX ? (side > 0 ? Math.PI / 2 : -Math.PI / 2) : (side > 0 ? 0 : Math.PI)) + b.rot, warm: r() });
+      }
+    });
+    city.instanceMatrix.needsUpdate = true;
+    if (city.instanceColor) city.instanceColor.needsUpdate = true;
+    city.castShadow = false;
+    city.receiveShadow = false;
+    town.add(city);
+    this.skyline.push(city);
+
+    if (lit.length) {
+      const winGeo = this.winGeo || (this.winGeo = new THREE.PlaneGeometry(0.07, 0.085));
+      const wins = new THREE.InstancedMesh(winGeo, this.mat('window', () => new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })), lit.length);
+      const one = new THREE.Vector3(1, 1, 1);
+      lit.forEach((w, i) => {
+        q.setFromAxisAngle(up, w.ry);
+        m4.compose(new THREE.Vector3(w.x, w.y, w.z), q, one);
+        wins.setMatrixAt(i, m4);
+        const glow = 0.55 + w.warm * 0.6;
+        wins.setColorAt(i, w.warm < 0.14 ? col.setRGB(0.62 * glow, 0.78 * glow, 1.0 * glow) : col.setRGB(1.0 * glow, 0.66 * glow, 0.26 * glow));
+      });
+      wins.instanceMatrix.needsUpdate = true;
+      if (wins.instanceColor) wins.instanceColor.needsUpdate = true;
+      town.add(wins);
+      this.skyline.push(wins);
+    }
   }
 
   // ---------------------------------------------------------------- zones and trading posts
@@ -1298,6 +1420,14 @@ class Board3D {
     if (!h || !this.holder) return null;
     this.camera.updateMatrixWorld();
     const p = this.screenOf(new THREE.Vector3(h.x * U, TOP + 0.08, h.y * U));
+    return p.behind ? null : p;
+  }
+
+  // Where a map point (board px, the same space the flat map draws in) is on screen right now.
+  mapScreen(x, y) {
+    if (!this.holder) return null;
+    this.camera.updateMatrixWorld();
+    const p = this.screenOf(new THREE.Vector3(x * U, TOP + 0.12, y * U));
     return p.behind ? null : p;
   }
 

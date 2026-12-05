@@ -71,7 +71,7 @@ const defsCache = new Map();
 export function defsFor(R) {
   if (defsCache.has(R.id)) return defsCache.get(R.id);
   const d = `<defs>
-${Object.entries(R.zones).map(([id, z]) => tint(`g-${id}`, z.color, z.makes ? 0.26 : 0.18)).join('')}
+${Object.entries(R.zones).map(([id, z]) => tint(`g-${id}`, z.color, z.makes ? 0.44 : 0.2)).join('')}
 ${PLAYER_COLORS.map((c) => `<radialGradient id="light-${c.id}"><stop offset="0" stop-color="${c.hex}" stop-opacity=".75"/><stop offset=".45" stop-color="${c.hex}" stop-opacity=".24"/><stop offset="1" stop-color="${c.hex}" stop-opacity="0"/></radialGradient>`).join('')}
 <radialGradient id="gen-glow"><stop offset="0" stop-color="#ffd27a" stop-opacity=".85"/><stop offset=".4" stop-color="#ffbe5a" stop-opacity=".35"/><stop offset="1" stop-color="#ffaa3c" stop-opacity="0"/></radialGradient>
 <radialGradient id="raid-glow"><stop offset="0" stop-color="#ff2b2b" stop-opacity=".55"/><stop offset="1" stop-color="#ff2b2b" stop-opacity="0"/></radialGradient>
